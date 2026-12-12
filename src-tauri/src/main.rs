@@ -5662,7 +5662,17 @@ fn spawn_source_watch(handle: tauri::AppHandle, service: Shared) {
                 if since.elapsed() >= Duration::from_millis(600) && confirmed.elapsed() >= Duration::from_secs(2) {
                     confirmed = std::time::Instant::now();
                     if sources::clear_if_closed(&service, &source_id) {
-                        record(&handle, &service, json!({ "check": "source-closed", "sourceId": source_id }));
+                        // A portal share's stream says why it ended (#391).
+                        #[cfg(target_os = "linux")]
+                        let stream =
+                            source_id.starts_with("portal:").then(kimochi_capture::last_portal_stream).flatten();
+                        #[cfg(not(target_os = "linux"))]
+                        let stream: Option<()> = None;
+                        record(
+                            &handle,
+                            &service,
+                            json!({ "check": "source-closed", "sourceId": source_id, "stream": stream }),
+                        );
                         last = None;
                         missing = None;
                     }

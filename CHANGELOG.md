@@ -10,6 +10,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 - 🎨 The box around the selected word on the overlay (Read along, and the outline over a looked-up word on Transparent text) now takes your highlight colour, with a thinner line and less rounded corners, so it matches the highlight under it while still standing out.
 - 🐧 On Linux desktops running X11 (Linux Mint's Cinnamon, Xfce, MATE and others), the dictionary pop-up over the game now scrolls with the mouse wheel, and you can select text in it.
+- 🐧 **Niri (Flatpak):** choosing a window or screen in the system picker no longer fails straight away with "The shared screen or window has closed". The Flatpak reads Niri's screen sharing the same way the AppImage already does.
 
 ## [1.4.0] - 2026-12-10
 

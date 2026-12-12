@@ -37,9 +37,11 @@
 //!
 //! **Formats.** The stream offers BGRx, BGRA, RGBx and RGBA in shared memory: buffers are
 //! `MemPtr` or `MemFd` (mapped by PipeWire). Compositors that pad rows get a stride-aware
-//! copy; window streams that carry a `VideoCrop` region (GNOME) are cut to it. The native
-//! Niri driver also offers BGRx and BGRA as DMA-BUFs, after shared memory, because Niri 26.04
-//! offers nothing else (#273); those frames are read back through EGL (`linux_dmabuf`).
+//! copy; window streams that carry a `VideoCrop` region (GNOME) are cut to it. On Niri, the
+//! native driver and the portal session also offer BGRx and BGRA as DMA-BUFs, after shared
+//! memory, because Niri 26.04 offers nothing else (#273, #391; [`portal_offers_dmabuf`]);
+//! those frames are read back through EGL (`linux_dmabuf`). What a portal stream negotiated and
+//! why it ended is kept for diagnostics ([`last_portal_stream`]).
 //!
 //! **Coordinates.** A monitor stream's position and size are in the compositor's
 //! logical coordinate space; frames are physical pixels. `Source.bounds` and
@@ -136,6 +138,56 @@ pub fn last_portal_pick_info() -> Option<PortalPickInfo> {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn note_pick(update: impl FnOnce(&mut PortalPickInfo)) {
     update(LAST_PICK_INFO.lock().unwrap().get_or_insert_with(PortalPickInfo::default));
+}
+
+/// What the current (or last) portal session's PipeWire stream did: whether it offered
+/// DMA-BUF, which format it settled on, whether a frame ever arrived, and why it ended. For
+/// the debug report and the `source-closed` evidence, so a stream that dies right after the
+/// pick (#391) says why.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalStreamReport {
+    /// `offered` (DMA-BUF formats after shared memory), `no-egl` (wanted, but no usable EGL
+    /// to read them back), or `off` (shared memory only).
+    pub dmabuf: &'static str,
+    /// The format the producer and Kimochi settled on, as `shm Bgrx 1920x1080` or
+    /// `dmabuf Bgrx 1920x1080`; `None` while nothing is negotiated.
+    pub negotiated: Option<String>,
+    /// At least one frame arrived.
+    pub frame_arrived: bool,
+    /// Why the stream stopped: PipeWire's own error (`error: no more input formats` is a
+    /// format mismatch), `disconnected`, `connection: …`, or `portal closed the session`.
+    pub ended: Option<String>,
+}
+
+static LAST_STREAM: Mutex<Option<PortalStreamReport>> = Mutex::new(None);
+
+/// The record of the current or last portal stream (see [`PortalStreamReport`]).
+pub fn last_portal_stream() -> Option<PortalStreamReport> {
+    LAST_STREAM.lock().unwrap().clone()
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn note_stream(update: impl FnOnce(&mut PortalStreamReport)) {
+    update(LAST_STREAM.lock().unwrap().get_or_insert_with(PortalStreamReport::default));
+}
+
+/// Whether a portal session's stream also offers DMA-BUF formats (after shared memory).
+///
+/// Niri 26.04 screencasts DMA-BUF only (#273), and behind the portal
+/// (xdg-desktop-portal-gnome, which asks Niri's own ScreenCast) the stream is still Niri's: a
+/// shared-memory-only consumer fails format negotiation the moment it connects, and the share
+/// reads as closed (#391). The Flatpak always takes this path, since the native Niri driver
+/// needs `NIRI_SOCKET`, which the sandbox can't reach. Elsewhere the portal's producers offer
+/// shared memory, so DMA-BUF stays off there and no EGL context is made for nothing.
+/// `KIMOCHI_PORTAL_DMABUF` (`1` or `0`) forces it either way.
+pub(crate) fn portal_offers_dmabuf(forced: Option<&str>, desktop: Option<&str>, niri_socket: bool) -> bool {
+    match forced.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("1" | "true" | "on" | "yes") => return true,
+        Some("0" | "false" | "off" | "no") => return false,
+        _ => {}
+    }
+    niri_socket || desktop.is_some_and(|d| d.split(':').any(|part| part.trim().eq_ignore_ascii_case("niri")))
 }
 
 /// Install the restore-token store the Wayland backend uses. Call once at startup,
@@ -486,6 +538,21 @@ pub(crate) mod backend {
         pub(crate) closed: AtomicBool,
         /// The backend wants the session gone.
         pub(crate) stop: AtomicBool,
+        /// A portal session's: its stream notes what it does in `LAST_STREAM`.
+        pub(crate) report: bool,
+    }
+
+    impl Shared {
+        /// Note why the stream ended, the first time it does.
+        pub(crate) fn note_end(&self, why: impl FnOnce() -> String) {
+            if self.report {
+                super::note_stream(|r| {
+                    if r.ended.is_none() {
+                        r.ended = Some(why());
+                    }
+                });
+            }
+        }
     }
 
     // ----- Session -----------------------------------------------------------------
@@ -707,6 +774,7 @@ pub(crate) mod backend {
                         Either::Left(_) => {
                             // Revoked from the compositor's indicator, or the source
                             // went away.
+                            shared.note_end(|| "portal closed the session".into());
                             shared.closed.store(true, Ordering::SeqCst);
                         }
                         Either::Right(_) => {
@@ -947,6 +1015,28 @@ pub(crate) mod backend {
         format: Option<Negotiated>,
         /// The thread's DMA-BUF reader, when this stream may negotiate DMA-BUF.
         dmabuf: Option<Rc<RefCell<linux_dmabuf::Reader>>>,
+        /// A frame has arrived (noted once, for a portal stream's report).
+        framed: bool,
+    }
+
+    impl StreamData {
+        fn publish(
+            &mut self,
+            data: &[u8],
+            offset: usize,
+            stride: i32,
+            size: (u32, u32),
+            region: [u32; 4],
+            order: PixelOrder,
+        ) {
+            self.slot.publish_raw(data, offset, stride, size.0, size.1, region, order);
+            if !self.framed {
+                self.framed = true;
+                if self.shared.report {
+                    super::note_stream(|r| r.frame_arrived = true);
+                }
+            }
+        }
     }
 
     pub(crate) type Ready = mpsc::Sender<std::result::Result<pw::channel::Sender<()>, String>>;
@@ -973,9 +1063,10 @@ pub(crate) mod backend {
             .error({
                 let shared = shared.clone();
                 let weak = mainloop.downgrade();
-                move |id, _seq, _res, _message| {
+                move |id, _seq, res, message| {
                     // An error on the core object means the connection is gone.
                     if id == pw::core::PW_ID_CORE {
+                        shared.note_end(|| format!("connection: {message} ({res})"));
                         shared.closed.store(true, Ordering::SeqCst);
                         if let Some(mainloop) = weak.upgrade() {
                             mainloop.quit();
@@ -994,6 +1085,15 @@ pub(crate) mod backend {
                 DMABUF_LAYOUTS.iter().map(|(order, fourcc, _)| (*order, reader.modifiers(*fourcc))).collect()
             })
             .unwrap_or_default();
+        if shared.report {
+            super::note_stream(|r| {
+                r.dmabuf = match (dmabuf, dmabuf_offers.is_empty()) {
+                    (false, _) => "off",
+                    (true, true) => "no-egl",
+                    (true, false) => "offered",
+                }
+            });
+        }
         let formats = format_offers(&dmabuf_offers).ok_or("could not build the format request")?;
         let mut streams = Vec::new();
         for (node, slot) in nodes {
@@ -1017,12 +1117,18 @@ pub(crate) mod backend {
                     shared: shared.clone(),
                     format: None,
                     dmabuf: reader.clone(),
+                    framed: false,
                 })
                 .state_changed(|_, data, old, new| {
                     use pw::stream::StreamState as S;
                     let gone =
                         matches!(new, S::Error(_)) || (matches!(new, S::Unconnected) && !matches!(old, S::Unconnected));
                     if gone {
+                        // "no more input formats" here is a format mismatch with the producer.
+                        data.shared.note_end(|| match &new {
+                            S::Error(message) => format!("error: {message}"),
+                            _ => "disconnected".into(),
+                        });
                         data.slot.end();
                         data.shared.closed.store(true, Ordering::SeqCst);
                     }
@@ -1060,6 +1166,13 @@ pub(crate) mod backend {
                             modifier: dmabuf.then(|| info.modifier()),
                         })
                     });
+                    if data.shared.report {
+                        let negotiated = data.format.map(|f| {
+                            let memory = if f.modifier.is_some() { "dmabuf" } else { "shm" };
+                            format!("{memory} {:?} {}x{}", f.order, f.width, f.height)
+                        });
+                        super::note_stream(|r| r.negotiated = negotiated);
+                    }
                     // The format is fixed: now say which buffers and metadata we take.
                     let buffers = if dmabuf { dmabuf_buffers_param() } else { buffers_param() };
                     let (Some(buffers), Some(meta)) = (buffers, crop_meta_param()) else {
@@ -1097,7 +1210,8 @@ pub(crate) mod backend {
                     }
                     let region = crop_region(w, h, crop);
                     if let Some(modifier) = format.modifier {
-                        let Some(reader) = &data.dmabuf else { return };
+                        // A handle of our own: `data` is borrowed again to publish the frame.
+                        let Some(reader) = data.dmabuf.clone() else { return };
                         let Some(&(_, fourcc, order)) = DMABUF_LAYOUTS.iter().find(|(o, ..)| *o == format.order) else {
                             return;
                         };
@@ -1120,7 +1234,7 @@ pub(crate) mod backend {
                             .collect::<Option<Vec<_>>>();
                         let mut reader = reader.borrow_mut();
                         if let Some(bytes) = planes.and_then(|planes| reader.read(fourcc, modifier, w, h, &planes)) {
-                            data.slot.publish_raw(bytes, 0, w as i32 * 4, w, h, region, order);
+                            data.publish(bytes, 0, w as i32 * 4, (w, h), region, order);
                         }
                         return;
                     }
@@ -1152,7 +1266,7 @@ pub(crate) mod backend {
                     };
                     let valid = &bytes[..bytes.len().min(offset.saturating_add(size))];
                     if plane_layout(valid.len(), offset, stride, w, h, region).is_some() {
-                        data.slot.publish_raw(valid, offset, stride, w, h, region, format.order);
+                        data.publish(valid, offset, stride, (w, h), region, format.order);
                     }
                 })
                 .register()
@@ -1203,11 +1317,18 @@ pub(crate) mod backend {
         let slots: Vec<(u32, Arc<Slot>)> =
             started.streams.iter().map(|s| (s.node_id, Arc::new(Slot::default()))).collect();
         let (ready_tx, ready_rx) = mpsc::channel();
+        let dmabuf = super::portal_offers_dmabuf(
+            std::env::var("KIMOCHI_PORTAL_DMABUF").ok().as_deref(),
+            std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
+            std::env::var_os("NIRI_SOCKET").is_some_and(|s| !s.is_empty()),
+        );
+        // A fresh report for this session's stream.
+        *super::LAST_STREAM.lock().unwrap() = Some(super::PortalStreamReport { dmabuf: "off", ..Default::default() });
         let pw = {
             let (nodes, shared) = (slots.clone(), shared.clone());
             std::thread::Builder::new()
                 .name("kimochi-pipewire".into())
-                .spawn(move || pipewire_thread(Some(started.fd), nodes, shared, ready_tx, false))
+                .spawn(move || pipewire_thread(Some(started.fd), nodes, shared, ready_tx, dmabuf))
                 .map_err(native_error)?
         };
         let mut cast = Cast { streams: started.streams, slots, shared, pw_stop: None, threads: vec![portal, pw] };
@@ -1274,7 +1395,7 @@ pub(crate) mod backend {
             }
             // A dead session (revoked, source closed) is replaced by a fresh pick.
             self.drop_cast();
-            let shared = Arc::new(Shared::default());
+            let shared = Arc::new(Shared { report: true, ..Default::default() });
             let (tx, rx) = mpsc::channel();
             let portal = {
                 let (token, shared) = (stored_token(), shared.clone());
@@ -1683,6 +1804,57 @@ mod tests {
 
     fn monitor() -> PortalStream {
         PortalStream { node_id: 57, kind: StreamKind::Monitor, position: Some((-1920, 0)), size: Some((1920, 1080)) }
+    }
+
+    #[test]
+    fn a_niri_portal_session_offers_dmabuf() {
+        // #391: the Flatpak on Niri has no NIRI_SOCKET of its own to use, but the desktop says Niri.
+        assert!(portal_offers_dmabuf(None, Some("niri"), false));
+        assert!(portal_offers_dmabuf(None, Some("Niri"), false));
+        assert!(portal_offers_dmabuf(None, Some("niri:GNOME"), false));
+        assert!(portal_offers_dmabuf(None, None, true));
+        assert!(portal_offers_dmabuf(None, Some(""), true));
+    }
+
+    #[test]
+    fn other_portal_sessions_stay_on_shared_memory() {
+        for desktop in [None, Some(""), Some("GNOME"), Some("KDE"), Some("Hyprland"), Some("sway:wlroots")] {
+            assert!(!portal_offers_dmabuf(None, desktop, false), "{desktop:?}");
+        }
+        // Only a whole part of the desktop list names Niri.
+        assert!(!portal_offers_dmabuf(None, Some("niriish"), false));
+    }
+
+    #[test]
+    fn the_environment_forces_dmabuf_either_way() {
+        for on in ["1", "true", "ON", " yes "] {
+            assert!(portal_offers_dmabuf(Some(on), Some("GNOME"), false), "{on}");
+        }
+        for off in ["0", "false", "off", "No"] {
+            assert!(!portal_offers_dmabuf(Some(off), Some("niri"), true), "{off}");
+        }
+        // Anything else is no opinion.
+        assert!(portal_offers_dmabuf(Some(""), Some("niri"), false));
+        assert!(!portal_offers_dmabuf(Some("maybe"), Some("KDE"), false));
+    }
+
+    #[test]
+    fn the_stream_report_serialises_for_the_debug_report() {
+        let report = PortalStreamReport {
+            dmabuf: "offered",
+            negotiated: Some("dmabuf Bgrx 1920x1080".into()),
+            frame_arrived: false,
+            ended: Some("error: no more input formats".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            serde_json::json!({
+                "dmabuf": "offered",
+                "negotiated": "dmabuf Bgrx 1920x1080",
+                "frameArrived": false,
+                "ended": "error: no more input formats",
+            })
+        );
     }
 
     #[test]

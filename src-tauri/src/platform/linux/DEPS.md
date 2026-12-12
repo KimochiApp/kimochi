@@ -200,6 +200,14 @@ output-local with a layer-shell overlay, which follows the window's output. Veri
   omarchy-vm's virgl (Mesa 26.2, aarch64) with the ignored `dmabuf_readback` test; the reporter
   verified real Niri 26.04 capture on NVIDIA with the original patch. Not yet verified here
   against a live Niri 26.04 session: nested (winit) Niri has no GBM device and can't screencast.
+- Niri through the portal (#391): the Flatpak can't reach `NIRI_SOCKET`, so on Niri it shares
+  through xdg-desktop-portal-gnome, whose stream is still Niri's own and so DMA-BUF only on
+  26.04. A shared-memory-only portal stream failed negotiation as it connected, and every pick
+  read as "The shared screen or window has closed". The portal session now offers the same
+  DMA-BUF formats when the desktop is Niri (`XDG_CURRENT_DESKTOP` or `NIRI_SOCKET`;
+  `KIMOCHI_PORTAL_DMABUF=1|0` forces it), and the debug report's `session.portalStream` and the
+  `source-closed` evidence say what the stream offered, negotiated and why it ended. Not verified
+  against a live Niri + Flatpak session.
 
 NixOS Steam gives Wine a private `/tmp`. `text_hook/wine.rs` detects a private Wine socket
 and distinct user/mount namespaces, then launches helpers through util-linux's `nsenter
