@@ -1370,7 +1370,7 @@ export function SourcePanel({
       onLinkWindow={
         window.__KIMOCHI_PLATFORM__?.os === 'linux' &&
         capabilities.session?.backend === 'wayland' &&
-        ['GNOME', 'Hyprland', 'KDE'].includes(capabilities.session.compositor ?? '') &&
+        ['GNOME', 'Hyprland', 'KDE', 'niri'].includes(capabilities.session.compositor ?? '') &&
         capabilities.overlay.passive &&
         input === 'ocr' &&
         source?.sourceId?.startsWith('portal:window:')

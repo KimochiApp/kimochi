@@ -250,9 +250,10 @@ impl Drop for PipeWireThread {
 
 /// A feed of one PipeWire node on the session's daemon (Mutter's and KWin's screencasts publish
 /// there). `session` keeps the compositor's side alive and is dropped after the stream
-/// disconnects, so ending the screencast never races a live consumer. `dmabuf` also offers
-/// DMA-BUF formats (after shared memory) for a producer that has nothing else.
-pub(crate) fn pipewire_feed(node: u32, session: Box<dyn Send>, dmabuf: bool) -> Result<Feed> {
+/// disconnects, so ending the screencast never races a live consumer. `dmabuf` says when the
+/// stream also offers DMA-BUF formats (after shared memory): at once for a producer that has
+/// nothing else, or only if the producer refuses shared memory.
+pub(crate) fn pipewire_feed(node: u32, session: Box<dyn Send>, dmabuf: crate::linux_portal::Dmabuf) -> Result<Feed> {
     use crate::linux_portal::backend::{pipewire_thread, Shared, PIPEWIRE_START_WAIT};
     let slot = Arc::new(Slot::default());
     let shared = Arc::new(Shared::default());

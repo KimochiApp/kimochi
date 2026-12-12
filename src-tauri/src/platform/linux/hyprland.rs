@@ -1,9 +1,9 @@
 //! Optional read-only Hyprland geometry for portal window streams.
 //! A unique full-buffer size match establishes an in-memory association. Never
 //! select by title/focus, retarget a closed window, or guess between equal sizes.
-//! Single-output only; other layouts fall back. XWayland clients (Wine and Proton games) match
+//! XWayland clients (Wine and Proton games) match
 //! at either their logical size or the output's scale (`xwayland:force_zero_scaling`).
-use kimochi_capture::{Frame, Rect};
+use kimochi_capture::Rect;
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -20,7 +20,7 @@ struct Client {
     #[serde(default, rename = "stableId")]
     stable_id: String,
     #[serde(default, rename = "focusHistoryID")]
-    focus_history: Option<u32>,
+    focus_history: Option<i64>,
     pid: u32,
     #[serde(rename = "class")]
     app: String,
@@ -55,8 +55,52 @@ struct Monitor {
 #[derive(Clone)]
 struct Snapshot {
     clients: Vec<Client>,
-    monitor: Monitor,
+    monitors: Vec<Monitor>,
 }
+impl Monitor {
+    fn scale(&self) -> f64 {
+        (self.scale * 120.).round() / 120.
+    }
+
+    // Mode dimensions are physical, before the output transform. Client positions and
+    // monitor origins are already in global logical coordinates.
+    fn geometry(&self) -> Option<Rect> {
+        let scale = self.scale();
+        if self.transform > 7 || scale <= 0. || self.width <= 0. || self.height <= 0. {
+            return None;
+        }
+        let (w, h) = if self.transform % 2 == 1 { (self.height, self.width) } else { (self.width, self.height) };
+        Some(Rect { x: self.x, y: self.y, width: (w / scale).round(), height: (h / scale).round() })
+    }
+}
+
+impl Snapshot {
+    fn monitor(&self, client: &Client) -> Option<&Monitor> {
+        self.monitors.iter().find(|m| m.id == client.monitor)
+    }
+
+    fn overlay_monitor(&self) -> Option<&Monitor> {
+        if let [only] = self.monitors.as_slice() {
+            return Some(only);
+        }
+        let current = super::layer::current_output()?;
+        self.monitors.iter().find(|m| m.geometry() == Some(current))
+    }
+
+    fn local(&self, client: &Client) -> Option<Rect> {
+        let output = self.monitor(client)?.geometry()?;
+        let bounds = rect(client)?;
+        if self.monitors.len() > 1 {
+            super::layer::follow_output(output);
+        }
+        Some(super::screens::relative(&bounds, &output))
+    }
+
+    fn matches(&self, client: &Client, width: u32, height: u32) -> bool {
+        self.monitor(client).is_some_and(|m| matches_frame(client, m, width, height))
+    }
+}
+
 #[derive(Clone)]
 struct Binding {
     source: String,
@@ -95,23 +139,29 @@ pub fn available() -> bool {
 }
 /// Read-only compositor coordinates; never infer button/modifier state from them.
 pub fn pointer() -> Option<serde_json::Value> {
-    snapshot()?;
-    let point: serde_json::Value = query(b"j/cursorpos")?;
-    point["x"].as_f64().filter(|v| v.is_finite())?;
-    point["y"].as_f64().filter(|v| v.is_finite())?;
-    Some(point)
+    let output = snapshot()?.overlay_monitor()?.geometry()?;
+    let (x, y) = pointer_global()?;
+    Some(serde_json::json!({"x": x-output.x, "y": y-output.y}))
 }
-/// Kimochi's own windows on the monitor's current workspace (Hyprland's one supported monitor is
-/// at the origin, so its coordinates are the overlay's). `None` when Hyprland cannot answer.
+/// Kimochi's windows on the overlay output's current workspace.
 pub fn own_frames() -> Option<Vec<Rect>> {
     let snapshot = snapshot()?;
+    let monitor = snapshot.overlay_monitor()?;
+    let output = monitor.geometry()?;
     let own = crate::flatpak::own_pid();
     Some(
         snapshot
             .clients
             .iter()
-            .filter(|c| c.pid == own && c.mapped && !c.hidden && c.workspace.id == snapshot.monitor.workspace.id)
-            .map(|c| Rect { x: c.at[0], y: c.at[1], width: c.size[0], height: c.size[1] })
+            .filter(|c| {
+                c.pid == own
+                    && c.mapped
+                    && !c.hidden
+                    && c.monitor == monitor.id
+                    && c.workspace.id == monitor.workspace.id
+            })
+            .filter_map(rect)
+            .map(|r| super::screens::relative(&r, &output))
             .collect(),
     )
 }
@@ -120,11 +170,15 @@ pub fn own_frames() -> Option<Vec<Rect>> {
 /// the focused one; falling back to our focused window), in overlay-local coordinates.
 pub fn own_window_bounds(title: &str) -> Option<Rect> {
     let snapshot = snapshot()?;
+    let monitor = snapshot.overlay_monitor()?;
+    let output = monitor.geometry()?;
     let own = crate::flatpak::own_pid();
     let candidates: Vec<&Client> = snapshot
         .clients
         .iter()
-        .filter(|c| c.pid == own && c.mapped && !c.hidden && c.workspace.id == snapshot.monitor.workspace.id)
+        .filter(|c| {
+            c.pid == own && c.mapped && !c.hidden && c.monitor == monitor.id && c.workspace.id == monitor.workspace.id
+        })
         .collect();
     let client = candidates
         .iter()
@@ -133,12 +187,12 @@ pub fn own_window_bounds(title: &str) -> Option<Rect> {
         .or_else(|| candidates.iter().copied().find(|c| !title.is_empty() && c.title == title))
         .or_else(|| candidates.iter().copied().find(|c| c.focus_history == Some(0)))
         .or_else(|| (candidates.len() == 1).then(|| candidates[0]))?;
-    rect(client)
+    Some(super::screens::relative(&rect(client)?, &output))
 }
 
 /// The cursor in Hyprland's global layout coordinates (`cursorpos` is not monitor-relative).
 pub fn pointer_global() -> Option<(f64, f64)> {
-    let point = pointer()?;
+    let point: serde_json::Value = query(b"j/cursorpos")?;
     Some((point["x"].as_f64()?, point["y"].as_f64()?))
 }
 fn query<T: serde::de::DeserializeOwned>(command: &[u8]) -> Option<T> {
@@ -155,7 +209,13 @@ pub(super) fn events() -> Option<UnixStream> {
 /// One request on Hyprland's command socket and its raw reply (`hyprland_binds` sends commands).
 fn request(command: &[u8]) -> Option<Vec<u8>> {
     socket()?;
-    ipc_request(command)
+    // During a portal cast the compositor can take 170–290 ms to answer
+    // j/monitors (Omarchy, virgl). A timeout hides an otherwise live overlay.
+    // Keep the short deadline for pointer polls and shortcut commands.
+    match command {
+        b"j/monitors" | b"j/clients" => ipc_request_within(command, Duration::from_millis(400)),
+        _ => ipc_request(command),
+    }
 }
 /// One request on Hyprland's command socket, for `hyprland_binds`: no tracking needed.
 pub(super) fn ipc_request(command: &[u8]) -> Option<Vec<u8>> {
@@ -189,22 +249,11 @@ fn snapshot() -> Option<Snapshot> {
         }
     }
     let value = (|| {
-        let mut monitors: Vec<Monitor> = query(b"j/monitors")?;
-        if monitors.len() != 1 {
+        let monitors: Vec<Monitor> = query(b"j/monitors")?;
+        if monitors.is_empty() || monitors.iter().any(|m| m.geometry().is_none()) {
             return None;
         }
-        let monitor = monitors.pop()?;
-        if monitor.x != 0.
-            || monitor.y != 0.
-            || monitor.transform != 0
-            || !monitor.scale.is_finite()
-            || monitor.scale <= 0.
-            || monitor.width <= 0.
-            || monitor.height <= 0.
-        {
-            return None;
-        }
-        Some(Snapshot { clients: query(b"j/clients")?, monitor })
+        Some(Snapshot { clients: query(b"j/clients")?, monitors })
     })();
     *cache = Some((Instant::now(), value.clone()));
     value
@@ -212,7 +261,7 @@ fn snapshot() -> Option<Snapshot> {
 fn matches_frame(client: &Client, monitor: &Monitor, width: u32, height: u32) -> bool {
     // Wayland fractional buffer scaling uses 120ths; Hyprland's JSON rounds
     // 1.3333 to 1.33. Accept neither arbitrary aspect ratios nor stale buffers.
-    let scale = (monitor.scale * 120.).round() / 120.;
+    let scale = monitor.scale();
     let size_matches = |scale: f64| {
         (client.size[0] * scale - f64::from(width)).abs() <= 1.
             && (client.size[1] * scale - f64::from(height)).abs() <= 1.
@@ -227,8 +276,7 @@ fn unique_match(snapshot: &Snapshot, width: u32, height: u32) -> Option<&Client>
 /// Kimochi's own windows (`own`) are never the shared one, so they do not make a size ambiguous:
 /// on a tiling desktop the Log and the game often split the screen into equal halves.
 fn unique_match_besides(snapshot: &Snapshot, width: u32, height: u32, own: u32) -> Option<&Client> {
-    let mut matches =
-        snapshot.clients.iter().filter(|c| c.pid != own && matches_frame(c, &snapshot.monitor, width, height));
+    let mut matches = snapshot.clients.iter().filter(|c| c.pid != own && snapshot.matches(c, width, height));
     let candidate = matches.next()?;
     (matches.next().is_none() && candidate.mapped && !candidate.hidden).then_some(candidate)
 }
@@ -261,8 +309,9 @@ pub fn tracked(source: &str) -> Option<(Rect, bool)> {
     let Some(client) = resolve(&snapshot, &binding) else {
         return Some((binding.bounds, false));
     };
-    let rect = rect(client)?;
-    let monitor = &snapshot.monitor;
+    let Some(rect) = snapshot.local(client) else { return Some((binding.bounds, false)) };
+    let monitor = snapshot.monitor(client)?;
+    let output = monitor.geometry()?;
     let foreground_ok = snapshot
         .clients
         .iter()
@@ -272,10 +321,10 @@ pub fn tracked(source: &str) -> Option<(Rect, bool)> {
         && client.mapped
         && !client.hidden
         && client.workspace.id == monitor.workspace.id
-        && rect.x < monitor.x + monitor.width / monitor.scale
-        && rect.x + rect.width > monitor.x
-        && rect.y < monitor.y + monitor.height / monitor.scale
-        && rect.y + rect.height > monitor.y;
+        && rect.x < output.width
+        && rect.x + rect.width > 0.
+        && rect.y < output.height
+        && rect.y + rect.height > 0.;
     Some((rect, visible))
 }
 pub fn frame_bounds(source: &str, width: u32, height: u32) -> Option<Rect> {
@@ -292,20 +341,14 @@ pub fn frame_bounds(source: &str, width: u32, height: u32) -> Option<Rect> {
             address: client.address.clone(),
             pid: client.pid,
             app: client.app.clone(),
-            bounds: rect(client)?,
+            bounds: snapshot.local(client)?,
         });
         eprintln!("Hyprland portal window linked: source={source} pid={} frame={width}x{height}", client.pid);
     }
     let client = resolve(&snapshot, binding.as_ref()?)?;
-    (client.mapped && !client.hidden && matches_frame(client, &snapshot.monitor, width, height))
-        .then(|| rect(client))
+    (client.mapped && !client.hidden && snapshot.matches(client, width, height))
+        .then(|| snapshot.local(client))
         .flatten()
-}
-pub fn enrich(frame: &mut Frame) {
-    if let Some(bounds) = frame_bounds(&frame.info.source_id, frame.info.full_width, frame.info.full_height) {
-        frame.info.scale_factor = f64::from(frame.info.full_width) / bounds.width;
-        frame.info.source_bounds = Some(bounds);
-    }
 }
 
 /// The process of the window `source` is linked to (see `kwin::linked_pid`).
@@ -402,20 +445,14 @@ fn candidates_in(snapshot: &Snapshot, width: u32, height: u32) -> Vec<&Client> {
     snapshot
         .clients
         .iter()
-        .filter(|c| {
-            c.mapped
-                && !c.hidden
-                && c.pid != crate::flatpak::own_pid()
-                && matches_frame(c, &snapshot.monitor, width, height)
-        })
+        .filter(|c| c.mapped && !c.hidden && c.pid != crate::flatpak::own_pid() && snapshot.matches(c, width, height))
         .collect()
 }
 fn explicit_match<'a>(snapshot: &'a Snapshot, address: &str, width: u32, height: u32) -> Option<&'a Client> {
     candidates_in(snapshot, width, height).into_iter().find(|c| c.address == address)
 }
 pub fn candidates(width: u32, height: u32) -> Result<serde_json::Value, String> {
-    let snapshot = snapshot()
-        .ok_or("Native window linking currently needs Hyprland with one unrotated output at the desktop origin")?;
+    let snapshot = snapshot().ok_or("Hyprland window geometry is unavailable")?;
     Ok(candidates_in(&snapshot, width, height)
         .into_iter()
         .map(|c| serde_json::json!({"address":c.address,"title":c.title,"app":c.app}))
@@ -431,7 +468,7 @@ pub fn link(source: &str, address: &str, width: u32, height: u32) -> Result<(), 
         address: client.address.clone(),
         pid: client.pid,
         app: client.app.clone(),
-        bounds: rect(client).ok_or("Invalid window bounds")?,
+        bounds: snapshot.local(client).ok_or("Invalid window bounds")?,
     });
     eprintln!("Hyprland portal window explicitly linked: source={source} pid={}", client.pid);
     Ok(())
@@ -461,8 +498,33 @@ mod tests {
         )
         .unwrap();
         let client = serde_json::from_value(serde_json::json!({"address":"0x1","pid":42,"class":"game","at":[100,40],"size":[1245,1030],"mapped":true,"hidden":false,"monitor":0,"workspace":{"id":1}})).unwrap();
-        Snapshot { clients: vec![client], monitor }
+        Snapshot { clients: vec![client], monitors: vec![monitor] }
     }
+    #[test]
+    fn client_without_focus_history_does_not_break_the_snapshot() {
+        let clients: Vec<Client> = serde_json::from_str(r#"[{"address":"0xabc","pid":42,"class":"Game","at":[-20,0],"size":[900,600],"mapped":true,"hidden":false,"monitor":1,"workspace":{"id":2},"focusHistoryID":-1}]"#).unwrap();
+        assert_eq!(clients[0].focus_history, Some(-1));
+    }
+
+    #[test]
+    fn moving_between_outputs_uses_the_new_scale_rotation_and_origin() {
+        let mut s = sample();
+        s.monitors.push(serde_json::from_str(r#"{"id":5,"x":-864,"y":-200,"width":1920,"height":1080,"scale":1.25,"transform":1,"activeWorkspace":{"id":2}}"#).unwrap());
+        s.clients[0].monitor = 5;
+        s.clients[0].at = [-800., -170.];
+        s.clients[0].size = [640., 480.];
+        let c = unique_match(&s, 800, 600).unwrap();
+        let output = s.monitor(c).unwrap().geometry().unwrap();
+        assert_eq!((output.width, output.height), (864., 1536.));
+        assert_eq!(
+            super::super::screens::relative(&rect(c).unwrap(), &output),
+            Rect { x: 64., y: 30., width: 640., height: 480. }
+        );
+        assert!(unique_match(&s, 853, 640).is_none());
+        s.monitors.pop();
+        assert!(unique_match(&s, 800, 600).is_none());
+    }
+
     #[test]
     fn fractional_buffer_matches_but_different_or_stale_shapes_do_not() {
         let s = sample();

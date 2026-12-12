@@ -500,6 +500,8 @@ pub fn capabilities() -> Value {
             // A Flatpak sandbox: some compositors (Hyprland) hide layer-shell from sandboxed apps.
             "flatpak": crate::flatpak::in_flatpak(),
             "xwayland": s.xwayland || gamescope::active(),
+            // The portal share's stream: DMA-BUF offered, the format it settled on, why it ended.
+            "portalStream": if portal { kimochi_capture::last_portal_stream() } else { None },
         },
         "keys": {"primaryModifier": "ctrl", "labels": "words", "superName": "Super", "mouseButtons": "unsupported", "lookupButtons": lookup_buttons()},
         "capture": {

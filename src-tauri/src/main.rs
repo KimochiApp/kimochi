@@ -5618,6 +5618,20 @@ static SOURCE_STATE: Mutex<Option<(String, platform::WindowState)>> = Mutex::new
 /// Bumped by each `watch_source`, so the watch reports the window again.
 static WATCH_ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Clear the chosen source if the backend confirms it has closed (`sources::clear_if_closed`),
+/// and record that, with why a portal share's stream ended (#391).
+fn clear_closed_source(handle: &tauri::AppHandle, service: &Shared, source_id: &str) -> bool {
+    if !sources::clear_if_closed(service, source_id) {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    let stream = source_id.starts_with("portal:").then(kimochi_capture::last_portal_stream).flatten();
+    #[cfg(not(target_os = "linux"))]
+    let stream: Option<()> = None;
+    record(handle, service, json!({ "check": "source-closed", "sourceId": source_id, "stream": stream }));
+    true
+}
+
 fn spawn_source_watch(handle: tauri::AppHandle, service: Shared) {
     std::thread::spawn(move || {
         let mut last: Option<(String, platform::WindowState)> = None;
@@ -5644,6 +5658,18 @@ fn spawn_source_watch(handle: tauri::AppHandle, service: Shared) {
                 last = None;
                 continue;
             };
+            // A shared screen has no window to query: it is followed through its stream, which
+            // says when it ended (#391), and cleared as a closed window is.
+            #[cfg(target_os = "linux")]
+            if ticks.is_multiple_of(5) {
+                let ended = kimochi_capture::last_portal_stream().is_some_and(|stream| stream.ended.is_some());
+                if sources::shared_screen_ended(&source_id, ended) && clear_closed_source(&handle, &service, &source_id)
+                {
+                    last = None;
+                    missing = None;
+                    continue;
+                }
+            }
             let Some(window) = SourceId::parse(&source_id).filter(|id| id.is_window()) else {
                 compact::forget_source(&handle);
                 continue;
@@ -5661,8 +5687,7 @@ fn spawn_source_watch(handle: tauri::AppHandle, service: Shared) {
                 };
                 if since.elapsed() >= Duration::from_millis(600) && confirmed.elapsed() >= Duration::from_secs(2) {
                     confirmed = std::time::Instant::now();
-                    if sources::clear_if_closed(&service, &source_id) {
-                        record(&handle, &service, json!({ "check": "source-closed", "sourceId": source_id }));
+                    if clear_closed_source(&handle, &service, &source_id) {
                         last = None;
                         missing = None;
                     }
