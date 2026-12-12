@@ -8,7 +8,7 @@ use crate::platform;
 use crate::state::{descriptor_key, descriptor_type, Image, Service, Shared, Thumbnail};
 use base64::Engine;
 use kimochi_capture::{
-    crop_rect, Capabilities, CaptureBackend, CaptureError, CaptureRequest, Crop, Frame, Source, SourceId,
+    crop_rect, Capabilities, CaptureBackend, CaptureError, CaptureRequest, Crop, Frame, Platform, Source, SourceId,
 };
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -626,6 +626,14 @@ fn clear_closed(service: &Service, source_id: &str) -> bool {
     true
 }
 
+/// Whether the chosen source is a shared screen whose stream has `ended` (the portal stream's
+/// report, #391), so the source watch should ask whether it has closed. A shared window is
+/// followed through the desktop's window queries instead; a screen has none.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn shared_screen_ended(source_id: &str, ended: bool) -> bool {
+    ended && SourceId::parse(source_id).is_some_and(|id| id.platform() == Platform::Portal && !id.is_window())
+}
+
 /// Whether the chosen window, which no longer answers the desktop's window queries, has closed:
 /// asked of the capture backend, whose `stale_source` is "closed" on every platform (a minimised
 /// or off-workspace window is `unavailable`). Clears the selection when it has. Skipped while a
@@ -1052,6 +1060,17 @@ mod tests {
         assert_eq!(err_for("macos:display:1", CaptureError::new("stale_source", "Closed.")), "gone: Closed.");
         assert_eq!(closed("macos:window:1:2"), "gone: that source has closed; refresh the list and pick again");
         assert!(closed("portal:window:3").starts_with("gone: pick-again: "));
+    }
+
+    #[test]
+    fn only_a_shared_screen_whose_stream_ended_is_checked_for_closing() {
+        let screen = SourceId::display(Platform::Portal, 78).to_string();
+        let window = SourceId::Window { platform: Platform::Portal, handle: "79".into(), pid: None }.to_string();
+        assert!(shared_screen_ended(&screen, true));
+        assert!(!shared_screen_ended(&screen, false), "a live share is left alone");
+        assert!(!shared_screen_ended(&window, true), "a window is followed by its window queries");
+        assert!(!shared_screen_ended(&SourceId::display(Platform::Wayland, 1).to_string(), true));
+        assert!(!shared_screen_ended("not an id", true));
     }
 
     #[test]

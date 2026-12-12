@@ -605,15 +605,24 @@ pub(crate) mod backend {
     }
 
     impl Shared {
-        /// Note why the stream ended, the first time it does.
+        /// Note why the stream ended, the first time it does. Not once the backend has asked
+        /// for the session to stop: its own disconnect is no ending to report.
         pub(crate) fn note_end(&self, why: impl FnOnce() -> String) {
-            if self.report {
+            if self.report && !self.stop.load(Ordering::SeqCst) {
                 super::note_stream(|r| {
                     if r.ended.is_none() {
                         r.ended = Some(why());
                     }
                 });
             }
+        }
+
+        /// The stream can't go on: say so to captures, and have the portal thread close the
+        /// session, so the compositor stops casting rather than sitting in its error state
+        /// until the next pick (#391).
+        pub(crate) fn finish(&self) {
+            self.closed.store(true, Ordering::SeqCst);
+            self.stop.store(true, Ordering::SeqCst);
         }
     }
 
@@ -1085,6 +1094,8 @@ pub(crate) mod backend {
         retry: Option<(pw::channel::Sender<usize>, usize)>,
         /// Replaced by the fallback's fresh stream: its callbacks do nothing.
         retired: bool,
+        /// Stops the thread's loop, which then disconnects every stream.
+        quit: pw::channel::Sender<()>,
     }
 
     /// The PipeWire thread's EGL reader for DMA-BUF frames, made when first needed.
@@ -1124,8 +1135,19 @@ pub(crate) mod backend {
             shared: Arc<Shared>,
             dmabuf: Readback,
             retry: Option<(pw::channel::Sender<usize>, usize)>,
+            quit: pw::channel::Sender<()>,
         ) -> Self {
-            Self { slot, shared, format: None, dmabuf, framed: false, negotiated: false, retry, retired: false }
+            Self { slot, shared, format: None, dmabuf, framed: false, negotiated: false, retry, retired: false, quit }
+        }
+
+        /// The stream is over for good: note why, wake waiting captures, close the portal
+        /// session and leave the loop, which disconnects the stream. (Until #391 a failed
+        /// stream stayed connected, and the compositor kept casting, until the next pick.)
+        fn end(&self, why: impl FnOnce() -> String) {
+            self.shared.note_end(why);
+            self.slot.end();
+            self.shared.finish();
+            let _ = self.quit.send(());
         }
 
         fn publish(
@@ -1175,7 +1197,7 @@ pub(crate) mod backend {
                     // An error on the core object means the connection is gone.
                     if id == pw::core::PW_ID_CORE {
                         shared.note_end(|| format!("connection: {message} ({res})"));
-                        shared.closed.store(true, Ordering::SeqCst);
+                        shared.finish();
                         if let Some(mainloop) = weak.upgrade() {
                             mainloop.quit();
                         }
@@ -1199,12 +1221,14 @@ pub(crate) mod backend {
             });
         }
         let formats = format_offers(&offers).ok_or("could not build the format request")?;
+        // Stops the loop: the backend's stop, or a stream that ended for good.
+        let (stop_tx, stop_rx) = pw::channel::channel::<()>();
         // A stream whose producer refuses shared memory asks for its reconnection here.
         let (retry_tx, retry_rx) = pw::channel::channel::<usize>();
         let streams: Rc<RefCell<Vec<Opened>>> = Rc::new(RefCell::new(Vec::new()));
         for (index, (node, slot)) in nodes.iter().enumerate() {
             let retry = (dmabuf == super::Dmabuf::IfRefused).then(|| (retry_tx.clone(), index));
-            let data = StreamData::new(slot.clone(), shared.clone(), readback.clone(), retry);
+            let data = StreamData::new(slot.clone(), shared.clone(), readback.clone(), retry, stop_tx.clone());
             let opened = open_stream(&core, *node, data, &formats)?;
             streams.borrow_mut().push(opened);
         }
@@ -1216,6 +1240,7 @@ pub(crate) mod backend {
         // read as the share ending, #391.)
         let _retry = retry_rx.attach(mainloop.loop_(), {
             let (readback, shared, streams, core) = (readback.clone(), shared.clone(), streams.clone(), core.clone());
+            let quit = stop_tx.clone();
             let nodes = nodes.to_vec();
             move |index: usize| {
                 let Some((node, slot)) = nodes.get(index) else { return };
@@ -1228,7 +1253,8 @@ pub(crate) mod backend {
                 } else {
                     format_offers(&offers).ok_or_else(|| "could not build the format request".to_string()).and_then(
                         |formats| {
-                            let data = StreamData::new(slot.clone(), shared.clone(), readback.clone(), None);
+                            let data =
+                                StreamData::new(slot.clone(), shared.clone(), readback.clone(), None, quit.clone());
                             open_stream(&core, *node, data, &formats)
                         },
                     )
@@ -1244,13 +1270,13 @@ pub(crate) mod backend {
                     Err(why) => {
                         shared.note_end(|| format!("shared memory refused; DMA-BUF fallback failed: {why}"));
                         slot.end();
-                        shared.closed.store(true, Ordering::SeqCst);
+                        shared.finish();
+                        let _ = quit.send(());
                     }
                 }
             }
         });
 
-        let (stop_tx, stop_rx) = pw::channel::channel::<()>();
         let weak = mainloop.downgrade();
         let _stop = stop_rx.attach(mainloop.loop_(), move |()| {
             if let Some(mainloop) = weak.upgrade() {
@@ -1318,19 +1344,15 @@ pub(crate) mod backend {
                         }
                         // Reconnected from the loop, outside this callback.
                         if tx.send(index).is_err() {
-                            data.shared.note_end(|| "shared memory refused; no DMA-BUF fallback".into());
-                            data.slot.end();
-                            data.shared.closed.store(true, Ordering::SeqCst);
+                            data.end(|| "shared memory refused; no DMA-BUF fallback".into());
                         }
                     }
                     Transition::Ended => {
                         // "no more input formats" here is a format mismatch with the producer.
-                        data.shared.note_end(|| match &new {
+                        data.end(|| match &new {
                             S::Error(message) => format!("error: {message}"),
                             _ => "disconnected".into(),
                         });
-                        data.slot.end();
-                        data.shared.closed.store(true, Ordering::SeqCst);
                     }
                 }
             })
@@ -1957,6 +1979,22 @@ pub(crate) mod backend {
     #[cfg(test)]
     mod freshness_tests {
         use super::*;
+        #[test]
+        fn a_stream_that_ends_for_good_closes_the_session() {
+            let shared = Shared::default();
+            shared.finish();
+            assert!(shared.closed.load(Ordering::SeqCst), "captures see the share as closed");
+            assert!(shared.stop.load(Ordering::SeqCst), "the portal thread closes the session");
+        }
+
+        #[test]
+        fn the_backends_own_stop_is_no_ending_to_report() {
+            let shared = Shared { report: true, ..Default::default() };
+            shared.stop.store(true, Ordering::SeqCst);
+            // Disconnecting on the backend's stop reports Paused → Unconnected.
+            shared.note_end(|| panic!("a stop asked for is not why the share ended"));
+        }
+
         #[test]
         fn cached_frame_before_suppression_is_never_returned() {
             let slot = Slot::default();

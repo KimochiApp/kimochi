@@ -214,6 +214,12 @@ output-local with a layer-shell overlay, which follows the window's output. Veri
   (NixOS 27.05pre, Niri 26.04 from nixpkgs, Flatpak, aarch64 virgl): 1.4.0 fails with PipeWire's
   "no more input formats"; the fix negotiates `dmabuf Bgrx`, window and screen picks stay up and
   Scan reads text. PipeWire errors from inside the Flatpak go to the journal, not stderr.
+  A stream that ends for good (an error, a failed fallback, a lost connection) now leaves the
+  PipeWire loop, which disconnects it, and closes the portal session (`Shared::finish`): before,
+  the stream stayed connected and the compositor kept its cast in Error until the next pick. A
+  shared screen has no window for the source watch to query, so the watch follows its stream's
+  report instead (`sources::shared_screen_ended`) and clears it, with a `source-closed` line,
+  as it clears a closed window.
 
 NixOS Steam gives Wine a private `/tmp`. `text_hook/wine.rs` detects a private Wine socket
 and distinct user/mount namespaces, then launches helpers through util-linux's `nsenter
