@@ -76,7 +76,10 @@ const XBOX = [
   'L5',
   'R5',
   'Left pad',
-  'Right pad'
+  'Right pad',
+  // What only a DualSense has, read from its HID reports on Windows (gamepad_dualsense.rs).
+  'Touchpad',
+  'Mic'
 ]
 
 /** The names a PlayStation pad prints, where they differ from the Xbox ones. */

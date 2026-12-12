@@ -40,6 +40,10 @@ const STANDARD: [Button; 17] = [
 #[path = "gamepad_xinput.rs"]
 mod xinput;
 
+#[cfg(windows)]
+#[path = "gamepad_dualsense.rs"]
+mod dualsense;
+
 /// What one tick read from the controllers, whichever backend read them.
 struct Tick {
     backend: &'static str,
@@ -90,6 +94,14 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
     let mut gilrs = if xinput.is_some() { None } else { new_gilrs() };
     #[cfg(windows)]
     let mut xinput_probed = Instant::now();
+    // A DualSense is read from its HID reports while no XInput controller is connected
+    // (gamepad_dualsense.rs): Windows.Gaming.Input sees none of its presses once Steam Input
+    // has switched it to its full Bluetooth report.
+    #[cfg(windows)]
+    let mut dualsense = dualsense::Reader::default();
+    // Whether the last tick read a DualSense.
+    #[cfg(windows)]
+    let mut dualsense_read = false;
     // Without gilrs there is nothing to read. (On Windows the poll runs anyway: an XInput
     // controller can still connect.)
     #[cfg(not(windows))]
@@ -153,6 +165,28 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
                 raw = RawEventLog::default();
                 logged_pads = None;
             }
+            // Without XInput, a connected DualSense takes the reading from gilrs, and the last one
+            // leaving hands it back.
+            #[cfg(windows)]
+            if xinput.is_none() {
+                dualsense.rescan();
+                let connected = dualsense.connected();
+                // Only the moment the last one leaves: gilrs failing to start is not retried
+                // every tick.
+                let hand_over = if connected {
+                    gilrs.take().is_some()
+                } else if std::mem::replace(&mut dualsense_read, false) {
+                    gilrs = new_gilrs();
+                    true
+                } else {
+                    false
+                };
+                dualsense_read |= connected;
+                if hand_over {
+                    raw = RawEventLog::default();
+                    logged_pads = None;
+                }
+            }
             if let Some(gilrs) = gilrs.as_mut() {
                 // Wake as soon as input arrives rather than on a fixed frame, so a stick sweeping
                 // the controller menu is reported the moment it moves. The timeout keeps hotplug
@@ -187,6 +221,7 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
                 #[cfg(windows)]
                 None => match xinput.as_mut() {
                     Some(xinput) => xinput.read(preferred, &mut logged_pads),
+                    None if dualsense.connected() => dualsense.read(preferred, &mut logged_pads),
                     None => Tick::empty(BACKEND),
                 },
                 #[cfg(not(windows))]
