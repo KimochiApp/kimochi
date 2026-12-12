@@ -730,7 +730,7 @@ mouse button on macOS is the exception, above).
 **Gamepad is owned by Rust, not the webview.** Emits `gamepad`
 `{gamepads, activeGamepadIndex, buttonStates, axisStates, overlayNavigation, backend}` in the shape of
 `src/renderer/src/hooks/useGamepad.ts`; `backend` names what reads the controllers
-(`windows-gaming-input`, `xinput`, `iokit` or `evdev`). The active controller is
+(`windows-gaming-input`, `dualsense-hid`, `xinput`, `iokit` or `evdev`). The active controller is
 `gamepadSettings.preferredGamepadIndex` while that one is connected, else the one a button was last
 pressed on, else the first (`pick_active`), so a silent virtual pad listed first (Steam Input,
 DS4Windows, ViGEm) does not hide the real one. Each of `gamepads` also carries what it sends right
@@ -748,7 +748,18 @@ another app (the game) is in front. So whenever an XInput controller is connecte
 `gamepad_xinput.rs` polls `XInputGetState` for the four XInput slots instead: Xbox-style
 controllers only, no Home button, no USB ids, read whether or not Kimochi has focus. While gilrs
 reads, the poll asks XInput once a second whether a controller has connected; when the last XInput
-controller leaves it goes back to gilrs. Only one runs at a time, and there is no setting. **Unverified:**
+controller leaves it goes back to gilrs and the DualSense reader.
+
+Without XInput, `gamepad_dualsense.rs` opens DualSense and DualSense Edge HID interfaces for
+shared reading alongside Steam. It reads USB report `0x01` and both Bluetooth reports, short
+`0x01` and full `0x31`. The HID reader replaces each matching Sony vendor/product entry in
+gilrs's list once, in place, and appends any remaining HID pads. Other pads still use gilrs.
+The primary index and last press apply across the combined list. The event's `backend` describes
+the active pad. The connection log includes `bus` (`usb` or `bluetooth`) for HID pads.
+Their `buttonStates` has 25 slots. Positions 17–22 stay false (reserved for Steam Deck controls),
+23 is the touchpad click and 24 is the mic button. Short Bluetooth reports have no mic bit.
+
+**Unverified:**
 gilrs reads HID through IOKit, and whether events arrive on a plain polling thread
 without a CFRunLoop has not been tested in-app.
 

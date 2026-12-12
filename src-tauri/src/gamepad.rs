@@ -99,9 +99,6 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
     // has switched it to its full Bluetooth report.
     #[cfg(windows)]
     let mut dualsense = dualsense::Reader::default();
-    // Whether the last tick read a DualSense.
-    #[cfg(windows)]
-    let mut dualsense_read = false;
     // Without gilrs there is nothing to read. (On Windows the poll runs anyway: an XInput
     // controller can still connect.)
     #[cfg(not(windows))]
@@ -165,34 +162,21 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
                 raw = RawEventLog::default();
                 logged_pads = None;
             }
-            // Without XInput, a connected DualSense takes the reading from gilrs, and the last one
-            // leaving hands it back.
+            // Keep gilrs for the other controllers. Its event queue cannot wake the poll for
+            // HID input, so use the XInput polling interval while a DualSense is present.
             #[cfg(windows)]
             if xinput.is_none() {
                 dualsense.rescan();
-                let connected = dualsense.connected();
-                // Only the moment the last one leaves: gilrs failing to start is not retried
-                // every tick.
-                let hand_over = if connected {
-                    gilrs.take().is_some()
-                } else if std::mem::replace(&mut dualsense_read, false) {
-                    gilrs = new_gilrs();
-                    true
-                } else {
-                    false
-                };
-                dualsense_read |= connected;
-                if hand_over {
-                    raw = RawEventLog::default();
-                    logged_pads = None;
-                }
             }
+            let timeout = IDLE_TICK;
+            #[cfg(windows)]
+            let timeout = if dualsense.connected() { POLL_TICK } else { timeout };
             if let Some(gilrs) = gilrs.as_mut() {
                 // Wake as soon as input arrives rather than on a fixed frame, so a stick sweeping
                 // the controller menu is reported the moment it moves. The timeout keeps hotplug
                 // and settings current while nothing is pressed; MIN_TICK lets a burst of events
                 // settle into one tick instead of one tick each.
-                if let Some(event) = gilrs.next_event_blocking(Some(IDLE_TICK)) {
+                if let Some(event) = gilrs.next_event_blocking(Some(timeout)) {
                     raw.note(gilrs, &event);
                 }
                 let since = last_tick.elapsed();
@@ -217,11 +201,14 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
             }
             let preferred: Option<usize> = service.settings.get_or("gamepadSettings.preferredGamepadIndex", None);
             let tick = match gilrs.as_ref() {
+                #[cfg(windows)]
+                _ if xinput.is_none() && dualsense.connected() => {
+                    dualsense.read(gilrs.as_ref(), &mut raw, preferred, &mut logged_pads)
+                }
                 Some(gilrs) => read_gilrs(gilrs, &mut raw, preferred, &mut logged_pads),
                 #[cfg(windows)]
                 None => match xinput.as_mut() {
                     Some(xinput) => xinput.read(preferred, &mut logged_pads),
-                    None if dualsense.connected() => dualsense.read(preferred, &mut logged_pads),
                     None => Tick::empty(BACKEND),
                 },
                 #[cfg(not(windows))]
@@ -412,43 +399,45 @@ fn read_gilrs(
     log_pads(logged, names, BACKEND, || {
         pads.iter().enumerate().map(|(index, (_, pad))| describe_pad(index, pad)).collect()
     });
-    let devices: Vec<_> = pads
-        .iter()
-        .enumerate()
-        .map(|(index, (_, pad))| {
-            let mut device = json!({
-                "index": index,
-                "id": pad.name(),
-                "connected": pad.is_connected(),
-                // gilrs normalises to a standard layout, which is what the
-                // stored button indices assume.
-                "mapping": "standard",
-                "buttons": STANDARD.len(),
-                "axes": 4,
-                "timestamp": 0,
-            });
-            if let (Some(device), Some(raw)) = (device.as_object_mut(), raw_activity(pad, &raw.rests).as_object()) {
-                device.extend(raw.clone());
-            }
-            device
-        })
-        .collect();
+    let devices: Vec<_> = pads.iter().enumerate().map(|(index, (_, pad))| gilrs_device(index, pad, raw)).collect();
     let last_pressed = raw.last_pressed.and_then(|id| pads.iter().position(|(pad, _)| *pad == id));
     let active = pick_active(preferred, pads.len(), last_pressed);
     raw.flush(Some(active.and_then(|index| pads.get(index)).map(|(id, _)| *id)));
     let mut tick = Tick::empty(BACKEND);
     if let Some((_, pad)) = active.and_then(|index| pads.get(index)) {
-        tick.buttons = STANDARD.iter().map(|button| pad.is_pressed(*button)).collect();
-        tick.axes = vec![
-            f64::from(pad.value(gilrs::Axis::LeftStickX)),
-            f64::from(pad.value(gilrs::Axis::LeftStickY)),
-            f64::from(pad.value(gilrs::Axis::RightStickX)),
-            f64::from(pad.value(gilrs::Axis::RightStickY)),
-        ];
+        read_gilrs_state(&mut tick, pad);
     }
     tick.devices = devices;
     tick.active = active;
     tick
+}
+
+fn gilrs_device(index: usize, pad: &gilrs::Gamepad, raw: &RawEventLog) -> Value {
+    let mut device = json!({
+        "index": index,
+        "id": pad.name(),
+        "connected": pad.is_connected(),
+        // gilrs normalises to a standard layout, which is what the
+        // stored button indices assume.
+        "mapping": "standard",
+        "buttons": STANDARD.len(),
+        "axes": 4,
+        "timestamp": 0,
+    });
+    if let (Some(device), Some(raw)) = (device.as_object_mut(), raw_activity(pad, &raw.rests).as_object()) {
+        device.extend(raw.clone());
+    }
+    device
+}
+
+fn read_gilrs_state(tick: &mut Tick, pad: &gilrs::Gamepad) {
+    tick.buttons = STANDARD.iter().map(|button| pad.is_pressed(*button)).collect();
+    tick.axes = vec![
+        f64::from(pad.value(gilrs::Axis::LeftStickX)),
+        f64::from(pad.value(gilrs::Axis::LeftStickY)),
+        f64::from(pad.value(gilrs::Axis::RightStickX)),
+        f64::from(pad.value(gilrs::Axis::RightStickY)),
+    ];
 }
 
 /// One controller as gilrs sees it, for the diagnostics log. The uuid and ids name the model,

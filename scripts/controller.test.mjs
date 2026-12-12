@@ -130,6 +130,9 @@ test("a PlayStation pad is known by Sony's vendor ID or its name, and named as i
   assert.equal(buttonName(BUTTON.view, 'dualshock'), 'Share')
   assert.equal(buttonName(BUTTON.start, 'dualshock'), 'Options')
   assert.equal(buttonName(BUTTON.up, 'dualsense'), '▲')
+  assert.equal(buttonName(22, 'xbox'), 'Right pad')
+  assert.equal(buttonName(23, 'dualsense'), 'Touchpad')
+  assert.equal(buttonName(24, 'dualsense'), 'Mic')
 })
 
 test('PlayStation symbols are drawn, all four on one square, and other names stay text', () => {

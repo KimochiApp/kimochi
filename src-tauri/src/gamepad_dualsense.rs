@@ -7,7 +7,7 @@
 //! .Input also delivers nothing while another app (the game) is in front. Reading the reports here
 //! works in both of the pad's modes, over USB and Bluetooth, whichever window has focus, and beside
 //! Steam: Windows lets several readers share a HID controller.
-use super::{pick_active, Tick, RAW_AXIS_SHOWN, RAW_BUTTON_EVENTS, STANDARD};
+use super::{pick_active, RawEventLog, Tick, RAW_AXIS_SHOWN, RAW_BUTTON_EVENTS, STANDARD};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,9 +25,9 @@ pub const BACKEND: &str = "dualsense-hid";
 
 /// `GUID_DEVINTERFACE_HID`.
 const HID_INTERFACE: GUID = GUID::from_u128(0x4d1e55b2_f16f_11cf_88cb_001111000030);
-const SONY: &str = "054c";
+const SONY: u16 = 0x054c;
 /// DualSense and DualSense Edge: the same reports.
-const PRODUCTS: [(&str, &str); 2] = [("0ce6", "DualSense"), ("0df2", "DualSense Edge")];
+const PRODUCTS: [(u16, &str); 2] = [(0x0ce6, "DualSense"), (0x0df2, "DualSense Edge")];
 /// How often the HID controllers are listed again, to find one that has connected.
 const RESCAN: Duration = Duration::from_secs(1);
 
@@ -192,11 +192,13 @@ fn is_bluetooth(path: &str) -> bool {
 
 /// The model a HID interface path names, if it is a DualSense: USB paths carry `vid_054c&pid_0ce6`,
 /// Bluetooth ones `vid&0002054c_pid&0ce6`.
-fn model(path: &str) -> Option<&'static (&'static str, &'static str)> {
+fn model(path: &str) -> Option<&'static (u16, &'static str)> {
     let path = path.to_ascii_lowercase();
-    let vid = path.contains(&format!("vid_{SONY}")) || path.contains(&format!("vid&0002{SONY}"));
+    let vid = path.contains(&format!("vid_{SONY:04x}")) || path.contains(&format!("vid&0002{SONY:04x}"));
     vid.then(|| {
-        PRODUCTS.iter().find(|(pid, _)| path.contains(&format!("pid_{pid}")) || path.contains(&format!("pid&{pid}")))
+        PRODUCTS
+            .iter()
+            .find(|(pid, _)| path.contains(&format!("pid_{pid:04x}")) || path.contains(&format!("pid&{pid:04x}")))
     })
     .flatten()
 }
@@ -231,7 +233,7 @@ fn hid_paths() -> Vec<String> {
 struct Pad {
     path: String,
     /// Product id and name.
-    model: &'static (&'static str, &'static str),
+    model: &'static (u16, &'static str),
     /// The last report read, none before the first.
     latest: Arc<Mutex<Option<State>>>,
     /// Cleared when reading fails: the pad went away.
@@ -242,7 +244,7 @@ struct Pad {
 }
 
 impl Pad {
-    fn open(path: String, model: &'static (&'static str, &'static str)) -> Option<Pad> {
+    fn open(path: String, model: &'static (u16, &'static str)) -> Option<Pad> {
         let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
         // SAFETY: `wide` is a NUL-terminated path that outlives the call.
         let handle = unsafe {
@@ -299,6 +301,35 @@ impl Pad {
     }
 }
 
+/// Keep the positions Settings uses for the primary controller. Replace each Windows.Gaming.Input
+/// copy in place, at most once per HID pad. A pad only visible through HID goes at the end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Source {
+    Gilrs(usize),
+    Hid(usize),
+}
+
+fn sources(gilrs: impl Iterator<Item = (Option<u16>, Option<u16>)>, products: &[u16]) -> Vec<Source> {
+    let mut used = vec![false; products.len()];
+    let mut slots = Vec::new();
+    for (index, ids) in gilrs.enumerate() {
+        let hid = products.iter().enumerate().position(|(i, &product)| !used[i] && ids == (Some(SONY), Some(product)));
+        slots.push(if let Some(i) = hid {
+            used[i] = true;
+            Source::Hid(i)
+        } else {
+            Source::Gilrs(index)
+        });
+    }
+    slots.extend((0..used.len()).filter(|&i| !used[i]).map(Source::Hid));
+    slots
+}
+
+fn active_slot(slots: &[Source], preferred: Option<usize>, last: Option<Source>) -> Option<usize> {
+    let index = last.and_then(|source| slots.iter().position(|s| *s == source));
+    pick_active(preferred, slots.len(), index)
+}
+
 #[derive(Default)]
 pub struct Reader {
     pads: Vec<Pad>,
@@ -334,13 +365,25 @@ impl Reader {
         !self.pads.is_empty()
     }
 
-    pub fn read(&mut self, preferred: Option<usize>, logged: &mut Option<Vec<String>>) -> Tick {
+    pub fn read(
+        &mut self,
+        gilrs: Option<&gilrs::Gilrs>,
+        raw: &mut RawEventLog,
+        preferred: Option<usize>,
+        logged: &mut Option<Vec<String>>,
+    ) -> Tick {
+        let pads: Vec<_> = gilrs.into_iter().flat_map(|g| g.gamepads()).collect();
+        let products: Vec<_> = self.pads.iter().map(|p| p.model.0).collect();
+        let slots = sources(pads.iter().map(|(_, p)| (p.vendor_id(), p.product_id())), &products);
         let mut pending: Vec<(usize, Value, bool)> = Vec::new();
         let states: Vec<State> = self.pads.iter().map(Pad::state).collect();
-        for (index, (pad, state)) in self.pads.iter_mut().zip(&states).enumerate() {
+        for (index, &source) in slots.iter().enumerate() {
+            let Source::Hid(i) = source else { continue };
+            let (pad, state) = (&mut self.pads[i], &states[i]);
             let before = pad.seen.replace(*state);
             if let Some(button) = newly_pressed(before.as_ref(), state) {
                 self.last_pressed = Some(pad.path.clone());
+                raw.last_pressed = None;
                 if !std::mem::replace(&mut pad.first_press, true) {
                     pending.push((
                         index,
@@ -378,45 +421,71 @@ impl Reader {
                 }
             }
         }
-        let names: Vec<String> = self.pads.iter().map(Pad::name).collect();
-        super::log_pads(logged, names.clone(), BACKEND, || {
-            self.pads
+        // A mirrored WGI event must not steal activity from the HID reader.
+        let last_gilrs = raw
+            .last_pressed
+            .and_then(|id| pads.iter().position(|(pad, _)| *pad == id))
+            .map(Source::Gilrs)
+            .filter(|source| slots.contains(source));
+        if last_gilrs.is_some() {
+            self.last_pressed = None;
+        }
+        let last_hid =
+            self.last_pressed.as_ref().and_then(|path| self.pads.iter().position(|p| &p.path == path)).map(Source::Hid);
+        let active = active_slot(&slots, preferred, last_gilrs.or(last_hid));
+        let selected = active.map(|index| slots[index]);
+        let backend = match selected {
+            Some(Source::Gilrs(_)) => super::BACKEND,
+            _ => BACKEND,
+        };
+        let names = slots
+            .iter()
+            .map(|source| match *source {
+                Source::Gilrs(i) => pads[i].1.name().to_owned(),
+                Source::Hid(i) => self.pads[i].name(),
+            })
+            .collect();
+        super::log_pads(logged, names, backend, || {
+            slots
                 .iter()
                 .enumerate()
-                .map(|(index, pad)| {
-                    let bluetooth = is_bluetooth(&pad.path);
-                    json!({ "index": index, "name": pad.name(), "connected": true,
-                        "bus": if bluetooth { "bluetooth" } else { "usb" } })
+                .map(|(index, source)| match *source {
+                    Source::Gilrs(i) => super::describe_pad(index, &pads[i].1),
+                    Source::Hid(i) => {
+                        let pad = &self.pads[i];
+                        json!({ "index": index, "name": pad.name(), "connected": true,
+                        "bus": if is_bluetooth(&pad.path) { "bluetooth" } else { "usb" } })
+                    }
                 })
                 .collect()
         });
-        let devices = states
+        let devices = slots
             .iter()
-            .zip(&names)
-            .zip(&self.pads)
             .enumerate()
-            .map(|(index, ((state, name), pad))| {
-                let (buttons, axes) = state.raw_activity();
-                json!({
-                    "index": index,
-                    "id": name,
-                    "connected": true,
-                    "mapping": "standard",
-                    "buttons": STANDARD.len(),
-                    "axes": 4,
-                    "timestamp": 0,
-                    "name": name,
-                    "mappingSource": "Driver",
-                    "vendor": SONY,
-                    "product": pad.model.0,
-                    "rawButtons": buttons,
-                    "rawAxes": axes,
-                })
+            .map(|(index, source)| match *source {
+                Source::Gilrs(i) => super::gilrs_device(index, &pads[i].1, raw),
+                Source::Hid(i) => {
+                    let pad = &self.pads[i];
+                    let name = pad.name();
+                    let (buttons, axes) = states[i].raw_activity();
+                    json!({
+                        "index": index,
+                        "id": name,
+                        "connected": true,
+                        "mapping": "standard",
+                        "buttons": NAMES.len(),
+                        "axes": 4,
+                        "timestamp": 0,
+                        "name": name,
+                        "mappingSource": "Driver",
+                        "vendor": format!("{SONY:04x}"),
+                        "product": format!("{:04x}", pad.model.0),
+                        "rawButtons": buttons,
+                        "rawAxes": axes,
+                    })
+                }
             })
             .collect();
-        let last_pressed =
-            self.last_pressed.as_ref().and_then(|path| self.pads.iter().position(|pad| &pad.path == path));
-        let active = pick_active(preferred, self.pads.len(), last_pressed);
         for (index, mut record, always) in pending {
             record["active"] = json!(active == Some(index));
             if always {
@@ -425,13 +494,22 @@ impl Reader {
                 crate::debug_report::trace_now(record);
             }
         }
-        let mut tick = Tick::empty(BACKEND);
+        let mut tick = Tick::empty(backend);
         tick.devices = devices;
         tick.active = active;
-        if let Some(state) = active.and_then(|index| states.get(index)) {
-            tick.buttons = state.pressed();
-            tick.axes = state.axes().to_vec();
-        }
+        let active_gilrs = match selected {
+            Some(Source::Gilrs(i)) => {
+                super::read_gilrs_state(&mut tick, &pads[i].1);
+                Some(pads[i].0)
+            }
+            Some(Source::Hid(i)) => {
+                tick.buttons = states[i].pressed();
+                tick.axes = states[i].axes().to_vec();
+                None
+            }
+            None => None,
+        };
+        raw.flush(Some(active_gilrs));
         tick
     }
 }
@@ -440,6 +518,56 @@ impl Reader {
 mod tests {
     use super::*;
     use gilrs::Button;
+
+    #[test]
+    fn mixed_controllers_keep_the_primary_and_follow_presses_without_one() {
+        use Source::{Gilrs, Hid};
+        let ds4 = (Some(SONY), Some(0x09cc));
+        let ds5 = (Some(SONY), Some(0x0ce6));
+        // The same primary before and after WGI notices the new HID controller.
+        for wgi in [vec![ds4], vec![ds4, ds5]] {
+            let slots = sources(wgi.into_iter(), &[0x0ce6]);
+            assert_eq!(slots, [Gilrs(0), Hid(0)]);
+            assert_eq!(active_slot(&slots, Some(0), Some(Hid(0))), Some(0));
+            assert_eq!(active_slot(&slots, Some(1), Some(Gilrs(0))), Some(1));
+            assert_eq!(active_slot(&slots, None, Some(Hid(0))), Some(1));
+            assert_eq!(active_slot(&slots, None, Some(Gilrs(0))), Some(0));
+        }
+        // Replacing a DualSense listed first must not renumber the DS4 either.
+        let slots = sources([ds5, ds4].into_iter(), &[0x0ce6]);
+        assert_eq!(slots, [Hid(0), Gilrs(1)]);
+        assert_eq!(active_slot(&slots, Some(1), Some(Hid(0))), Some(1));
+        assert_eq!(sources([ds4].into_iter(), &[]), [Gilrs(0)]);
+    }
+
+    #[test]
+    fn matches_each_hid_pad_once_and_keeps_unmatched_controllers() {
+        use Source::{Gilrs, Hid};
+        let ds5 = (Some(SONY), Some(0x0ce6));
+        let edge = (Some(SONY), Some(0x0df2));
+        let other = (Some(0x045e), Some(0x0ce6));
+        let wgi = [other, ds5, edge, ds5, (None, None)];
+        assert_eq!(sources(wgi.into_iter(), &[0x0df2, 0x0ce6]), [Gilrs(0), Hid(1), Hid(0), Gilrs(3), Gilrs(4)]);
+        assert_eq!(sources([ds5].into_iter(), &[0x0ce6, 0x0ce6]), [Hid(0), Hid(1)]);
+    }
+
+    #[test]
+    fn switching_to_full_bluetooth_does_not_repeat_a_held_press() {
+        let mut short = [0; 78];
+        short[..10].copy_from_slice(&[1, 128, 128, 128, 128, 0x28, 0, 0xfc, 0, 0]);
+        let before = State::parse(&short, true).unwrap();
+        let mut full = [0; 78];
+        full[..12].copy_from_slice(&[0x31, 0x01, 128, 128, 128, 128, 0, 0, 32, 0x28, 0, 0]);
+        let after = State::parse(&full, true).unwrap();
+        assert_eq!(newly_pressed(Some(&before), &after), None);
+        for (bit, index) in [(2, TOUCHPAD), (4, MIC)] {
+            full[11] = bit;
+            let now = State::parse(&full, true).unwrap();
+            assert_eq!(newly_pressed(Some(&after), &now), Some(index));
+            assert_eq!(newly_pressed(Some(&now), &after), None);
+            assert_eq!(State::parse(&full[1..], false).unwrap(), now);
+        }
+    }
 
     fn pressed(state: State) -> Vec<Button> {
         state.standard().iter().zip(STANDARD).filter(|(down, _)| **down).map(|(_, button)| button).collect()
@@ -509,8 +637,8 @@ mod tests {
         let bt = r"\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&0ce6#9&2d4f8894&1&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
         let usb = r"\\?\HID#VID_054C&PID_0DF2&MI_03#7&1#{4d1e55b2-f16f-11cf-88cb-001111000030}";
         let ds4 = r"\\?\HID#VID_054C&PID_09CC&MI_03#7&1#{4d1e55b2-f16f-11cf-88cb-001111000030}";
-        assert_eq!(model(bt), Some(&("0ce6", "DualSense")));
-        assert_eq!(model(usb), Some(&("0df2", "DualSense Edge")));
+        assert_eq!(model(bt), Some(&(0x0ce6, "DualSense")));
+        assert_eq!(model(usb), Some(&(0x0df2, "DualSense Edge")));
         assert_eq!(model(ds4), None);
         assert!(is_bluetooth(bt));
         assert!(!is_bluetooth(usb));
