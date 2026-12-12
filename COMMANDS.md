@@ -2978,8 +2978,10 @@ compositor's own window id: Mutter's, KWin's uuid, or the ext identifier). `sour
 on X11; `linux_window_geometry`'s link dialog and **Relink window overlay…** exist only for portal
 sources. A minimised window, or one on another workspace, captures as `unavailable` (`gone: hidden:`);
 a closed one as `stale_source`. `KIMOCHI_WAYLAND_CAPTURE=portal|mutter|kwin|ext|niri` forces a choice.
-A portal session on Niri also offers DMA-BUF formats (Niri 26.04 has nothing else);
-`KIMOCHI_PORTAL_DMABUF=1|0` forces that on or off anywhere.
+A portal session on Niri also offers DMA-BUF formats from the start (Niri 26.04 has nothing else);
+any other stream offers shared memory and reconnects once offering DMA-BUF too if the producer
+refuses it. `KIMOCHI_PORTAL_DMABUF=1|0|fallback` forces a portal session to offer it at once, never,
+or only if refused.
 On GNOME, `gnome_overlay` `track` takes `{operation: "bind", sourceId}` for a native window (the
 Shell's overlay then follows it by id) and the extension's `Windows` method lists and activates
 windows; startup updates an older extension in place (`gnome::refresh_for_native`). On Plasma ≤6.7

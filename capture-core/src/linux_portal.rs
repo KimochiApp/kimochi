@@ -39,8 +39,10 @@
 //! `MemPtr` or `MemFd` (mapped by PipeWire). Compositors that pad rows get a stride-aware
 //! copy; window streams that carry a `VideoCrop` region (GNOME) are cut to it. On Niri, the
 //! native driver and the portal session also offer BGRx and BGRA as DMA-BUFs, after shared
-//! memory, because Niri 26.04 offers nothing else (#273, #391; [`portal_offers_dmabuf`]);
-//! those frames are read back through EGL (`linux_dmabuf`). What a portal stream negotiated and
+//! memory, from the start, because Niri 26.04 offers nothing else (#273, #391;
+//! [`portal_dmabuf`]). Every other stream offers shared memory alone, and if the producer refuses
+//! it before any format is agreed, reconnects once offering the DMA-BUF formats too
+//! ([`stream_transition`]). DMA-BUF frames are read back through EGL (`linux_dmabuf`). What a portal stream negotiated and
 //! why it ended is kept for diagnostics ([`last_portal_stream`]).
 //!
 //! **Coordinates.** A monitor stream's position and size are in the compositor's
@@ -147,9 +149,14 @@ fn note_pick(update: impl FnOnce(&mut PortalPickInfo)) {
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortalStreamReport {
-    /// `offered` (DMA-BUF formats after shared memory), `no-egl` (wanted, but no usable EGL
-    /// to read them back), or `off` (shared memory only).
+    /// `offered` (DMA-BUF formats after shared memory from the start), `if-refused` (shared
+    /// memory, and DMA-BUF only if the producer turns it down), `fallback` (it did, and the
+    /// stream reconnected offering DMA-BUF too), `no-egl` (DMA-BUF wanted, but no usable EGL to
+    /// read it back), or `off` (shared memory only).
     pub dmabuf: &'static str,
+    /// PipeWire's error when the producer turned shared memory down, before the DMA-BUF
+    /// fallback (`no more input formats`).
+    pub refused: Option<String>,
     /// The format the producer and Kimochi settled on, as `shm Bgrx 1920x1080` or
     /// `dmabuf Bgrx 1920x1080`; `None` while nothing is negotiated.
     pub negotiated: Option<String>,
@@ -172,22 +179,75 @@ fn note_stream(update: impl FnOnce(&mut PortalStreamReport)) {
     update(LAST_STREAM.lock().unwrap().get_or_insert_with(PortalStreamReport::default));
 }
 
-/// Whether a portal session's stream also offers DMA-BUF formats (after shared memory).
+/// When a PipeWire stream offers DMA-BUF formats, which always come after shared memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dmabuf {
+    /// From the start: the producer is known to have nothing else (Niri 26.04).
+    Now,
+    /// Only if the producer turns shared memory down: the stream then reconnects once, offering
+    /// DMA-BUF too. A producer that has shared memory never costs an EGL context.
+    IfRefused,
+    /// Never (`KIMOCHI_PORTAL_DMABUF=0`, to see a producer's refusal as it is).
+    Never,
+}
+
+/// When a portal session's stream offers DMA-BUF.
 ///
 /// Niri 26.04 screencasts DMA-BUF only (#273), and behind the portal
 /// (xdg-desktop-portal-gnome, which asks Niri's own ScreenCast) the stream is still Niri's: a
 /// shared-memory-only consumer fails format negotiation the moment it connects, and the share
 /// reads as closed (#391). The Flatpak always takes this path, since the native Niri driver
-/// needs `NIRI_SOCKET`, which the sandbox can't reach. Elsewhere the portal's producers offer
-/// shared memory, so DMA-BUF stays off there and no EGL context is made for nothing.
-/// `KIMOCHI_PORTAL_DMABUF` (`1` or `0`) forces it either way.
-pub(crate) fn portal_offers_dmabuf(forced: Option<&str>, desktop: Option<&str>, niri_socket: bool) -> bool {
+/// needs `NIRI_SOCKET`, which the sandbox can't reach. So on Niri DMA-BUF is offered at once;
+/// anywhere else only if the producer refuses shared memory. `KIMOCHI_PORTAL_DMABUF` forces
+/// `1` (at once), `0` (never) or `fallback` (only if refused).
+pub(crate) fn portal_dmabuf(forced: Option<&str>, desktop: Option<&str>, niri_socket: bool) -> Dmabuf {
     match forced.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("1" | "true" | "on" | "yes") => return true,
-        Some("0" | "false" | "off" | "no") => return false,
+        Some("1" | "true" | "on" | "yes") => return Dmabuf::Now,
+        Some("0" | "false" | "off" | "no") => return Dmabuf::Never,
+        Some("fallback" | "if-refused") => return Dmabuf::IfRefused,
         _ => {}
     }
-    niri_socket || desktop.is_some_and(|d| d.split(':').any(|part| part.trim().eq_ignore_ascii_case("niri")))
+    let niri =
+        niri_socket || desktop.is_some_and(|d| d.split(':').any(|part| part.trim().eq_ignore_ascii_case("niri")));
+    if niri {
+        Dmabuf::Now
+    } else {
+        Dmabuf::IfRefused
+    }
+}
+
+/// A PipeWire stream's state, without the error text (`pw::stream::StreamState`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Unconnected,
+    Connecting,
+    Paused,
+    Streaming,
+    Error,
+}
+
+/// What a stream's state change means for its source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Transition {
+    Continue,
+    /// The stream is gone: nothing more comes, and the share reads as closed.
+    Ended,
+    /// The producer refused every format offered before any was agreed: reconnect, offering
+    /// DMA-BUF too.
+    RetryWithDmabuf,
+}
+
+/// `negotiated`: a format was ever agreed, or a frame arrived. `can_retry`: the stream hasn't
+/// offered DMA-BUF yet and may still (`Dmabuf::IfRefused`, once).
+pub(crate) fn stream_transition(old: Phase, new: Phase, negotiated: bool, can_retry: bool) -> Transition {
+    match new {
+        Phase::Error if !negotiated && can_retry => Transition::RetryWithDmabuf,
+        Phase::Error => Transition::Ended,
+        // Dropped by the server. After an error it's only the stream winding down (or the
+        // fallback disconnecting it to reconnect), which the error already decided.
+        Phase::Unconnected if !matches!(old, Phase::Unconnected | Phase::Error) => Transition::Ended,
+        _ => Transition::Continue,
+    }
 }
 
 /// Install the restore-token store the Wayland backend uses. Call once at startup,
@@ -1013,10 +1073,45 @@ pub(crate) mod backend {
         slot: Arc<Slot>,
         shared: Arc<Shared>,
         format: Option<Negotiated>,
-        /// The thread's DMA-BUF reader, when this stream may negotiate DMA-BUF.
-        dmabuf: Option<Rc<RefCell<linux_dmabuf::Reader>>>,
+        /// The thread's DMA-BUF reader, once DMA-BUF is offered.
+        dmabuf: Readback,
         /// A frame has arrived (noted once, for a portal stream's report).
         framed: bool,
+        /// A format was agreed at some point.
+        negotiated: bool,
+        /// Where to ask for the DMA-BUF fallback, and this stream's index; taken when used.
+        retry: Option<(pw::channel::Sender<usize>, usize)>,
+    }
+
+    /// The PipeWire thread's EGL reader for DMA-BUF frames, made when first needed.
+    type Readback = Rc<RefCell<Option<linux_dmabuf::Reader>>>;
+
+    /// Open the thread's reader if it isn't yet, and say which modifiers it imports for each
+    /// layout. Empty when there's no usable EGL.
+    fn open_readback(readback: &Readback) -> Vec<(PixelOrder, Vec<u64>)> {
+        let mut reader = readback.borrow_mut();
+        if reader.is_none() {
+            *reader = linux_dmabuf::Reader::new();
+        }
+        reader
+            .as_ref()
+            .map(|reader| DMABUF_LAYOUTS.iter().map(|(order, fourcc, _)| (*order, reader.modifiers(*fourcc))).collect())
+            .unwrap_or_default()
+    }
+
+    fn connect_stream(stream: &pw::stream::Stream, node: u32, formats: &[Vec<u8>]) -> std::result::Result<(), String> {
+        let mut pods: Vec<&Pod> = formats
+            .iter()
+            .map(|f| Pod::from_bytes(f).ok_or("invalid format pod"))
+            .collect::<std::result::Result<_, _>>()?;
+        stream
+            .connect(
+                spa::utils::Direction::Input,
+                Some(node),
+                pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS,
+                &mut pods,
+            )
+            .map_err(|e| e.to_string())
     }
 
     impl StreamData {
@@ -1046,7 +1141,7 @@ pub(crate) mod backend {
         nodes: &[(u32, Arc<Slot>)],
         shared: &Arc<Shared>,
         ready: &Ready,
-        dmabuf: bool,
+        dmabuf: super::Dmabuf,
     ) -> std::result::Result<(), String> {
         let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;
         let context = pw::context::ContextRc::new(&mainloop, None).map_err(|e| e.to_string())?;
@@ -1076,31 +1171,26 @@ pub(crate) mod backend {
             })
             .register();
 
-        // One EGL reader for the thread (its context is current here), shared by its streams.
-        let reader = if dmabuf { linux_dmabuf::Reader::new().map(|r| Rc::new(RefCell::new(r))) } else { None };
-        let dmabuf_offers: Vec<_> = reader
-            .as_ref()
-            .map(|reader| {
-                let reader = reader.borrow();
-                DMABUF_LAYOUTS.iter().map(|(order, fourcc, _)| (*order, reader.modifiers(*fourcc))).collect()
-            })
-            .unwrap_or_default();
+        // One EGL reader for the thread (its context is current here), shared by its streams:
+        // made at once for `Dmabuf::Now`, or when a producer refuses shared memory.
+        let readback: Readback = Rc::new(RefCell::new(None));
+        let offers = if dmabuf == super::Dmabuf::Now { open_readback(&readback) } else { Vec::new() };
         if shared.report {
             super::note_stream(|r| {
-                r.dmabuf = match (dmabuf, dmabuf_offers.is_empty()) {
-                    (false, _) => "off",
-                    (true, true) => "no-egl",
-                    (true, false) => "offered",
+                r.dmabuf = match (dmabuf, offers.is_empty()) {
+                    (super::Dmabuf::Now, false) => "offered",
+                    (super::Dmabuf::Now, true) => "no-egl",
+                    (super::Dmabuf::IfRefused, _) => "if-refused",
+                    (super::Dmabuf::Never, _) => "off",
                 }
             });
         }
-        let formats = format_offers(&dmabuf_offers).ok_or("could not build the format request")?;
+        let formats = format_offers(&offers).ok_or("could not build the format request")?;
+        // A stream whose producer refuses shared memory asks for its reconnection here.
+        let (retry_tx, retry_rx) = pw::channel::channel::<usize>();
         let mut streams = Vec::new();
-        for (node, slot) in nodes {
-            let mut format_pods: Vec<&Pod> = formats
-                .iter()
-                .map(|f| Pod::from_bytes(f).ok_or("invalid format pod"))
-                .collect::<std::result::Result<_, _>>()?;
+        let mut handles = Vec::new();
+        for (index, (node, slot)) in nodes.iter().enumerate() {
             let stream = pw::stream::StreamRc::new(
                 core.clone(),
                 "kimochi-capture",
@@ -1116,21 +1206,50 @@ pub(crate) mod backend {
                     slot: slot.clone(),
                     shared: shared.clone(),
                     format: None,
-                    dmabuf: reader.clone(),
+                    dmabuf: readback.clone(),
                     framed: false,
+                    negotiated: false,
+                    retry: (dmabuf == super::Dmabuf::IfRefused).then(|| (retry_tx.clone(), index)),
                 })
                 .state_changed(|_, data, old, new| {
+                    use super::{Phase, Transition};
                     use pw::stream::StreamState as S;
-                    let gone =
-                        matches!(new, S::Error(_)) || (matches!(new, S::Unconnected) && !matches!(old, S::Unconnected));
-                    if gone {
-                        // "no more input formats" here is a format mismatch with the producer.
-                        data.shared.note_end(|| match &new {
-                            S::Error(message) => format!("error: {message}"),
-                            _ => "disconnected".into(),
-                        });
-                        data.slot.end();
-                        data.shared.closed.store(true, Ordering::SeqCst);
+                    let phase = |state: &S| match state {
+                        S::Error(_) => Phase::Error,
+                        S::Unconnected => Phase::Unconnected,
+                        S::Connecting => Phase::Connecting,
+                        S::Paused => Phase::Paused,
+                        S::Streaming => Phase::Streaming,
+                    };
+                    let negotiated = data.negotiated || data.framed;
+                    match super::stream_transition(phase(&old), phase(&new), negotiated, data.retry.is_some()) {
+                        Transition::Continue => {}
+                        Transition::RetryWithDmabuf => {
+                            // Taken: a stream falls back once.
+                            let Some((tx, index)) = data.retry.take() else { return };
+                            if data.shared.report {
+                                let refused = match &new {
+                                    S::Error(message) => message.clone(),
+                                    _ => String::new(),
+                                };
+                                super::note_stream(|r| r.refused = Some(refused));
+                            }
+                            // Reconnected from the loop, outside this callback.
+                            if tx.send(index).is_err() {
+                                data.shared.note_end(|| "shared memory refused; no DMA-BUF fallback".into());
+                                data.slot.end();
+                                data.shared.closed.store(true, Ordering::SeqCst);
+                            }
+                        }
+                        Transition::Ended => {
+                            // "no more input formats" here is a format mismatch with the producer.
+                            data.shared.note_end(|| match &new {
+                                S::Error(message) => format!("error: {message}"),
+                                _ => "disconnected".into(),
+                            });
+                            data.slot.end();
+                            data.shared.closed.store(true, Ordering::SeqCst);
+                        }
                     }
                 })
                 .param_changed(|stream, data, id, param| {
@@ -1149,7 +1268,8 @@ pub(crate) mod backend {
                     // A modifier means the producer took one of our DMA-BUF formats. (Only
                     // when we offered them: otherwise it's not ours to act on, and the buffers
                     // stay shared memory as they always were.)
-                    let modifier = data.dmabuf.as_ref().and(param.as_object().ok()).and_then(|object| {
+                    let offered = data.dmabuf.borrow().is_some();
+                    let modifier = offered.then_some(()).and(param.as_object().ok()).and_then(|object| {
                         object.find_prop(spa::utils::Id(spa::param::format::FormatProperties::VideoModifier.as_raw()))
                     });
                     if modifier.is_some_and(|prop| prop.flags().contains(PodPropFlags::DONT_FIXATE)) {
@@ -1166,6 +1286,7 @@ pub(crate) mod backend {
                             modifier: dmabuf.then(|| info.modifier()),
                         })
                     });
+                    data.negotiated |= data.format.is_some();
                     if data.shared.report {
                         let negotiated = data.format.map(|f| {
                             let memory = if f.modifier.is_some() { "dmabuf" } else { "shm" };
@@ -1211,7 +1332,9 @@ pub(crate) mod backend {
                     let region = crop_region(w, h, crop);
                     if let Some(modifier) = format.modifier {
                         // A handle of our own: `data` is borrowed again to publish the frame.
-                        let Some(reader) = data.dmabuf.clone() else { return };
+                        let readback = data.dmabuf.clone();
+                        let mut readback = readback.borrow_mut();
+                        let Some(reader) = readback.as_mut() else { return };
                         let Some(&(_, fourcc, order)) = DMABUF_LAYOUTS.iter().find(|(o, ..)| *o == format.order) else {
                             return;
                         };
@@ -1232,7 +1355,6 @@ pub(crate) mod backend {
                                 })
                             })
                             .collect::<Option<Vec<_>>>();
-                        let mut reader = reader.borrow_mut();
                         if let Some(bytes) = planes.and_then(|planes| reader.read(fourcc, modifier, w, h, &planes)) {
                             data.publish(bytes, 0, w as i32 * 4, (w, h), region, order);
                         }
@@ -1271,16 +1393,37 @@ pub(crate) mod backend {
                 })
                 .register()
                 .map_err(|e| e.to_string())?;
-            stream
-                .connect(
-                    spa::utils::Direction::Input,
-                    Some(*node),
-                    pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS,
-                    &mut format_pods,
-                )
-                .map_err(|e| e.to_string())?;
+            connect_stream(&stream, *node, &formats)?;
+            handles.push((stream.clone(), *node, slot.clone()));
             streams.push((stream, listener));
         }
+
+        // The DMA-BUF fallback: the producer refused shared memory, so offer DMA-BUF as well.
+        let _retry = retry_rx.attach(mainloop.loop_(), {
+            let (readback, shared) = (readback.clone(), shared.clone());
+            move |index: usize| {
+                let Some((stream, node, slot)) = handles.get(index) else { return };
+                let offers = open_readback(&readback);
+                if shared.report {
+                    super::note_stream(|r| r.dmabuf = if offers.is_empty() { "no-egl" } else { "fallback" });
+                }
+                let result = if offers.is_empty() {
+                    Err("no usable EGL to read DMA-BUF".to_string())
+                } else {
+                    format_offers(&offers).ok_or_else(|| "could not build the format request".to_string()).and_then(
+                        |formats| {
+                            let _ = stream.disconnect();
+                            connect_stream(stream, *node, &formats)
+                        },
+                    )
+                };
+                if let Err(why) = result {
+                    shared.note_end(|| format!("shared memory refused; DMA-BUF fallback failed: {why}"));
+                    slot.end();
+                    shared.closed.store(true, Ordering::SeqCst);
+                }
+            }
+        });
 
         let (stop_tx, stop_rx) = pw::channel::channel::<()>();
         let weak = mainloop.downgrade();
@@ -1302,7 +1445,7 @@ pub(crate) mod backend {
         nodes: Vec<(u32, Arc<Slot>)>,
         shared: Arc<Shared>,
         ready: Ready,
-        dmabuf: bool,
+        dmabuf: super::Dmabuf,
     ) {
         if let Err(e) = pipewire_main(fd, &nodes, &shared, &ready, dmabuf) {
             let _ = ready.send(Err(e));
@@ -1317,7 +1460,7 @@ pub(crate) mod backend {
         let slots: Vec<(u32, Arc<Slot>)> =
             started.streams.iter().map(|s| (s.node_id, Arc::new(Slot::default()))).collect();
         let (ready_tx, ready_rx) = mpsc::channel();
-        let dmabuf = super::portal_offers_dmabuf(
+        let dmabuf = super::portal_dmabuf(
             std::env::var("KIMOCHI_PORTAL_DMABUF").ok().as_deref(),
             std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
             std::env::var_os("NIRI_SOCKET").is_some_and(|s| !s.is_empty()),
@@ -1807,52 +1950,99 @@ mod tests {
     }
 
     #[test]
-    fn a_niri_portal_session_offers_dmabuf() {
+    fn a_niri_portal_session_offers_dmabuf_at_once() {
         // #391: the Flatpak on Niri has no NIRI_SOCKET of its own to use, but the desktop says Niri.
-        assert!(portal_offers_dmabuf(None, Some("niri"), false));
-        assert!(portal_offers_dmabuf(None, Some("Niri"), false));
-        assert!(portal_offers_dmabuf(None, Some("niri:GNOME"), false));
-        assert!(portal_offers_dmabuf(None, None, true));
-        assert!(portal_offers_dmabuf(None, Some(""), true));
+        for (desktop, socket) in
+            [(Some("niri"), false), (Some("Niri"), false), (Some("niri:GNOME"), false), (None, true), (Some(""), true)]
+        {
+            assert_eq!(portal_dmabuf(None, desktop, socket), Dmabuf::Now, "{desktop:?} {socket}");
+        }
     }
 
     #[test]
-    fn other_portal_sessions_stay_on_shared_memory() {
+    fn other_portal_sessions_offer_dmabuf_only_if_refused() {
         for desktop in [None, Some(""), Some("GNOME"), Some("KDE"), Some("Hyprland"), Some("sway:wlroots")] {
-            assert!(!portal_offers_dmabuf(None, desktop, false), "{desktop:?}");
+            assert_eq!(portal_dmabuf(None, desktop, false), Dmabuf::IfRefused, "{desktop:?}");
         }
         // Only a whole part of the desktop list names Niri.
-        assert!(!portal_offers_dmabuf(None, Some("niriish"), false));
+        assert_eq!(portal_dmabuf(None, Some("niriish"), false), Dmabuf::IfRefused);
     }
 
     #[test]
-    fn the_environment_forces_dmabuf_either_way() {
+    fn the_environment_forces_any_of_the_three() {
         for on in ["1", "true", "ON", " yes "] {
-            assert!(portal_offers_dmabuf(Some(on), Some("GNOME"), false), "{on}");
+            assert_eq!(portal_dmabuf(Some(on), Some("GNOME"), false), Dmabuf::Now, "{on}");
         }
         for off in ["0", "false", "off", "No"] {
-            assert!(!portal_offers_dmabuf(Some(off), Some("niri"), true), "{off}");
+            assert_eq!(portal_dmabuf(Some(off), Some("niri"), true), Dmabuf::Never, "{off}");
+        }
+        for fallback in ["fallback", "if-refused"] {
+            assert_eq!(portal_dmabuf(Some(fallback), Some("niri"), true), Dmabuf::IfRefused, "{fallback}");
         }
         // Anything else is no opinion.
-        assert!(portal_offers_dmabuf(Some(""), Some("niri"), false));
-        assert!(!portal_offers_dmabuf(Some("maybe"), Some("KDE"), false));
+        assert_eq!(portal_dmabuf(Some(""), Some("niri"), false), Dmabuf::Now);
+        assert_eq!(portal_dmabuf(Some("maybe"), Some("KDE"), false), Dmabuf::IfRefused);
+    }
+
+    #[test]
+    fn a_refused_offer_falls_back_to_dmabuf_once() {
+        use Phase::*;
+        // Niri 26.04 behind the portal: "no more input formats" as the stream connects.
+        assert_eq!(stream_transition(Connecting, Error, false, true), Transition::RetryWithDmabuf);
+        assert_eq!(stream_transition(Paused, Error, false, true), Transition::RetryWithDmabuf);
+        // The second refusal (DMA-BUF offered too, or no fallback left) ends the stream.
+        assert_eq!(stream_transition(Connecting, Error, false, false), Transition::Ended);
+    }
+
+    #[test]
+    fn an_error_after_negotiation_is_the_end_not_a_refusal() {
+        use Phase::*;
+        // The format was agreed or frames came: a later error is the share going away.
+        assert_eq!(stream_transition(Streaming, Error, true, true), Transition::Ended);
+        assert_eq!(stream_transition(Paused, Error, true, true), Transition::Ended);
+    }
+
+    #[test]
+    fn unconnected_ends_a_stream_unless_an_error_already_decided() {
+        use Phase::*;
+        for old in [Connecting, Paused, Streaming] {
+            assert_eq!(stream_transition(old, Unconnected, true, false), Transition::Ended, "{old:?}");
+            assert_eq!(stream_transition(old, Unconnected, false, true), Transition::Ended, "{old:?}");
+        }
+        // Winding down after an error, or disconnected for the fallback's reconnection.
+        assert_eq!(stream_transition(Error, Unconnected, false, false), Transition::Continue);
+        assert_eq!(stream_transition(Unconnected, Unconnected, false, true), Transition::Continue);
+    }
+
+    #[test]
+    fn ordinary_progress_is_not_an_ending() {
+        use Phase::*;
+        for (old, new) in [(Unconnected, Connecting), (Connecting, Paused), (Paused, Streaming), (Streaming, Paused)] {
+            for negotiated in [false, true] {
+                for can_retry in [false, true] {
+                    assert_eq!(stream_transition(old, new, negotiated, can_retry), Transition::Continue);
+                }
+            }
+        }
     }
 
     #[test]
     fn the_stream_report_serialises_for_the_debug_report() {
         let report = PortalStreamReport {
-            dmabuf: "offered",
+            dmabuf: "fallback",
+            refused: Some("no more input formats".into()),
             negotiated: Some("dmabuf Bgrx 1920x1080".into()),
-            frame_arrived: false,
-            ended: Some("error: no more input formats".into()),
+            frame_arrived: true,
+            ended: None,
         };
         assert_eq!(
             serde_json::to_value(&report).unwrap(),
             serde_json::json!({
-                "dmabuf": "offered",
+                "dmabuf": "fallback",
+                "refused": "no more input formats",
                 "negotiated": "dmabuf Bgrx 1920x1080",
-                "frameArrived": false,
-                "ended": "error: no more input formats",
+                "frameArrived": true,
+                "ended": null,
             })
         );
     }

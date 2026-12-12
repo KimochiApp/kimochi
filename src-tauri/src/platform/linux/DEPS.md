@@ -204,10 +204,16 @@ output-local with a layer-shell overlay, which follows the window's output. Veri
   through xdg-desktop-portal-gnome, whose stream is still Niri's own and so DMA-BUF only on
   26.04. A shared-memory-only portal stream failed negotiation as it connected, and every pick
   read as "The shared screen or window has closed". The portal session now offers the same
-  DMA-BUF formats when the desktop is Niri (`XDG_CURRENT_DESKTOP` or `NIRI_SOCKET`;
-  `KIMOCHI_PORTAL_DMABUF=1|0` forces it), and the debug report's `session.portalStream` and the
-  `source-closed` evidence say what the stream offered, negotiated and why it ended. Not verified
-  against a live Niri + Flatpak session.
+  DMA-BUF formats from the start when the desktop is Niri (`XDG_CURRENT_DESKTOP` or
+  `NIRI_SOCKET`). Every other PipeWire stream (portal, Mutter, KWin) offers shared memory and,
+  if the producer refuses it before any format is agreed, reconnects once offering DMA-BUF too
+  (`stream_transition`), so a producer with shared memory never costs an EGL context.
+  `KIMOCHI_PORTAL_DMABUF=1|0|fallback` forces a portal session's choice. The debug report's
+  `session.portalStream` and the `source-closed` evidence say what the stream offered, whether
+  shared memory was refused, what it negotiated and why it ended. Verified on nixos-vm
+  (NixOS 27.05pre, Niri 26.04 from nixpkgs, Flatpak, aarch64 virgl): 1.4.0 fails with PipeWire's
+  "no more input formats"; the fix negotiates `dmabuf Bgrx`, window and screen picks stay up and
+  Scan reads text. PipeWire errors from inside the Flatpak go to the journal, not stderr.
 
 NixOS Steam gives Wine a private `/tmp`. `text_hook/wine.rs` detects a private Wine socket
 and distinct user/mount namespaces, then launches helpers through util-linux's `nsenter
