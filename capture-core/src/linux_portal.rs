@@ -1081,6 +1081,8 @@ pub(crate) mod backend {
         negotiated: bool,
         /// Where to ask for the DMA-BUF fallback, and this stream's index; taken when used.
         retry: Option<(pw::channel::Sender<usize>, usize)>,
+        /// Replaced by the fallback's fresh stream: its callbacks do nothing.
+        retired: bool,
     }
 
     /// The PipeWire thread's EGL reader for DMA-BUF frames, made when first needed.
@@ -1115,6 +1117,15 @@ pub(crate) mod backend {
     }
 
     impl StreamData {
+        fn new(
+            slot: Arc<Slot>,
+            shared: Arc<Shared>,
+            dmabuf: Readback,
+            retry: Option<(pw::channel::Sender<usize>, usize)>,
+        ) -> Self {
+            Self { slot, shared, format: None, dmabuf, framed: false, negotiated: false, retry, retired: false }
+        }
+
         fn publish(
             &mut self,
             data: &[u8],
@@ -1188,239 +1199,50 @@ pub(crate) mod backend {
         let formats = format_offers(&offers).ok_or("could not build the format request")?;
         // A stream whose producer refuses shared memory asks for its reconnection here.
         let (retry_tx, retry_rx) = pw::channel::channel::<usize>();
-        let mut streams = Vec::new();
-        let mut handles = Vec::new();
+        let streams: Rc<RefCell<Vec<Opened>>> = Rc::new(RefCell::new(Vec::new()));
         for (index, (node, slot)) in nodes.iter().enumerate() {
-            let stream = pw::stream::StreamRc::new(
-                core.clone(),
-                "kimochi-capture",
-                pw::properties::properties! {
-                    *pw::keys::MEDIA_TYPE => "Video",
-                    *pw::keys::MEDIA_CATEGORY => "Capture",
-                    *pw::keys::MEDIA_ROLE => "Screen",
-                },
-            )
-            .map_err(|e| e.to_string())?;
-            let listener = stream
-                .add_local_listener_with_user_data(StreamData {
-                    slot: slot.clone(),
-                    shared: shared.clone(),
-                    format: None,
-                    dmabuf: readback.clone(),
-                    framed: false,
-                    negotiated: false,
-                    retry: (dmabuf == super::Dmabuf::IfRefused).then(|| (retry_tx.clone(), index)),
-                })
-                .state_changed(|_, data, old, new| {
-                    use super::{Phase, Transition};
-                    use pw::stream::StreamState as S;
-                    let phase = |state: &S| match state {
-                        S::Error(_) => Phase::Error,
-                        S::Unconnected => Phase::Unconnected,
-                        S::Connecting => Phase::Connecting,
-                        S::Paused => Phase::Paused,
-                        S::Streaming => Phase::Streaming,
-                    };
-                    let negotiated = data.negotiated || data.framed;
-                    match super::stream_transition(phase(&old), phase(&new), negotiated, data.retry.is_some()) {
-                        Transition::Continue => {}
-                        Transition::RetryWithDmabuf => {
-                            // Taken: a stream falls back once.
-                            let Some((tx, index)) = data.retry.take() else { return };
-                            if data.shared.report {
-                                let refused = match &new {
-                                    S::Error(message) => message.clone(),
-                                    _ => String::new(),
-                                };
-                                super::note_stream(|r| r.refused = Some(refused));
-                            }
-                            // Reconnected from the loop, outside this callback.
-                            if tx.send(index).is_err() {
-                                data.shared.note_end(|| "shared memory refused; no DMA-BUF fallback".into());
-                                data.slot.end();
-                                data.shared.closed.store(true, Ordering::SeqCst);
-                            }
-                        }
-                        Transition::Ended => {
-                            // "no more input formats" here is a format mismatch with the producer.
-                            data.shared.note_end(|| match &new {
-                                S::Error(message) => format!("error: {message}"),
-                                _ => "disconnected".into(),
-                            });
-                            data.slot.end();
-                            data.shared.closed.store(true, Ordering::SeqCst);
-                        }
-                    }
-                })
-                .param_changed(|stream, data, id, param| {
-                    if id != spa::param::ParamType::Format.as_raw() {
-                        return;
-                    }
-                    data.format = None;
-                    let Some(param) = param else { return };
-                    let Ok((media, sub)) = spa::param::format_utils::parse_format(param) else {
-                        return;
-                    };
-                    if media != spa::param::format::MediaType::Video || sub != spa::param::format::MediaSubtype::Raw {
-                        return;
-                    }
-                    let mut info = spa::param::video::VideoInfoRaw::default();
-                    // A modifier means the producer took one of our DMA-BUF formats. (Only
-                    // when we offered them: otherwise it's not ours to act on, and the buffers
-                    // stay shared memory as they always were.)
-                    let offered = data.dmabuf.borrow().is_some();
-                    let modifier = offered.then_some(()).and(param.as_object().ok()).and_then(|object| {
-                        object.find_prop(spa::utils::Id(spa::param::format::FormatProperties::VideoModifier.as_raw()))
-                    });
-                    if modifier.is_some_and(|prop| prop.flags().contains(PodPropFlags::DONT_FIXATE)) {
-                        // The producer still has to pick the modifier; it sends the final format.
-                        return;
-                    }
-                    let dmabuf = modifier.is_some();
-                    data.format = info.parse(param).ok().and_then(|_| {
-                        let size = info.size();
-                        pixel_order(info.format()).map(|order| Negotiated {
-                            order,
-                            width: size.width,
-                            height: size.height,
-                            modifier: dmabuf.then(|| info.modifier()),
-                        })
-                    });
-                    data.negotiated |= data.format.is_some();
-                    if data.shared.report {
-                        let negotiated = data.format.map(|f| {
-                            let memory = if f.modifier.is_some() { "dmabuf" } else { "shm" };
-                            format!("{memory} {:?} {}x{}", f.order, f.width, f.height)
-                        });
-                        super::note_stream(|r| r.negotiated = negotiated);
-                    }
-                    // The format is fixed: now say which buffers and metadata we take.
-                    let buffers = if dmabuf { dmabuf_buffers_param() } else { buffers_param() };
-                    let (Some(buffers), Some(meta)) = (buffers, crop_meta_param()) else {
-                        return;
-                    };
-                    let mut params: Vec<&Pod> =
-                        [buffers.as_slice(), meta.as_slice()].into_iter().filter_map(Pod::from_bytes).collect();
-                    let _ = stream.update_params(&mut params);
-                })
-                .process(|stream, data| {
-                    let Some(format) = data.format else {
-                        // Not negotiated yet (or unsupported): return what arrives.
-                        while stream.dequeue_buffer().is_some() {}
-                        return;
-                    };
-                    let Some(mut buffer) = stream.dequeue_buffer() else {
-                        return;
-                    };
-                    // Only the newest matters; older ones go straight back.
-                    while let Some(newer) = stream.dequeue_buffer() {
-                        buffer = newer;
-                    }
-                    let crop = buffer
-                        .find_meta::<spa::buffer::meta::MetaVideoCrop>()
-                        .map(|m| m.meta_region())
-                        .filter(|r| r.is_valid())
-                        .map(|r| {
-                            let (p, s) = (r.position(), r.size());
-                            (p.x, p.y, s.width, s.height)
-                        });
-                    let datas = buffer.datas_mut();
-                    let (w, h) = (format.width, format.height);
-                    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
-                        return;
-                    }
-                    let region = crop_region(w, h, crop);
-                    if let Some(modifier) = format.modifier {
-                        // A handle of our own: `data` is borrowed again to publish the frame.
-                        let readback = data.dmabuf.clone();
-                        let mut readback = readback.borrow_mut();
-                        let Some(reader) = readback.as_mut() else { return };
-                        let Some(&(_, fourcc, order)) = DMABUF_LAYOUTS.iter().find(|(o, ..)| *o == format.order) else {
-                            return;
-                        };
-                        // Niri marks a frame it couldn't render with size 0 and CORRUPTED.
-                        if !datas.first().is_some_and(|plane| {
-                            plane.chunk().size() != 0
-                                && !plane.chunk().flags().contains(spa::buffer::ChunkFlags::CORRUPTED)
-                        }) {
-                            return;
-                        }
-                        let planes = datas
-                            .iter()
-                            .map(|plane| {
-                                (plane.type_() == spa::buffer::DataType::DmaBuf).then(|| linux_dmabuf::Plane {
-                                    fd: plane.fd(),
-                                    offset: plane.chunk().offset(),
-                                    stride: plane.chunk().stride(),
-                                })
-                            })
-                            .collect::<Option<Vec<_>>>();
-                        if let Some(bytes) = planes.and_then(|planes| reader.read(fourcc, modifier, w, h, &planes)) {
-                            data.publish(bytes, 0, w as i32 * 4, (w, h), region, order);
-                        }
-                        return;
-                    }
-                    let Some(plane) = datas.first_mut() else {
-                        return;
-                    };
-                    let kind = plane.type_();
-                    if kind != spa::buffer::DataType::MemPtr && kind != spa::buffer::DataType::MemFd {
-                        return;
-                    }
-                    let chunk = plane.chunk();
-                    let (offset, size, stride) = (chunk.offset() as usize, chunk.size() as usize, chunk.stride());
-                    if size == 0 || chunk.flags().contains(spa::buffer::ChunkFlags::CORRUPTED) {
-                        return;
-                    }
-                    // Shared memory the stream left unmapped: libpipewire 1.2 and later map only
-                    // data marked MAPPABLE, which older producers don't set (Mutter on PipeWire
-                    // 1.0, as on Ubuntu 24.04), and a Flatpak brings its runtime's newer
-                    // libpipewire to such a host. Map it for this frame, as GStreamer does.
-                    let mapped;
-                    let bytes: &[u8] = if kind == spa::buffer::DataType::MemFd && plane.as_raw().data.is_null() {
-                        let raw = plane.as_raw();
-                        let Some(map) = MappedFd::new(raw.fd, raw.mapoffset, raw.maxsize) else { return };
-                        mapped = map;
-                        mapped.bytes()
-                    } else {
-                        let Some(bytes) = plane.data() else { return };
-                        bytes
-                    };
-                    let valid = &bytes[..bytes.len().min(offset.saturating_add(size))];
-                    if plane_layout(valid.len(), offset, stride, w, h, region).is_some() {
-                        data.publish(valid, offset, stride, (w, h), region, format.order);
-                    }
-                })
-                .register()
-                .map_err(|e| e.to_string())?;
-            connect_stream(&stream, *node, &formats)?;
-            handles.push((stream.clone(), *node, slot.clone()));
-            streams.push((stream, listener));
+            let retry = (dmabuf == super::Dmabuf::IfRefused).then(|| (retry_tx.clone(), index));
+            let data = StreamData::new(slot.clone(), shared.clone(), readback.clone(), retry);
+            let opened = open_stream(&core, *node, data, &formats)?;
+            streams.borrow_mut().push(opened);
         }
 
-        // The DMA-BUF fallback: the producer refused shared memory, so offer DMA-BUF as well.
+        // The DMA-BUF fallback: the producer refused shared memory. A fresh stream offers
+        // DMA-BUF as well and takes the refused one's place; the refused one is retired (its
+        // late events, such as the Unconnected of its old node going away, mean nothing now)
+        // and disconnected.
         let _retry = retry_rx.attach(mainloop.loop_(), {
-            let (readback, shared) = (readback.clone(), shared.clone());
+            let (readback, shared, streams, core) = (readback.clone(), shared.clone(), streams.clone(), core.clone());
+            let nodes = nodes.to_vec();
             move |index: usize| {
-                let Some((stream, node, slot)) = handles.get(index) else { return };
+                let Some((node, slot)) = nodes.get(index) else { return };
                 let offers = open_readback(&readback);
                 if shared.report {
                     super::note_stream(|r| r.dmabuf = if offers.is_empty() { "no-egl" } else { "fallback" });
                 }
-                let result = if offers.is_empty() {
+                let opened = if offers.is_empty() {
                     Err("no usable EGL to read DMA-BUF".to_string())
                 } else {
                     format_offers(&offers).ok_or_else(|| "could not build the format request".to_string()).and_then(
                         |formats| {
-                            let _ = stream.disconnect();
-                            connect_stream(stream, *node, &formats)
+                            let data = StreamData::new(slot.clone(), shared.clone(), readback.clone(), None);
+                            open_stream(&core, *node, data, &formats)
                         },
                     )
                 };
-                if let Err(why) = result {
-                    shared.note_end(|| format!("shared memory refused; DMA-BUF fallback failed: {why}"));
-                    slot.end();
-                    shared.closed.store(true, Ordering::SeqCst);
+                match opened {
+                    Ok(opened) => {
+                        let refused = std::mem::replace(&mut streams.borrow_mut()[index], opened);
+                        let (stream, listener) = refused;
+                        let _ = stream.disconnect();
+                        drop(listener);
+                        drop(stream);
+                    }
+                    Err(why) => {
+                        shared.note_end(|| format!("shared memory refused; DMA-BUF fallback failed: {why}"));
+                        slot.end();
+                        shared.closed.store(true, Ordering::SeqCst);
+                    }
                 }
             }
         });
@@ -1434,10 +1256,226 @@ pub(crate) mod backend {
         });
         ready.send(Ok(stop_tx)).map_err(|_| "capture backend went away".to_string())?;
         mainloop.run();
-        for (stream, _) in &streams {
+        for (stream, _) in streams.borrow().iter() {
             let _ = stream.disconnect();
         }
         Ok(())
+    }
+
+    /// A stream and its listener, which must live as long as it does.
+    type Opened = (pw::stream::StreamRc, pw::stream::StreamListener<StreamData>);
+
+    /// Make a capture stream for `node`, wire its callbacks to `data`, and connect it offering
+    /// `formats`.
+    fn open_stream(
+        core: &pw::core::CoreRc,
+        node: u32,
+        data: StreamData,
+        formats: &[Vec<u8>],
+    ) -> std::result::Result<Opened, String> {
+        let stream = pw::stream::StreamRc::new(
+            core.clone(),
+            "kimochi-capture",
+            pw::properties::properties! {
+                *pw::keys::MEDIA_TYPE => "Video",
+                *pw::keys::MEDIA_CATEGORY => "Capture",
+                *pw::keys::MEDIA_ROLE => "Screen",
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        let listener = stream
+            .add_local_listener_with_user_data(data)
+            .state_changed(|_, data, old, new| {
+                use super::{Phase, Transition};
+                use pw::stream::StreamState as S;
+                if data.retired {
+                    return;
+                }
+                let phase = |state: &S| match state {
+                    S::Error(_) => Phase::Error,
+                    S::Unconnected => Phase::Unconnected,
+                    S::Connecting => Phase::Connecting,
+                    S::Paused => Phase::Paused,
+                    S::Streaming => Phase::Streaming,
+                };
+                let negotiated = data.negotiated || data.framed;
+                match super::stream_transition(phase(&old), phase(&new), negotiated, data.retry.is_some()) {
+                    Transition::Continue => {}
+                    Transition::RetryWithDmabuf => {
+                        // Taken: a stream falls back once. This one is replaced by a fresh
+                        // stream, so whatever it says from now on is moot.
+                        let Some((tx, index)) = data.retry.take() else { return };
+                        data.retired = true;
+                        if data.shared.report {
+                            let refused = match &new {
+                                S::Error(message) => message.clone(),
+                                _ => String::new(),
+                            };
+                            super::note_stream(|r| r.refused = Some(refused));
+                        }
+                        // Reconnected from the loop, outside this callback.
+                        if tx.send(index).is_err() {
+                            data.shared.note_end(|| "shared memory refused; no DMA-BUF fallback".into());
+                            data.slot.end();
+                            data.shared.closed.store(true, Ordering::SeqCst);
+                        }
+                    }
+                    Transition::Ended => {
+                        // "no more input formats" here is a format mismatch with the producer.
+                        data.shared.note_end(|| match &new {
+                            S::Error(message) => format!("error: {message}"),
+                            _ => "disconnected".into(),
+                        });
+                        data.slot.end();
+                        data.shared.closed.store(true, Ordering::SeqCst);
+                    }
+                }
+            })
+            .param_changed(|stream, data, id, param| {
+                if data.retired || id != spa::param::ParamType::Format.as_raw() {
+                    return;
+                }
+                data.format = None;
+                let Some(param) = param else { return };
+                let Ok((media, sub)) = spa::param::format_utils::parse_format(param) else {
+                    return;
+                };
+                if media != spa::param::format::MediaType::Video || sub != spa::param::format::MediaSubtype::Raw {
+                    return;
+                }
+                let mut info = spa::param::video::VideoInfoRaw::default();
+                // A modifier means the producer took one of our DMA-BUF formats. (Only
+                // when we offered them: otherwise it's not ours to act on, and the buffers
+                // stay shared memory as they always were.)
+                let offered = data.dmabuf.borrow().is_some();
+                let modifier = offered.then_some(()).and(param.as_object().ok()).and_then(|object| {
+                    object.find_prop(spa::utils::Id(spa::param::format::FormatProperties::VideoModifier.as_raw()))
+                });
+                if modifier.is_some_and(|prop| prop.flags().contains(PodPropFlags::DONT_FIXATE)) {
+                    // The producer still has to pick the modifier; it sends the final format.
+                    return;
+                }
+                let dmabuf = modifier.is_some();
+                data.format = info.parse(param).ok().and_then(|_| {
+                    let size = info.size();
+                    pixel_order(info.format()).map(|order| Negotiated {
+                        order,
+                        width: size.width,
+                        height: size.height,
+                        modifier: dmabuf.then(|| info.modifier()),
+                    })
+                });
+                data.negotiated |= data.format.is_some();
+                if data.shared.report {
+                    let negotiated = data.format.map(|f| {
+                        let memory = if f.modifier.is_some() { "dmabuf" } else { "shm" };
+                        format!("{memory} {:?} {}x{}", f.order, f.width, f.height)
+                    });
+                    super::note_stream(|r| r.negotiated = negotiated);
+                }
+                // The format is fixed: now say which buffers and metadata we take.
+                let buffers = if dmabuf { dmabuf_buffers_param() } else { buffers_param() };
+                let (Some(buffers), Some(meta)) = (buffers, crop_meta_param()) else {
+                    return;
+                };
+                let mut params: Vec<&Pod> =
+                    [buffers.as_slice(), meta.as_slice()].into_iter().filter_map(Pod::from_bytes).collect();
+                let _ = stream.update_params(&mut params);
+            })
+            .process(|stream, data| {
+                if data.retired {
+                    return;
+                }
+                let Some(format) = data.format else {
+                    // Not negotiated yet (or unsupported): return what arrives.
+                    while stream.dequeue_buffer().is_some() {}
+                    return;
+                };
+                let Some(mut buffer) = stream.dequeue_buffer() else {
+                    return;
+                };
+                // Only the newest matters; older ones go straight back.
+                while let Some(newer) = stream.dequeue_buffer() {
+                    buffer = newer;
+                }
+                let crop = buffer
+                    .find_meta::<spa::buffer::meta::MetaVideoCrop>()
+                    .map(|m| m.meta_region())
+                    .filter(|r| r.is_valid())
+                    .map(|r| {
+                        let (p, s) = (r.position(), r.size());
+                        (p.x, p.y, s.width, s.height)
+                    });
+                let datas = buffer.datas_mut();
+                let (w, h) = (format.width, format.height);
+                if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
+                    return;
+                }
+                let region = crop_region(w, h, crop);
+                if let Some(modifier) = format.modifier {
+                    // A handle of our own: `data` is borrowed again to publish the frame.
+                    let readback = data.dmabuf.clone();
+                    let mut readback = readback.borrow_mut();
+                    let Some(reader) = readback.as_mut() else { return };
+                    let Some(&(_, fourcc, order)) = DMABUF_LAYOUTS.iter().find(|(o, ..)| *o == format.order) else {
+                        return;
+                    };
+                    // Niri marks a frame it couldn't render with size 0 and CORRUPTED.
+                    if !datas.first().is_some_and(|plane| {
+                        plane.chunk().size() != 0 && !plane.chunk().flags().contains(spa::buffer::ChunkFlags::CORRUPTED)
+                    }) {
+                        return;
+                    }
+                    let planes = datas
+                        .iter()
+                        .map(|plane| {
+                            (plane.type_() == spa::buffer::DataType::DmaBuf).then(|| linux_dmabuf::Plane {
+                                fd: plane.fd(),
+                                offset: plane.chunk().offset(),
+                                stride: plane.chunk().stride(),
+                            })
+                        })
+                        .collect::<Option<Vec<_>>>();
+                    if let Some(bytes) = planes.and_then(|planes| reader.read(fourcc, modifier, w, h, &planes)) {
+                        data.publish(bytes, 0, w as i32 * 4, (w, h), region, order);
+                    }
+                    return;
+                }
+                let Some(plane) = datas.first_mut() else {
+                    return;
+                };
+                let kind = plane.type_();
+                if kind != spa::buffer::DataType::MemPtr && kind != spa::buffer::DataType::MemFd {
+                    return;
+                }
+                let chunk = plane.chunk();
+                let (offset, size, stride) = (chunk.offset() as usize, chunk.size() as usize, chunk.stride());
+                if size == 0 || chunk.flags().contains(spa::buffer::ChunkFlags::CORRUPTED) {
+                    return;
+                }
+                // Shared memory the stream left unmapped: libpipewire 1.2 and later map only
+                // data marked MAPPABLE, which older producers don't set (Mutter on PipeWire
+                // 1.0, as on Ubuntu 24.04), and a Flatpak brings its runtime's newer
+                // libpipewire to such a host. Map it for this frame, as GStreamer does.
+                let mapped;
+                let bytes: &[u8] = if kind == spa::buffer::DataType::MemFd && plane.as_raw().data.is_null() {
+                    let raw = plane.as_raw();
+                    let Some(map) = MappedFd::new(raw.fd, raw.mapoffset, raw.maxsize) else { return };
+                    mapped = map;
+                    mapped.bytes()
+                } else {
+                    let Some(bytes) = plane.data() else { return };
+                    bytes
+                };
+                let valid = &bytes[..bytes.len().min(offset.saturating_add(size))];
+                if plane_layout(valid.len(), offset, stride, w, h, region).is_some() {
+                    data.publish(valid, offset, stride, (w, h), region, format.order);
+                }
+            })
+            .register()
+            .map_err(|e| e.to_string())?;
+        connect_stream(&stream, node, formats)?;
+        Ok((stream, listener))
     }
 
     pub(crate) fn pipewire_thread(
