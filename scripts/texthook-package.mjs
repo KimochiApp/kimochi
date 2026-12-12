@@ -48,10 +48,10 @@ export const ENGINES = {
   },
   luna: {
     name: 'LunaHook',
-    version: '12.1.3.8',
+    version: '12.1.4.9',
     project: 'https://github.com/HIllya51/LunaTranslator',
     license: 'GPL-3.0',
-    zip: 'https://github.com/HIllya51/LunaTranslator/releases/download/v12.1.3.8/LunaTranslator_x64.zip',
+    zip: 'https://github.com/HIllya51/LunaTranslator/releases/download/v12.1.4.9/LunaTranslator_x64.zip',
     files: {
       // The host library the sidecar loads; it serves 32- and 64-bit games over per-process pipes.
       'LunaHost64.dll': { entry: 'LunaTranslator_x64/files/LunaHook/LunaHost64.dll' },

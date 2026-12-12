@@ -8,6 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 🪝 In CatSystem2 visual novels (カミカゼ☆エクスプローラー！ and others), a line with furigana over more than one word no longer loses the text between them when hooked: a name with a reading over each half, like 速瀬慶司, now comes through whole. Kimochi now uses LunaHook 12.1.4.9, which includes the fix.
 - 🎨 The box around the selected word on the overlay (Read along, and the outline over a looked-up word on Transparent text) now takes your highlight colour, with a thinner line and less rounded corners, so it matches the highlight under it while still standing out.
 - 🐧 On Linux desktops running X11 (Linux Mint's Cinnamon, Xfce, MATE and others), the dictionary pop-up over the game now scrolls with the mouse wheel, and you can select text in it.
 
