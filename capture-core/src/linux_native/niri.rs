@@ -1,5 +1,5 @@
 //! Niri inventory over its JSON IPC socket, capture through its Mutter-compatible D-Bus API.
-//! Niri currently leaves tiled positions unset; never invent coordinates for those windows.
+//! Older Niri builds leave tiled positions unset; never invent coordinates for those windows.
 //! XWayland windows belong to xwayland-satellite at the Wayland boundary. Resolve their real
 //! process from a unique title + WM_CLASS match on X11, never use the satellite PID for hooks.
 use super::backend::{pipewire_feed, Driver, Feed, Target};
@@ -59,12 +59,39 @@ struct LogicalOutput {
 }
 
 struct Niri {
-    socket: PathBuf,
+    ipc: Ipc,
     connection: Connection,
 }
-impl Niri {
+struct Ipc(PathBuf);
+
+/// Portal shares need window geometry even when the sandbox cannot access
+/// Mutter's ScreenCast interface. Never open a second stream to place them.
+pub fn window_inventory() -> Result<Inventory> {
+    Ipc::session()?.inventory()
+}
+
+impl Ipc {
+    fn session() -> Result<Self> {
+        let socket = std::env::var_os("NIRI_SOCKET")
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| native("NIRI_SOCKET is not set"))?;
+        Ok(Self(socket.into()))
+    }
+
+    fn inventory(&self) -> Result<Inventory> {
+        let windows = serde_json::from_value(self.request(json!("Windows"), "Windows")?).map_err(native)?;
+        let workspaces = serde_json::from_value(self.request(json!("Workspaces"), "Workspaces")?).map_err(native)?;
+        let outputs = serde_json::from_value(self.request(json!("Outputs"), "Outputs")?).map_err(native)?;
+        let overview = self
+            .request(json!("OverviewState"), "OverviewState")?
+            .get("is_open")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        Ok(assemble(windows, workspaces, outputs, overview))
+    }
+
     fn request(&self, request: Value, response: &str) -> Result<Value> {
-        let mut stream = UnixStream::connect(&self.socket).map_err(native)?;
+        let mut stream = UnixStream::connect(&self.0).map_err(native)?;
         stream.set_read_timeout(Some(Duration::from_millis(700))).map_err(native)?;
         stream.set_write_timeout(Some(Duration::from_millis(700))).map_err(native)?;
         writeln!(stream, "{request}").map_err(native)?;
@@ -235,15 +262,7 @@ impl Driver for Niri {
         "niri"
     }
     fn inventory(&self) -> Result<Inventory> {
-        let windows = serde_json::from_value(self.request(json!("Windows"), "Windows")?).map_err(native)?;
-        let workspaces = serde_json::from_value(self.request(json!("Workspaces"), "Workspaces")?).map_err(native)?;
-        let outputs = serde_json::from_value(self.request(json!("Outputs"), "Outputs")?).map_err(native)?;
-        let overview = self
-            .request(json!("OverviewState"), "OverviewState")?
-            .get("is_open")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        let mut inventory = assemble(windows, workspaces, outputs, overview);
+        let mut inventory = self.ipc.inventory()?;
         resolve_satellite_pids(&mut inventory);
         Ok(inventory)
     }
@@ -254,11 +273,11 @@ impl Driver for Niri {
     }
     fn activate(&self, window: &NativeWindow) -> Result<()> {
         let id: u64 = window.handle.parse().map_err(native)?;
-        self.request(json!({"Action":{"FocusWindow":{"id":id}}}), "Handled").map(|_| ())
+        self.ipc.request(json!({"Action":{"FocusWindow":{"id":id}}}), "Handled").map(|_| ())
     }
 }
 pub fn probe() -> std::result::Result<Box<dyn Driver>, String> {
-    let socket = std::env::var_os("NIRI_SOCKET").filter(|s| !s.is_empty()).ok_or("NIRI_SOCKET is not set")?;
+    let ipc = Ipc::session().map_err(|e| e.message)?;
     let connection = Connection::session().map_err(|e| e.to_string())?;
     let proxy = Proxy::new(
         &connection,
@@ -272,7 +291,7 @@ pub fn probe() -> std::result::Result<Box<dyn Driver>, String> {
         return Err(format!("ScreenCast API {version} lacks window capture"));
     }
     drop(proxy);
-    let niri = Niri { socket: socket.into(), connection };
+    let niri = Niri { ipc, connection };
     niri.inventory().map_err(|e| e.message)?;
     Ok(Box::new(niri))
 }
@@ -292,6 +311,15 @@ mod tests {
         assert_eq!(inv.windows[0].bounds, Some(Rect { x: 1932.0, y: 23.0, width: 800.0, height: 600.0 }));
         assert_eq!(inv.outputs[0].scale, 1.5);
         assert_eq!(inv.windows[0].on_screen, Some(true));
+    }
+    #[test]
+    fn scrolling_keeps_the_same_tile_and_fractional_position_until_it_leaves_the_view() {
+        let first = inventory(json!([15.75, 15.75]));
+        let scrolled = inventory(json!([-450.75, 15.75]));
+        let tile = scrolled.window(&first.windows[0].handle).unwrap();
+        assert_eq!(tile.bounds.unwrap().x, 1471.25);
+        assert_eq!(tile.on_screen, Some(true));
+        assert_eq!(inventory(json!([-802.0, 15.75])).windows[0].on_screen, Some(false));
     }
     #[test]
     fn missing_geometry_stays_unknown() {

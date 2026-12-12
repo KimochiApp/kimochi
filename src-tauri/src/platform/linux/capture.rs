@@ -1,5 +1,5 @@
 //! Linux has no portable capture-exclusion flag. Suppress annotation surfaces while acquiring pixels.
-use kimochi_capture::{Capabilities, CaptureBackend, CaptureError, CaptureRequest, Frame, Result, Source};
+use kimochi_capture::{Capabilities, CaptureBackend, CaptureError, CaptureRequest, Frame, Result, Source, SourceId};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -113,9 +113,66 @@ fn hide(app: &AppHandle) -> Result<Hidden> {
 struct Protected {
     app: AppHandle,
     inner: Box<dyn CaptureBackend>,
+    last_geometry: Option<(String, &'static str)>,
 }
 pub fn protect(app: AppHandle, inner: Box<dyn CaptureBackend>) -> Box<dyn CaptureBackend> {
-    Box::new(Protected { app, inner })
+    Box::new(Protected { app, inner, last_geometry: None })
+}
+impl Protected {
+    // Log transitions, not every observer frame. Never log titles or IPC replies.
+    fn geometry(&mut self, frame: &Frame) {
+        let info = &frame.info;
+        let source = &info.source_id;
+        if !SourceId::parse(source).is_some_and(|id| id.is_window()) {
+            self.last_geometry = None;
+            return;
+        }
+        let native = super::native::is_source(source);
+        let provider = if super::x11_session() {
+            "x11-ewmh"
+        } else if super::gnome::eligible_popup_session() {
+            "gnome-shell"
+        } else if native {
+            super::native::driver().unwrap_or("wayland")
+        } else {
+            match super::session().compositor.as_deref() {
+                Some("KDE") => "kwin-bridge",
+                Some("Hyprland") => "hyprland-ipc",
+                Some("niri") => "niri-ipc",
+                _ => "portal",
+            }
+        };
+        let reason = if info.source_bounds.is_some() {
+            "placed"
+        } else if native {
+            match super::native::geometry_available(source) {
+                Some(false) => "position-or-output-missing",
+                None => "inventory-or-window-missing",
+                Some(true) => "frame-size-mismatch",
+            }
+        } else if provider == "gnome-shell" {
+            "shell-window-unlinked-or-resized"
+        } else if !super::layer::available() {
+            "layer-shell-unavailable"
+        } else if !super::tracking::available() {
+            "compositor-ipc-unavailable"
+        } else {
+            "no-unique-window-or-stale-frame"
+        };
+        if self.last_geometry.as_ref().is_some_and(|(id, last)| id == source && *last == reason) {
+            return;
+        }
+        if let Some(service) = self.app.try_state::<crate::state::Shared>() {
+            crate::record(
+                &self.app,
+                &service,
+                serde_json::json!({"check":"window-geometry","sourceId":source,
+                "provider":provider,"compositor":super::session().compositor,"reason":reason,
+                "frame":[info.full_width,info.full_height],"bounds":info.source_bounds,"scale":info.scale_factor}),
+            );
+            self.last_geometry = Some((source.clone(), reason));
+        }
+    }
 }
 impl CaptureBackend for Protected {
     fn capabilities(&self) -> Capabilities {
@@ -141,6 +198,7 @@ impl CaptureBackend for Protected {
         Ok(sources)
     }
     fn close(&mut self) {
+        self.last_geometry = None;
         super::tracking::clear();
         self.inner.close();
     }
@@ -219,6 +277,9 @@ impl CaptureBackend for Protected {
             super::screens::enrich(frame, request.crop.as_ref());
         }
         drop(hidden);
+        if let Ok(frame) = &result {
+            self.geometry(frame);
+        }
         result
     }
     // Picker/sidebar images never enter OCR or the observer. They may include
@@ -229,6 +290,7 @@ impl CaptureBackend for Protected {
         super::native::enrich(&mut frame);
         // Global coordinates, unlike a capture's (the region editor places itself by them).
         super::screens::assume_bounds(&mut frame);
+        self.geometry(&frame);
         Ok(frame)
     }
     fn thumbnail(&mut self, source_id: &str, edge: u32) -> Result<Frame> {

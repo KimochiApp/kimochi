@@ -13,12 +13,16 @@ flatpak run dev.kimochi.app
 The bundle names Flathub as its runtime's source, so `flatpak install` fetches the GNOME runtime
 the first time. Kimochi then shows in the app launcher like any other app.
 
-**Updates.** The bundle isn't tied to a Flatpak repository, so `flatpak update` doesn't update
-it. Kimochi's own updater does: it downloads the new release's `.flatpak` (from the mirror, then
-GitHub), checks it against the updater's signature (`<bundle>.sig`, made by the release's Flatpak
-job with the same key as the other bundles), installs it over this one with the host's
-`flatpak install` (`--user` or `--system`, as it is installed) and restarts into it. Installing
-the new `.flatpak` by hand still works. The Flatpak is built just after the release is published,
+**Updates.** The bundle isn't tied to a Flatpak repository: `flatpak install` gives it a
+disabled origin remote with no URL, so `flatpak update`, GNOME Software and Discover never see a
+new version ("Nothing to update"). Kimochi's own updater does the job: it downloads the new
+release's `.flatpak` (from the mirror, then GitHub), checks it against the updater's signature
+(`<bundle>.sig`, made by the release's Flatpak job with the same key as the other bundles),
+installs it over this one with the host's `flatpak install` (`--user` or `--system`, as it is
+installed) and restarts into it: a background job on the host waits for this Kimochi to quit,
+then runs `flatpak run dev.kimochi.app` (in 1.4.0 that job held the old sandbox open, so the
+restart always took 20 seconds; fixed in the release after). Installing the new `.flatpak` by
+hand still works. The Flatpak is built just after the release is published,
 so for a few minutes the updater may say the new version isn't ready to download yet.
 
 **Your data** lives in `~/.var/app/dev.kimochi.app/`, apart from an AppImage or `.deb`
@@ -78,7 +82,7 @@ clipboard, and uses Steam's folders.
 | `--filesystem=xdg-run/gamescope-0` | Gaming Mode: Gamescope's Wayland socket, which capture uses there |
 | `--talk-name=dev.kimochi.GnomeOverlay`, `org.gnome.Shell`, `org.gnome.Shell.Extensions`, `--filesystem=xdg-data/gnome-shell/extensions/kimochi-overlay@hamstu.github.io:create` | GNOME: Kimochi's Shell extension (overlay, pop-ups over the game, hover lookup, Quick Shot, global shortcuts before GNOME 48), and setting it up in the host's extension folder. Flatpak creates that (empty) folder on other desktops too |
 | `--talk-name=org.gnome.Mutter.ScreenCast`, `org.gnome.Mutter.DisplayConfig` | GNOME: capturing the window or screen the extension names, without the share dialog, as the AppImage does |
-| `--filesystem=xdg-run/hypr:ro` | Hyprland: its command socket, to give the global shortcuts their keys |
+| `--filesystem=xdg-run/hypr:ro` | Hyprland uses this socket for window geometry and shortcut bindings |
 
 **The compositor's own Wayland socket** (`flatpak.rs`, `use_host_wayland`). Flatpak connects the
 sandbox to Wayland through a security context, and Hyprland (like Sway and other wlroots-likes)
@@ -90,7 +94,15 @@ KWin decides by the process instead (6.8 refuses a Flatpak whichever socket it u
 nothing to gain, so both keep the sandbox's socket. `KIMOCHI_FLATPAK_SANDBOXED_WAYLAND=1` keeps it
 everywhere; where the overlay is then unavailable, Kimochi says so at launch and points to the AppImage.
 
-Screen capture, global shortcuts and file dialogs go through portals and need no permission.
+**Niri window capture.** The IPC socket name includes the display and the compositor's process
+ID, so a fixed filesystem permission cannot name it. At startup Kimochi shares that one socket as
+`niri-host` alongside `wayland-host`, using the same host permission and opt-out. This lets the
+Flatpak use Niri's native window picker and follow the selected window by ID. If the socket is
+unavailable, Kimochi can still use the system picker. Older Niri releases only report positions
+for floating windows. For a tiled window without a position, OCR continues in the Log and the
+overlay stays hidden. Float the window and scan again to place the text.
+
+The fallback ScreenCast portal, portal shortcuts and file dialogs need no extra permission.
 
 ## Reaching the rest of the computer
 

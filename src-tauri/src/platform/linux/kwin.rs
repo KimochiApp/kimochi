@@ -25,7 +25,7 @@
 //! Coordinates: KWin's are global logical pixels. Kimochi's layer surfaces share one output (the
 //! overlay is anchored to all its edges), and they are moved to the linked window's output
 //! (`layer::follow_output`); bounds and the pointer are relative to that output.
-use kimochi_capture::{Frame, Rect};
+use kimochi_capture::Rect;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -490,7 +490,7 @@ pub fn tracked(source: &str) -> Option<(Rect, bool)> {
     let Some(window) = resolve(&snapshot, &binding) else {
         return Some((binding.bounds, false));
     };
-    let rect = local(&snapshot, window, binding.client)?;
+    let Some(rect) = local(&snapshot, window, binding.client) else { return Some((binding.bounds, false)) };
     let output = overlay_output(&snapshot);
     let foreground = snapshot
         .windows
@@ -574,13 +574,6 @@ pub fn frame_bounds(source: &str, width: u32, height: u32) -> Option<Rect> {
     }
     let client = streamed_area(&snapshot, window, width, height)?;
     local(&snapshot, window, client)
-}
-
-pub fn enrich(frame: &mut Frame) {
-    if let Some(bounds) = frame_bounds(&frame.info.source_id, frame.info.full_width, frame.info.full_height) {
-        frame.info.scale_factor = f64::from(frame.info.full_width) / bounds.width;
-        frame.info.source_bounds = Some(bounds);
-    }
 }
 
 /// Global pointer position, relative to the overlay's output; never button state. Asked for on
