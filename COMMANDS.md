@@ -2988,11 +2988,11 @@ windows; startup updates an older extension in place (`gnome::refresh_for_native
 an AppImage or dev build writes a hidden `dev.kimochi.KWinCapture.desktop` naming its executable
 (`native::authorize_kwin`); the .deb ships `kimochi-screencast.desktop`.
 
-## Optional Wayland window geometry: Hyprland and KDE Plasma (Linux only)
+## Optional Wayland window geometry: Hyprland, Niri and KDE Plasma (Linux only)
 
 `linux_window_geometry({operation, sourceId, windowAddress?}) -> Value` operates on
 the current portal window share, through `platform/linux/tracking.rs`: Hyprland's IPC socket
-(`hyprland.rs`) or, on KDE Plasma, a KWin script bridge (`kwin.rs`). `status` reports
+(`hyprland.rs`), Niri’s IPC socket (`tracking/niri.rs`) or a KWin script bridge (`kwin.rs`). `status` reports
 availability/link state (`{available, linked, bounds, visible}`); `candidates` lists windows
 matching the real captured frame size (`{address, title, app}`; on KDE `address` is KWin's
 window id); `link` explicitly associates the selected candidate for this app/share lifetime.
@@ -3004,10 +3004,15 @@ ambiguous matches use the source panel's **Relink window overlay…** dialog. Ca
 still comes from the portal. Missing/unsupported geometry retains the source-image crop fallback
 and does not place annotations at an invented origin. See `platform/linux/DEPS.md` for limits.
 
-- **Hyprland:** native layer-shell and one unrotated output at (0,0). Native Wayland and XWayland
+- **Hyprland:** native layer-shell follows the client’s output, including offset and rotated
+  outputs. Native Wayland and XWayland
   clients (Proton/Wine games) match; an XWayland buffer is either the window's logical size or, with
   `xwayland:force_zero_scaling`, the output's scale. Kimochi's own windows never make a size
   ambiguous (a tiled Log and game often split the screen equally).
+- **Niri:** native layer-shell uses window IDs from `NIRI_SOCKET`. The portal path reads the
+  inventory independently of the ScreenCast D-Bus interface. Select a candidate explicitly if
+  another window has unknown geometry or the same frame size. Older Niri builds can place
+  floating windows but omit tiled positions. Scanning still works in that case.
 - **KDE Plasma (KWin 6; 5.27 best-effort):** Kimochi serves `dev.kimochi.KWinBridge` at
   `/dev/kimochi/KWinBridge` on its own session-bus connection and loads a KWin script
   (`org.kde.kwin.Scripting`, plugin `kimochi-bridge`) that pushes window snapshots on change

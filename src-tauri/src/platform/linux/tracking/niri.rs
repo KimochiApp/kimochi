@@ -1,7 +1,7 @@
 //! Niri portal streams are anonymous. Reuse the native inventory without opening
 //! a second capture stream. Once paired, follow only that id, even after a resize.
 use super::super::{layer, native};
-use kimochi_capture::linux_native::{self, Driver, Inventory, NativeWindow};
+use kimochi_capture::linux_native::{self, Inventory, NativeWindow};
 use kimochi_capture::Rect;
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -25,7 +25,6 @@ fn snapshot() -> Option<Inventory> {
     if !available() {
         return None;
     }
-    static DRIVER: Mutex<Option<Box<dyn Driver>>> = Mutex::new(None);
     static CACHE: Mutex<Option<(Instant, Option<Inventory>)>> = Mutex::new(None);
     let mut cache = CACHE.lock().ok()?;
     if let Some((at, value)) = cache.as_ref() {
@@ -33,11 +32,7 @@ fn snapshot() -> Option<Inventory> {
             return value.clone();
         }
     }
-    let mut driver = DRIVER.lock().ok()?;
-    if driver.is_none() {
-        *driver = linux_native::niri::probe().ok();
-    }
-    let value = driver.as_ref().and_then(|d| d.inventory().ok());
+    let value = linux_native::niri::window_inventory().ok();
     *cache = Some((Instant::now(), value.clone()));
     value
 }
