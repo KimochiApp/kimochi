@@ -78,7 +78,7 @@ clipboard, and uses Steam's folders.
 | `--filesystem=xdg-run/gamescope-0` | Gaming Mode: Gamescope's Wayland socket, which capture uses there |
 | `--talk-name=dev.kimochi.GnomeOverlay`, `org.gnome.Shell`, `org.gnome.Shell.Extensions`, `--filesystem=xdg-data/gnome-shell/extensions/kimochi-overlay@hamstu.github.io:create` | GNOME: Kimochi's Shell extension (overlay, pop-ups over the game, hover lookup, Quick Shot, global shortcuts before GNOME 48), and setting it up in the host's extension folder. Flatpak creates that (empty) folder on other desktops too |
 | `--talk-name=org.gnome.Mutter.ScreenCast`, `org.gnome.Mutter.DisplayConfig` | GNOME: capturing the window or screen the extension names, without the share dialog, as the AppImage does |
-| `--filesystem=xdg-run/hypr:ro` | Hyprland: its command socket, to give the global shortcuts their keys |
+| `--filesystem=xdg-run/hypr:ro` | Hyprland uses this socket for window geometry and shortcut bindings |
 
 **The compositor's own Wayland socket** (`flatpak.rs`, `use_host_wayland`). Flatpak connects the
 sandbox to Wayland through a security context, and Hyprland (like Sway and other wlroots-likes)
@@ -90,7 +90,15 @@ KWin decides by the process instead (6.8 refuses a Flatpak whichever socket it u
 nothing to gain, so both keep the sandbox's socket. `KIMOCHI_FLATPAK_SANDBOXED_WAYLAND=1` keeps it
 everywhere; where the overlay is then unavailable, Kimochi says so at launch and points to the AppImage.
 
-Screen capture, global shortcuts and file dialogs go through portals and need no permission.
+**Niri window capture.** The IPC socket name includes the display and the compositor's process
+ID, so a fixed filesystem permission cannot name it. At startup Kimochi shares that one socket as
+`niri-host` alongside `wayland-host`, using the same host permission and opt-out. This lets the
+Flatpak use Niri's native window picker and follow the selected window by ID. If the socket is
+unavailable, Kimochi can still use the system picker. Older Niri releases only report positions
+for floating windows. For a tiled window without a position, OCR continues in the Log and the
+overlay stays hidden. Float the window and scan again to place the text.
+
+The fallback ScreenCast portal, portal shortcuts and file dialogs need no extra permission.
 
 ## Reaching the rest of the computer
 

@@ -59,16 +59,18 @@ pub fn driver() -> Option<&'static str> {
     nat::driver_name()
 }
 
-/// Capture identity does not imply desktop geometry. Niri currently omits tiled positions.
+/// Capture identity does not imply desktop geometry. Older Niri omits tiled positions.
 pub fn follows_windows() -> bool {
-    driver() != Some("niri")
+    !matches!(driver(), Some("niri" | "ext"))
         || nat::inventory().is_some_and(|i| !i.windows.is_empty() && i.windows.iter().all(|w| w.bounds.is_some()))
 }
 
 /// Per-source answer: a compositor may know positions for floating windows but not tiled ones.
 pub fn geometry_available(source_id: &str) -> Option<bool> {
     let handle = nat::window_handle(source_id)?;
-    Some(inventory()?.window(&handle)?.bounds.is_some())
+    let inventory = inventory()?;
+    let window = inventory.window(&handle)?;
+    Some(window.bounds.is_some() && (!super::layer::available() || output_for(&inventory, window).is_some()))
 }
 
 pub fn is_source(id: &str) -> bool {
@@ -104,26 +106,25 @@ pub fn picker_sources() -> Result<Vec<Source>, String> {
     Ok(sources)
 }
 
-/// `bounds` (global logical) where the overlay draws: unchanged for GNOME's Shell overlay, else
-/// relative to the window's output, moving the layer overlay there when it is elsewhere.
-fn overlay_rect(inventory: &Inventory, window: &NativeWindow, bounds: Rect) -> Option<Rect> {
+fn output_for<'a>(inventory: &'a Inventory, window: &NativeWindow) -> Option<&'a nat::NativeOutput> {
+    match &window.output {
+        Some(name) => inventory.output(name),
+        None if inventory.outputs.len() == 1 => inventory.outputs.first(),
+        None => None,
+    }
+}
+
+/// A layer surface can only draw in its own output's logical space. Do not move it
+/// to a different display while the compositor is removing the window's output.
+pub(super) fn overlay_rect(inventory: &Inventory, window: &NativeWindow, bounds: Rect) -> Option<Rect> {
     if !super::layer::available() {
         return Some(bounds);
     }
-    let output = window
-        .output
-        .as_deref()
-        .and_then(|h| inventory.output(h))
-        .or_else(|| (inventory.outputs.len() == 1).then(|| &inventory.outputs[0]))?;
+    let output = output_for(inventory, window)?;
     if inventory.outputs.len() > 1 {
         super::layer::follow_output(output.bounds);
     }
-    Some(Rect {
-        x: bounds.x - output.bounds.x,
-        y: bounds.y - output.bounds.y,
-        width: bounds.width,
-        height: bounds.height,
-    })
+    Some(super::screens::relative(&bounds, &output.bounds))
 }
 
 /// Can the overlay be drawn over this window now: shown, on this workspace, and in front
@@ -173,35 +174,93 @@ pub fn window_open(id: &SourceId) -> bool {
         .is_some_and(|inventory| inventory.window(id.handle()).is_some_and(|w| id.pid().is_none() || w.pid == id.pid()))
 }
 
-/// A native window source's bounds (where the overlay draws) and whether it is drawable now.
+/// Niri reports the xdg window geometry but casts the whole surface, including
+/// client-drawn shadows. Alacritty, for instance, adds 44 logical pixels all
+/// around. Accept only a small, symmetric excess at the actual output scale.
+/// An XWayland stream can also be exactly the logical window size.
+pub(super) fn niri_margin(bounds: Rect, scale: f64, width: u32, height: u32) -> Option<f64> {
+    let (w, h) = (f64::from(width), f64::from(height));
+    let dx = w - bounds.width * scale;
+    let dy = h - bounds.height * scale;
+    if (dx.abs() <= 1. && dy.abs() <= 1.) || (w == bounds.width && h == bounds.height) {
+        return Some(0.);
+    }
+    let margin = ((dx + dy) / (4. * scale)).round();
+    ((1.0..=64.).contains(&margin) && (dx - 2. * margin * scale).abs() <= 1. && (dy - 2. * margin * scale).abs() <= 1.)
+        .then_some(margin)
+}
+
+pub(super) fn with_margin(bounds: Rect, margin: f64) -> Rect {
+    Rect {
+        x: bounds.x - margin,
+        y: bounds.y - margin,
+        width: bounds.width + 2. * margin,
+        height: bounds.height + 2. * margin,
+    }
+}
+
+// Only the selected source needs a live margin. Key it by identity and shape so
+// an old frame cannot lend its shadow to a resized window or another source.
+struct Shadow {
+    handle: String,
+    width: f64,
+    height: f64,
+    margin: f64,
+}
+static SHADOW: std::sync::Mutex<Option<Shadow>> = std::sync::Mutex::new(None);
+
+/// A window that is still open but cannot be placed must actively clear the previous
+/// overlay. Returning None here leaves the source watcher waiting for a close.
+pub(super) fn tracked(inventory: &Inventory, window: &NativeWindow) -> (Rect, bool) {
+    let Some(rect) = window.bounds.and_then(|bounds| overlay_rect(inventory, window, bounds)) else {
+        return (Rect { x: 0., y: 0., width: 0., height: 0. }, false);
+    };
+    (rect, drawable(inventory, window))
+}
+
 pub fn window_bounds(id: &SourceId) -> Option<(Rect, bool)> {
     let inventory = inventory()?;
     let window = inventory.window(id.handle())?;
-    // Missing geometry means "hide", not "closed". In particular, Niri may withhold positions
-    // during a transition; publish a hidden state so yesterday's overlay cannot stay on screen.
-    let bounds = window.bounds.or_else(|| {
-        window.output.as_deref().and_then(|output| inventory.output(output)).map(|output| Rect {
-            x: output.bounds.x,
-            y: output.bounds.y,
-            width: 0.0,
-            height: 0.0,
+    let (bounds, visible) = tracked(&inventory, window);
+    let margin = SHADOW
+        .lock()
+        .ok()
+        .and_then(|shadow| {
+            shadow
+                .as_ref()
+                .filter(|s| s.handle == window.handle && s.width == bounds.width && s.height == bounds.height)
+                .map(|s| s.margin)
         })
-    })?;
-    let rect = overlay_rect(&inventory, window, bounds)?;
-    Some((rect, window.bounds.is_some() && drawable(&inventory, window)))
+        .unwrap_or_default();
+    Some((with_margin(bounds, margin), visible))
 }
 
-/// A native frame's `source_bounds` in the overlay's coordinates (capture-core reports global).
+/// Never leave global coordinates in a layer frame if the inventory disappeared
+/// between capture and placement, or combine old coordinates with a new output.
 pub fn enrich(frame: &mut Frame) {
     if !super::layer::available() {
         return;
     }
     let Some(handle) = nat::window_handle(&frame.info.source_id) else { return };
-    let Some(inventory) = inventory() else { return };
-    let Some(window) = inventory.window(&handle) else { return };
-    if let Some(bounds) = frame.info.source_bounds {
-        frame.info.source_bounds = overlay_rect(&inventory, window, bounds);
-    }
+    frame.info.source_bounds = frame.info.source_bounds.and_then(|bounds| {
+        let inventory = inventory()?;
+        let window = inventory.window(&handle)?;
+        let current = window.bounds?;
+        if current.width != bounds.width || current.height != bounds.height {
+            return None;
+        }
+        let rect = overlay_rect(&inventory, window, current)?;
+        if driver() != Some("niri") {
+            return Some(rect);
+        }
+        let scale = output_for(&inventory, window)?.scale;
+        let margin = niri_margin(rect, scale, frame.info.full_width, frame.info.full_height)?;
+        *SHADOW.lock().ok()? =
+            (margin > 0.).then_some(Shadow { handle, width: rect.width, height: rect.height, margin });
+        let stream = with_margin(rect, margin);
+        frame.info.scale_factor = f64::from(frame.info.full_width) / stream.width;
+        Some(stream)
+    });
 }
 
 /// The focused window, as a source id with its process.
@@ -300,6 +359,17 @@ mod tests {
     }
 
     #[test]
+    fn niri_cast_includes_client_shadows_without_scaling_the_window() {
+        let bounds = Rect { x: 180., y: 150., width: 830., height: 470. };
+        let margin = niri_margin(bounds, 1., 918, 558).unwrap();
+        assert_eq!(with_margin(bounds, margin), Rect { x: 136., y: 106., width: 918., height: 558. });
+        assert_eq!(niri_margin(bounds, 1.25, 1148, 698), Some(44.));
+        assert_eq!(niri_margin(bounds, 1.25, 830, 470), Some(0.));
+        assert_eq!(niri_margin(bounds, 1., 918, 470), None);
+        assert_eq!(niri_margin(bounds, 1., 1030, 670), None);
+    }
+
+    #[test]
     fn layer_bounds_are_relative_to_the_window_output() {
         let inv = Inventory {
             windows: vec![],
@@ -312,6 +382,13 @@ mod tests {
             }],
         };
         let w = window("1", 10, true);
+        let mut missing = w.clone();
+        missing.bounds = None;
+        missing.output = None;
+        assert!(!tracked(&inv, &missing).1);
+        assert_eq!(tracked(&inv, &missing).0.width, 0.);
+        missing.output = Some("disconnected".into());
+        assert!(output_for(&inv, &missing).is_none());
         // Without a layer-shell overlay (GNOME's Shell draws it) bounds stay global.
         if !super::super::layer::available() {
             assert_eq!(overlay_rect(&inv, &w, w.bounds.unwrap()), w.bounds);

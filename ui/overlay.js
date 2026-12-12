@@ -6510,17 +6510,17 @@ await native.listen('source-bounds', async ({ payload }) => {
   // late event from the previous window must not drag the current one's text.
   if (payload.sourceId && watchedSourceId && payload.sourceId !== watchedSourceId) return
 
-  const window = {
+  const next = {
     fullscreen: Boolean(payload.fullscreen),
     onScreen: payload.onScreen !== false,
     settling: Boolean(payload.settling)
   }
   const was = state.sourceWindow
   const changed =
-    !was || was.fullscreen !== window.fullscreen || was.onScreen !== window.onScreen || was.settling !== window.settling
-  state.sourceWindow = window
+    !was || was.fullscreen !== next.fullscreen || was.onScreen !== next.onScreen || was.settling !== next.settling
+  state.sourceWindow = next
   if (changed) {
-    trace('overlay-source-window', window)
+    trace('overlay-source-window', next)
     // A window that went full screen or to another Space is no longer one to mark on hover.
     if (state.hover.source && !hoverMarksWindow()) hoverPreview.stop()
     drawHover()
@@ -6535,20 +6535,18 @@ await native.listen('source-bounds', async ({ payload }) => {
   state.sourceBounds = bounds
   // Quick Shot text belongs to the display region it was read from, not to this window.
   if (state.detached) return
-  if (window.__KIMOCHI_PLATFORM__?.os === 'linux' && waylandDisabled) {
-    draw()
-    return
-  }
-
-  try {
-    const origin = sourceDisplay(bounds, await native.desktop())
-    if (!sameRect(state.origin, origin)) {
-      state.origin = origin
-      await native.placeOverlay(origin)
+  // Layer-shell has already followed the output. Its bounds are output-local and
+  // GNOME draws in Shell, so neither needs a desktop lookup or another move.
+  if (!waylandLayer && !waylandDisabled) {
+    try {
+      const origin = sourceDisplay(bounds, await native.desktop())
+      if (!sameRect(state.origin, origin)) {
+        state.origin = origin
+        await native.placeOverlay(origin)
+      }
+    } catch {
+      // Draw the visible part even if the source centre is off every display.
     }
-  } catch {
-    // A source whose centre is off every display: leave the overlay where it is
-    // and still redraw, so text tracks the part of the source that is visible.
   }
   draw()
   drawHover()
