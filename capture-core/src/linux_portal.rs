@@ -243,8 +243,10 @@ pub(crate) fn stream_transition(old: Phase, new: Phase, negotiated: bool, can_re
     match new {
         Phase::Error if !negotiated && can_retry => Transition::RetryWithDmabuf,
         Phase::Error => Transition::Ended,
-        // Dropped by the server. After an error it's only the stream winding down (or the
-        // fallback disconnecting it to reconnect), which the error already decided.
+        // Dropped by the server, or disconnected by us. After an error the error already
+        // decided. (PipeWire 1.6 reports a negotiation failure without moving the stream's own
+        // state, so disconnecting a refused stream reports Paused → Unconnected: the fallback
+        // retires that stream before it disconnects it, rather than relying on this.)
         Phase::Unconnected if !matches!(old, Phase::Unconnected | Phase::Error) => Transition::Ended,
         _ => Transition::Continue,
     }
@@ -1208,9 +1210,10 @@ pub(crate) mod backend {
         }
 
         // The DMA-BUF fallback: the producer refused shared memory. A fresh stream offers
-        // DMA-BUF as well and takes the refused one's place; the refused one is retired (its
-        // late events, such as the Unconnected of its old node going away, mean nothing now)
-        // and disconnected.
+        // DMA-BUF as well and takes the refused one's place; the refused one, already retired,
+        // is disconnected. (Disconnecting it reports Paused → Unconnected, since PipeWire 1.6
+        // reports the refusal without changing the stream's state: as a live stream that would
+        // read as the share ending, #391.)
         let _retry = retry_rx.attach(mainloop.loop_(), {
             let (readback, shared, streams, core) = (readback.clone(), shared.clone(), streams.clone(), core.clone());
             let nodes = nodes.to_vec();
