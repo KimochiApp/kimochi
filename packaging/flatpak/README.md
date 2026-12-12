@@ -13,12 +13,16 @@ flatpak run dev.kimochi.app
 The bundle names Flathub as its runtime's source, so `flatpak install` fetches the GNOME runtime
 the first time. Kimochi then shows in the app launcher like any other app.
 
-**Updates.** The bundle isn't tied to a Flatpak repository, so `flatpak update` doesn't update
-it. Kimochi's own updater does: it downloads the new release's `.flatpak` (from the mirror, then
-GitHub), checks it against the updater's signature (`<bundle>.sig`, made by the release's Flatpak
-job with the same key as the other bundles), installs it over this one with the host's
-`flatpak install` (`--user` or `--system`, as it is installed) and restarts into it. Installing
-the new `.flatpak` by hand still works. The Flatpak is built just after the release is published,
+**Updates.** The bundle isn't tied to a Flatpak repository: `flatpak install` gives it a
+disabled origin remote with no URL, so `flatpak update`, GNOME Software and Discover never see a
+new version ("Nothing to update"). Kimochi's own updater does the job: it downloads the new
+release's `.flatpak` (from the mirror, then GitHub), checks it against the updater's signature
+(`<bundle>.sig`, made by the release's Flatpak job with the same key as the other bundles),
+installs it over this one with the host's `flatpak install` (`--user` or `--system`, as it is
+installed) and restarts into it: a background job on the host waits for this Kimochi to quit,
+then runs `flatpak run dev.kimochi.app` (in 1.4.0 that job held the old sandbox open, so the
+restart always took 20 seconds; fixed in the release after). Installing the new `.flatpak` by
+hand still works. The Flatpak is built just after the release is published,
 so for a few minutes the updater may say the new version isn't ready to download yet.
 
 **Your data** lives in `~/.var/app/dev.kimochi.app/`, apart from an AppImage or `.deb`

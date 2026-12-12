@@ -861,23 +861,30 @@ mod flatpak_update {
         installed.is_some_and(|commit| !commit.is_empty() && !running.is_empty() && commit != running)
     }
 
+    /// What the host runs to start the new Kimochi: in the background, detached from
+    /// `flatpak-spawn`, so the spawn returns at once. Run in the foreground, `flatpak-spawn` would
+    /// wait for the new Kimochi to quit, keeping this sandbox (and the old deployment) alive, and
+    /// the wait below would always run its full 20 seconds, as this sandbox is a running instance.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) const RELAUNCH: &str = "(for i in $(seq 1 100); do flatpak ps --columns=application | grep -qx dev.kimochi.app || break; sleep 0.2; done; exec flatpak run dev.kimochi.app) </dev/null >/dev/null 2>&1 &";
+
     /// Start the new Kimochi on the host once this one has quit (it would hand itself to a
     /// running Kimochi otherwise), without `--watch-bus`, which would stop it with this one.
+    /// Waits for the spawn, which returns as soon as the host has the job in the background.
     #[cfg(target_os = "linux")]
     pub(super) fn relaunch() -> Result<(), String> {
-        std::process::Command::new("flatpak-spawn")
-            .args([
-                "--host",
-                "sh",
-                "-c",
-                "for i in $(seq 1 100); do flatpak ps --columns=application | grep -qx dev.kimochi.app || break; sleep 0.2; done; exec flatpak run dev.kimochi.app",
-            ])
+        let status = std::process::Command::new("flatpak-spawn")
+            .args(["--host", "sh", "-c", RELAUNCH])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+            .status()
+            .map_err(|e| e.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("flatpak-spawn failed: {status}"))
+        }
     }
 
     #[cfg(test)]
@@ -908,6 +915,17 @@ mod flatpak_update {
             let system = "[Instance]\napp-path=/var/lib/flatpak/app/dev.kimochi.app/x86_64/master/c/files\n";
             assert_eq!(installation(user), "--user");
             assert_eq!(installation(system), "--system");
+        }
+
+        #[test]
+        fn the_relaunch_runs_in_the_background_on_the_host() {
+            // Backgrounded with its streams closed, so `flatpak-spawn` returns at once and this
+            // sandbox can end (#397); and valid shell.
+            assert!(RELAUNCH.trim_end().ends_with('&'));
+            assert!(RELAUNCH.contains("</dev/null >/dev/null 2>&1"));
+            assert!(RELAUNCH.contains("exec flatpak run dev.kimochi.app"));
+            #[cfg(unix)]
+            assert!(std::process::Command::new("sh").args(["-n", "-c", RELAUNCH]).status().unwrap().success());
         }
 
         #[test]

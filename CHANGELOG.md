@@ -9,6 +9,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 ## [Unreleased]
 
 - 🎨 The box around the selected word on the overlay (Read along, and the outline over a looked-up word on Transparent text) now takes your highlight colour, with a thinner line and less rounded corners, so it matches the highlight under it while still standing out.
+- 📦 Updating the Flatpak no longer leaves you waiting: after **Restart to update**, Kimochi reopens as soon as it has closed, instead of about 20 seconds later.
 - 🐧 On Linux desktops running X11 (Linux Mint's Cinnamon, Xfce, MATE and others), the dictionary pop-up over the game now scrolls with the mouse wheel, and you can select text in it.
 
 ## [1.4.0] - 2026-12-10
