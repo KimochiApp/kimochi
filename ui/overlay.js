@@ -6542,7 +6542,9 @@ async function onBrowserScan({ request, frame, reason, session }) {
         height: frame.info.height,
         engine: ocrModeNow(),
         geometry: result.geometry !== false,
-        text: published
+        text: published,
+        // Names the screenshot kept for this reading: a card made from its words gets that one.
+        scan: publication?.scan ?? null
       }
     })
   } catch (error) {
@@ -6552,6 +6554,22 @@ async function onBrowserScan({ request, frame, reason, session }) {
     reportOutcome(scanActivity.scanFailed(error, 'recognise', ocrModeNow()), { auto })
     await answer({ error: message })
   }
+}
+
+/**
+ * A lookup from the browser extension's pop-up (src-tauri/src/browser_popup.rs), answered by the
+ * dictionary running in this window: Yomitan, or OwOtan. `reply` is the event that request waits on.
+ */
+async function onBrowserDictionary({ action, body, reply }) {
+  let answer
+  try {
+    await whenBackendReady()
+    const { browserDictionary } = await import('./browser-dictionary.js')
+    answer = { value: await browserDictionary(extensionApi, action, body) }
+  } catch (error) {
+    answer = { error: String(error?.message ?? error) }
+  }
+  await window.__TAURI__.event.emit(reply, answer)
 }
 
 /**
@@ -6844,6 +6862,7 @@ startupListeners.push(
   native.listen('texthook-line', ({ payload }) => onHookLine(payload)),
   native.listen('external-line', ({ payload }) => onExternalLine(payload)),
   native.listen('browser-scan', ({ payload }) => void onBrowserScan(payload)),
+  native.listen('browser-dictionary', ({ payload }) => void onBrowserDictionary(payload)),
   native.listen('texthook-status', ({ payload }) => onHookStatus(payload))
 )
 void native.optional('texthook_status').then((status) => {

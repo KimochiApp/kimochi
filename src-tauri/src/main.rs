@@ -6,6 +6,7 @@
 mod boot;
 mod boot_log;
 mod browser_bridge;
+mod browser_popup;
 mod cli;
 mod evidence;
 mod reader;

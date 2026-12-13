@@ -1,0 +1,22 @@
+html,
+body {
+  background: transparent;
+}
+
+.browser-popup-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2);
+  padding: var(--k-space-2) var(--k-space-3) 0;
+}
+
+.browser-picture {
+  font-size: var(--k-text-sm);
+  color: var(--k-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.browser-popup-controls > :last-child {
+  margin-inline-start: auto;
+}

@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 src-tauri/target/
 capture-core/target/
@@ -61,3 +61,5 @@ packaging/flatpak/.flatpak-builder/
 packaging/flatpak/build-dir/
 packaging/flatpak/repo/
 *.flatpak
+
+/browser-extension/extension/popup/

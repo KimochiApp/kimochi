@@ -123,7 +123,7 @@ export async function addNote(
   tags: string[],
   expressionFieldName: string,
   expressionValue: string,
-  card: { term: string | null; reading: string | null } = {
+  card: { term: string | null; reading: string | null; browserFrame?: number } = {
     term: null,
     reading: null
   }
@@ -137,7 +137,8 @@ export async function addNote(
       tags,
       allowDuplicate: false,
       term: card.term,
-      reading: card.reading
+      reading: card.reading,
+      ...(card.browserFrame === undefined ? {} : { browserFrame: card.browserFrame })
     })
     return { id, duplicate: false }
   } catch (err) {
@@ -178,6 +179,7 @@ export interface SendCardOpts {
   sentenceWord?: SentenceWord | null
   /** The OCR scan the sentence was read in, when known: its screenshot goes on the card. */
   scan?: string | null
+  browserFrame?: number
   /** Text the reader selected in the pop-up, for the `popup-selection-text` marker (as Yomitan). */
   popupSelectionText?: string
 }
@@ -325,7 +327,8 @@ export async function sendCardForTerm(opts: SendCardOpts): Promise<SendCardResul
   )
   const { id, duplicate } = await addNote(ankiUrl, deck, model, fields, tags, expressionFieldName, expressionValue, {
     term: yomitan.fields.expression ?? null,
-    reading: yomitan.fields.reading ?? null
+    reading: yomitan.fields.reading ?? null,
+    browserFrame: opts.browserFrame
   })
   // Update the existence cache immediately so subsequent lookups reflect the added card.
   if (expressionValue.trim()) {
@@ -348,7 +351,7 @@ export async function sendCardForTerm(opts: SendCardOpts): Promise<SendCardResul
       fieldFor('wordAudio'),
       yomitan.fields.reading ?? null
     )
-    attachScreenshot(ankiUrl, id, sentence, opts.scan ?? null)
+    if (opts.browserFrame === undefined) attachScreenshot(ankiUrl, id, sentence, opts.scan ?? null)
   }
   return { noteId: id, duplicate }
 }

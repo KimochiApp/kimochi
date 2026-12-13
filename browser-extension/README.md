@@ -1,12 +1,13 @@
 # Kimochi browser extension
 
-Pick a picture on any web page (a manga page, a game screenshot) and the Kimochi app reads it with
-the user's OCR engine and filters. The lines come back with their places and are laid over the
-picture, in the overlay's own look, for the browser's dictionary pop-up (Yomitan, 10ten, …) to
-read. Kimochi draws nothing itself in this mode, and does no dictionary lookups: the browser's
-extensions do.
+Choose **Select area** and drag, or choose **Read visible tab**. Hold Alt (Option on Mac) over an OCR word
+to open Kimochi’s React dictionary. Change the key in **Settings → Browser Extension → Browser lookup key**. The desktop app supplies the built-in dictionary or configured
+Yomitan API, OCR and AnkiConnect. Direct picture picks use the same pop-up and also work with other browser dictionaries.
 
-- `extension/`: the MV3 extension, plain JavaScript with no build step.
+- `frontend/browser-popup/`: the extension iframe. It shares the desktop entry list, definition,
+  audio and Anki components and the overlay word scanner. Run `npm run build:browser` before
+  loading from source. App builds and the store packer run this automatically.
+- `extension/`: the MV3 extension.
   - `background.js`: the service worker. It injects the page script, takes screenshots and
     fetches pictures from any site.
   - `bridge.js`: the WebSocket to the app.
@@ -25,7 +26,7 @@ protocol is under "Browser bridge" in COMMANDS.md.
    folder.
 2. Run Kimochi. A development build listens on port 27641, the app on 27640, and the extension
    tries both.
-3. Click Kimochi in the toolbar (or press Alt+K) and click a picture.
+3. Click Kimochi in the toolbar (or press Alt+K), then choose **Select area** and drag.
 
 Other Chromium browsers load it the same way, from the same folder:
 
@@ -44,10 +45,18 @@ store's id, `aciakombihkdppgjigibggnmoninegjm`, the only origin the app accepts 
 `browser_bridge.rs`). Another store (Edge Add-ons) gives its own id, which has to be added there.
 `node browser-extension/pack.mjs` builds the zip the stores take, without the `key`.
 
+Run `node scripts/test-browser-popup.mjs` after building to exercise area selection, dictionary
+lookup and adding a card in headless Chrome with a simulated desktop connection.
+
 ## What is read
 
 What you pick is a scope:
 
+- **Selected area.** Chrome captures the visible tab and the worker crops it before sending the
+  PNG to Kimochi. The worker keeps the latest scanned PNG per tab for the Anki picture field.
+  Auto follows the same relative rectangle after scrolling, resizing or same-site navigation.
+- **The visible tab.** The extension captures the page viewport and draws the OCR overlay inside that tab. With Auto on,
+  it reads again after scrolling or resizing settles and follows same-site navigation.
 - **A picture.** The scope is just that picture. When it slides out of view and another picture
   of about the same size is in its place (a slider's next page), that picture is read instead.
 - **A container.** Press ↑ while picking to widen the pick, and ↓ to narrow it again. Each

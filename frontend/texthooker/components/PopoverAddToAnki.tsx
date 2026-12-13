@@ -19,6 +19,7 @@ export interface AnkiConfig {
   modelFields: string[]
   mappings: AnkiFieldMapping[]
   tags: string[]
+  browserFrame?: number
 }
 
 interface Props {
@@ -109,6 +110,7 @@ export function PopoverAddToAnki({
         modelFields: config.modelFields,
         mappings: config.mappings,
         tags: config.tags,
+        browserFrame: config.browserFrame,
         yomitan: {
           fields,
           audioMedia: mediaForFields(fields, audioMedia),

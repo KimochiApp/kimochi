@@ -56,7 +56,7 @@ const INPUT_SOURCES = [
     value: 'browser',
     label: 'Browser',
     icon: <Globe />,
-    detail: 'Reads pictures on web pages, with the Kimochi browser extension.'
+    detail: 'Reads pictures and areas you pick on web pages, with the Kimochi browser extension.'
   }
 ] as const satisfies readonly {
   value: Mode

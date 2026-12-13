@@ -18,7 +18,7 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(6);
 /// deepest real-world compounds.
 pub const MAX_ENTRIES: u32 = 32;
 
-const ANKI_MARKERS: &[&str] = &[
+pub(crate) const ANKI_MARKERS: &[&str] = &[
     "expression",
     "reading",
     "glossary",

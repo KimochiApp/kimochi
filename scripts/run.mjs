@@ -100,6 +100,7 @@ if (darwin && (task === 'bundle' || task === 'release') && !env.APPLE_SIGNING_ID
 }
 
 await (await import('./prepare.mjs')).prepare()
+exitOnFailure(node('vite', 'vite', ['build', '--config', 'vite.browser.config.ts']))
 
 const ocrResources = ['src-tauri/resources/meikiocr', 'src-tauri/resources/mangaocr']
 // Each OCR script reads KIMOCHI_TARGET from the environment; they run in-process like before.

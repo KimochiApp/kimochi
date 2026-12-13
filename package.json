@@ -6,7 +6,8 @@
   "scripts": {
     "prepare": "node scripts/prepare.mjs",
     "postinstall": "node scripts/install-hooks.mjs",
-    "build:frontend": "vite build",
+    "build:browser": "vite build --config vite.browser.config.ts",
+    "build:frontend": "npm run build:browser && vite build",
     "preview:ui": "vite --config vite.preview.config.ts",
     "studio": "vite --config vite.preview.config.ts --open /dev/studio.html",
     "demo:build": "vite build --config vite.demo.config.ts",
