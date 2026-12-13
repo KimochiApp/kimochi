@@ -8,6 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 📝 Anki cards mined from the desktop OCR overlay or browser extension now include earlier lines of wrapped subtitles, including centered captions.
 - 🎮 On Windows, Kimochi now reads the **DualSense** directly over USB and Bluetooth, including while Steam is running or a game has focus. You can bind the touchpad click and, when the controller sends it, the mic button. Thanks to @Zureteiru!
 - 🐧 On Niri and Hyprland, the overlay follows more game windows when you move them, including Niri windows in Flatpak. On older Niri versions, switch the game to a floating window to see the overlay.
 - 🪝 In CatSystem2 visual novels (カミカゼ☆エクスプローラー！ and others), a line with furigana over more than one word no longer loses the text between them when hooked: a name with a reading over each half, like 速瀬慶司, now comes through whole. Kimochi now uses LunaHook 12.1.4.9, which includes the fix.

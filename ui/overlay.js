@@ -48,7 +48,8 @@ import { entryStepTarget, hotkeyKeydown, singleEntryHotkey } from './entry-step.
 import { displayAfterLayout, mapAnnotations, sourceDisplay, toOverlayLocal } from './geometry.js'
 import { hoverLookupApplies, scanPointerInit, withHoverKey } from './scan-input.js'
 import { effectiveLookupKey, isLookupButton, lookupButtonsBit } from './lookup-key.js'
-import { groupTextAnnotations, visibleAnnotations } from './annotations.js'
+import { visibleAnnotations } from './annotations.js'
+import { browserLines } from './browser-lines.js'
 import { japaneseFilterOf } from './japanese-text.js'
 import { isJapanese, languageOf } from './languages.js'
 import { hasLanguageScript } from './script-text.js'
@@ -6093,7 +6094,7 @@ async function onBrowserScan({ request, frame, reason, session }) {
     })
     // The activity bubble hears how it went, as after any scan (it said "Recognising…").
     reportOutcome(scanActivity.scanOutcome(publication, { auto }), { auto })
-    const lines = browserLines(result, grouping, frame.info)
+    const lines = browserLines(result, grouping, frame.info, languageNow())
     publish({
       scanning: false,
       status: lines.length
@@ -6118,50 +6119,6 @@ async function onBrowserScan({ request, frame, reason, session }) {
     reportOutcome(scanActivity.scanFailed(error, 'recognise', ocrModeNow()), { auto })
     await answer({ error: message })
   }
-}
-
-/**
- * The visible lines of a reading (the overlay's own filters), in fractions of the picture, for the
- * extension to draw: `{text, points: [[x, y] ×4], vertical, group, surface?}`. A block that knows
- * its lines (Manga OCR's speech bubbles) gives each line, under the block's group; with Group text
- * into regions on, lines near each other share a group as the overlay's boxes would.
- */
-function browserLines(result, grouping, info) {
-  if (result.geometry === false) return []
-  const width = info?.width || 1
-  const height = info?.height || 1
-  const round = (value) => Math.round(value * 10000) / 10000
-  const at = (x, y) => [round((x ?? 0) / width), round((y ?? 0) / height)]
-  const visible = visibleAnnotations(result.textAnnotations ?? [], grouping)
-  const groupOf = new Map()
-  if (grouping?.enabled) {
-    groupTextAnnotations(visible, grouping.proximityThreshold).forEach((group, index) => {
-      for (const annotation of group.annotations) groupOf.set(annotation, index)
-    })
-  }
-  const lines = []
-  visible.forEach((annotation, index) => {
-    const vertical = annotation.isVertical === true || annotation.orientation === 'vertical'
-    const group = groupOf.get(annotation) ?? `a${index}`
-    const surface = annotation.surface
-    const texts = annotation.lineTexts
-    if (annotation.linePolygons?.length && texts?.length === annotation.linePolygons.length) {
-      annotation.linePolygons.forEach((polygon, line) => {
-        if (texts[line]?.trim())
-          lines.push({ text: texts[line], points: polygon.map(([x, y]) => at(x, y)), vertical, group, surface })
-      })
-      return
-    }
-    if (!annotation.description?.trim()) return
-    lines.push({
-      text: annotation.description,
-      points: annotation.boundingPoly.vertices.map((vertex) => at(vertex.x, vertex.y)),
-      vertical,
-      group,
-      surface
-    })
-  })
-  return lines
 }
 
 function syncOverlayText() {

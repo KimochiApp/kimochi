@@ -1457,7 +1457,7 @@ Messages are JSON text:
 | ← Kimochi | `{type: "welcome", protocol, app: {name, version, dev}, settings, css}` — `css` is `ui/overlay-text.css`, which the page draws its boxes with |
 | ← Kimochi | `{type: "settings", settings}` — `{autoOcr, clickThrough, overlayStyle, appearance, grouping, active}`, sent again whenever any of them changes |
 | extension → | `{type: "scan", id, reason: "select"\|"rescan"\|"auto", page: {title, url}, session, width, height, png}` (`png` base64, 4096 px at most on its long side; `session` null for the page's own) |
-| ← Kimochi | `{type: "result", id, ms, session, lines: [{text, points: [[x, y] ×4], vertical, group, surface?}], width, height, engine, geometry, text}` — `points` in fractions of the picture |
+| ← Kimochi | `{type: "result", id, ms, session, lines: [{text, points: [[x, y] ×4], vertical, group, surface?, before?, after?, scanText?}], width, height, engine, geometry, text}` — `points` in fractions of the picture. `before` and `after` provide dictionary sentence context. `scanText` omits a wrapping hyphen that the extension still draws. |
 | ← Kimochi | `{type: "sessions", sessions: {sessions: [{id, name}], active}}` (also in `welcome`) |
 | extension → | `{type: "page", id, url, title}` / ← `{type: "page", id, session}` — the session remembered for this page, if any |
 | extension → | `{type: "assign", url, title, session}` — the reader chose a session for this page |

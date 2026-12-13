@@ -1788,7 +1788,25 @@
       text.className = 'ocr-word-text'
       // Half the spacing before the first glyph centres the run over the original's ink.
       text.style[line.vertical ? 'paddingTop' : 'paddingLeft'] = `${spacing / 2}px`
-      text.textContent = line.text
+      if (line.before) {
+        const before = document.createElement('span')
+        before.className = 'ocr-lookbehind'
+        before.textContent = line.before
+        text.append(before)
+      }
+      text.append(line.scanText ?? line.text)
+      if (line.scanText !== undefined) {
+        const hyphen = document.createElement('span')
+        hyphen.className = 'ocr-hyphen'
+        hyphen.dataset.hyphen = line.text.trimEnd().at(-1)
+        text.append(hyphen)
+      }
+      if (line.after) {
+        const after = document.createElement('span')
+        after.className = 'ocr-lookahead'
+        after.textContent = line.after
+        text.append(after)
+      }
       el.append(text)
       fragment.append(el)
       if (grouped) {

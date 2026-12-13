@@ -82,6 +82,8 @@ globalThis.requestAnimationFrame = () => 1
 
 const { TextOverlayRenderer, readingSuccessors, lookaheadTexts, selectionExtension } = await load('render.js')
 const { DOMTextScanner } = await import('../extensions/yomitan/js/dom/dom-text-scanner.js')
+const { TextSourceGenerator } = await import('../extensions/yomitan/js/dom/text-source-generator.js')
+const { TextSourceRange } = await import('../extensions/yomitan/js/dom/text-source-range.js')
 
 // --- the renderer ----------------------------------------------------------------
 
@@ -472,7 +474,10 @@ function computedStyle(node, rules = node.rules) {
   const style = { display: 'inline', position: 'static', opacity: '1' }
   for (const name of INHERITED) style[name] = parent[name]
   for (const className of node.className.split(/\s+/).filter(Boolean))
-    for (const [name, value] of Object.entries(rules?.[className] ?? rule(className)))
+    for (const [name, value] of Object.entries(
+      rules?.[className] ??
+        (className === 'ocr-lookbehind' ? { ...rule('ocr-lookahead'), ...rule(className) } : rule(className))
+    ))
       style[name] = normalise(name, value)
   if (node.className === 'ocr-word-text' && node.parentNode?.lit)
     for (const [name, value] of Object.entries(LIT_TEXT)) style[name] = normalise(name, value)
@@ -720,6 +725,50 @@ test("line blocks: a wrapped paragraph's line reads on into the next line", () =
   ])
 })
 
+test('mining from the second row of a centered subtitle includes the first row', () => {
+  const first = 'やっぱりみんなシンガポールで'
+  const second = '思い浮かべるのは'
+  const host = element()
+  const renderer = new TextOverlayRenderer(host)
+  const subtitle = [line(first, 16, 96, 384), line(second, 98, 130, 220)]
+  renderer.render(view([subtitle[1], subtitle[0]]))
+  renderer.setPointer(110, 140)
+  renderer.updateProximity()
+  const box = host.children[0]
+  assert.equal(box.renderSentence, first + second)
+  const root = toDom(host)
+  const text = find(root.childNodes[0], 'ocr-word-current').firstChild
+  for (const layoutAware of [true, false]) {
+    const range = {
+      startContainer: text,
+      startOffset: 0,
+      endContainer: text,
+      endOffset: 0,
+      setStart(node, offset) {
+        Object.assign(this, { startContainer: node, startOffset: offset })
+      },
+      setEnd(node, offset) {
+        Object.assign(this, { endContainer: node, endOffset: offset })
+      },
+      cloneRange() {
+        return { ...this }
+      }
+    }
+    const source = TextSourceRange.create(range)
+    source.setEndOffset('思い浮かべる'.length, false, layoutAware)
+    assert.deepEqual(
+      new TextSourceGenerator().extractSentence(source, layoutAware, 50, true, new Map(), new Map(), new Map()),
+      { text: first + second, offset: first.length }
+    )
+  }
+
+  // With the first row gone, an unchanged OCR box must lose its old sentence context.
+  renderer.render(view([subtitle[1]]))
+  assert.equal(host.children[0], box)
+  assert.equal(box.renderSentence, second)
+  assert.equal(box.querySelector('.ocr-lookbehind').textContent, '')
+})
+
 test('line blocks: vertical columns read on right to left', () => {
   assert.deepEqual(lookaheads([column('館へ行かない', 100, 0, 200), column('今日は一緒に図書', 140, 0, 260)]), [
     '',
@@ -747,7 +796,7 @@ test('line blocks: lines that are not one paragraph stay apart', () => {
   assert.deepEqual(lookaheads([line('装備品を確認して', 0, 0, 240), line('ください', 0, 75, 120)]), none)
   // A different size: a heading over its text, or furigana over a line.
   assert.deepEqual(lookaheads([line('第三章失われた', 0, 0, 400, 60), line('記憶', 0, 70, 60)]), none)
-  // Not starting where the line above did: a centred line, or another column's.
+  // Neither aligned at the start nor centred on the same axis.
   assert.deepEqual(lookaheads([line('それぞれの決意を', 0, 0, 240), line('胸に', 100, 40, 60)]), none)
   // Running past the line above: a speaker's name over their dialogue, a longer menu entry.
   assert.deepEqual(lookaheads([line('ルッカ', 0, 0, 90), line('もう完成したよ。広場へ', 0, 40, 330)]), none)
