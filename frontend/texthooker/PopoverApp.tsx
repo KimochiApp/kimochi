@@ -10,18 +10,13 @@ import { entryStepTarget } from '@ui/entry-step.js'
 import { useSetting } from '../bridge/useSetting'
 import { useLanguage } from '../bridge/useLanguage'
 import { useTextLang } from '../bridge/useTextLang'
-import { PopoverAudio } from '@texthooker/components/PopoverAudio'
-import { PopoverAddToAnki, type AnkiConfig } from '@texthooker/components/PopoverAddToAnki'
-import { TermDefinitionView } from '@texthooker/components/TermDefinition'
+import type { AnkiConfig } from '@texthooker/components/PopoverAddToAnki'
+import { EntryList } from '@texthooker/components/PopoverEntries'
 import { NotebookEntryCard } from '@texthooker/components/NotebookEntryCard'
 import { usePopupScan, popupLevel, POPUP_LEVELS } from '@texthooker/hooks/usePopupScan'
-import { audioItemForEntry, stopAudio } from '@texthooker/lib/audio'
-import { indexDictionaryInfo, type DictionaryInfoEntry } from '@texthooker/lib/dictionaryInfo'
-import { hasGlossaryImages, type DictionaryMediaItem } from '@texthooker/lib/dictionaryMedia'
+import { stopAudio } from '@texthooker/lib/audio'
 import { DEFAULT_DISPLAY_PREFS, resolveDisplayPrefs, type YomitanDisplayOptions } from '@texthooker/lib/displayOptions'
 import { termAllEntries } from '@texthooker/lib/yomitan'
-import { shareGlossaryStyles } from '@texthooker/lib/glossaryStyles'
-import { displayCss } from '@texthooker/lib/html'
 import type { AnkiMediaItem, ResolvedTheme, SerializedNotebookEntry, YomitanAnkiFields } from '@texthooker/lib/types'
 
 /**
@@ -105,6 +100,8 @@ function jumpEntry(scroller: HTMLElement, step: number): void {
 const level = popupLevel()
 
 function PopoverApp() {
+  const [language] = useLanguage()
+  const textLang = useTextLang()
   const [payload, setPayload] = useState<ShowPayload | null>(null)
   const [visible, setVisible] = useState(false)
   const [ankiTriggerNonce, setAnkiTriggerNonce] = useState<number | undefined>(undefined)
@@ -470,6 +467,8 @@ function PopoverApp() {
               ) : null}
               <EntryList
                 keyPrefix={`${xrefStack.length}`}
+                languageCode={language.code}
+                textLang={textLang}
                 term={term}
                 state={state}
                 errorMessage={errorMessage}
@@ -490,174 +489,6 @@ function PopoverApp() {
         </div>
       </div>
     </div>
-  )
-}
-
-const EMPTY_MEDIA: AnkiMediaItem[] = []
-/** Render the first few entries immediately on paint; mount the remaining entries on the next frame. */
-const INITIAL_RENDER_ENTRIES = 6
-
-/** One lookup's entries. */
-function EntryList({
-  keyPrefix,
-  term,
-  state,
-  errorMessage,
-  entries,
-  audioMedia,
-  dictionaryMedia,
-  autoplay,
-  audioVolume,
-  ankiConfig,
-  sentence,
-  baseUrl,
-  showPitchAccents,
-  ankiTriggerNonce,
-  onCrossRef
-}: {
-  keyPrefix: string
-  term: string
-  state: 'loading' | 'loaded' | 'error' | 'empty'
-  errorMessage?: string
-  entries: YomitanAnkiFields[]
-  audioMedia: AnkiMediaItem[]
-  dictionaryMedia: AnkiMediaItem[]
-  autoplay: boolean
-  audioVolume: number
-  ankiConfig: AnkiConfig | null
-  sentence: string | null
-  baseUrl: string | null
-  showPitchAccents: boolean
-  ankiTriggerNonce?: number
-  onCrossRef?: (target: string) => void
-}) {
-  const [language] = useLanguage()
-  const textLang = useTextLang()
-  const stableAudioMedia = audioMedia.length > 0 ? audioMedia : EMPTY_MEDIA
-  const stableDictMedia = dictionaryMedia.length > 0 ? dictionaryMedia : EMPTY_MEDIA
-  // Progressive chunked rendering: when Step 2 expands 2 -> 32 entries with 20+ dictionaries,
-  // painting the visible head first and mounting off-screen entries in small per-frame batches
-  // keeps hover snappy and avoids a 100ms+ main-thread burst on Steam Deck / low-power CPUs.
-  const listKey = `${keyPrefix}:${term}`
-  const [expanded, setExpanded] = useState<{ key: string; limit: number }>({
-    key: listKey,
-    limit: INITIAL_RENDER_ENTRIES
-  })
-  const renderedLimit = expanded.key === listKey ? expanded.limit : INITIAL_RENDER_ENTRIES
-  useEffect(() => {
-    if (entries.length <= renderedLimit) return
-    const nextLimit = Math.min(entries.length, renderedLimit + INITIAL_RENDER_ENTRIES)
-    const id = requestAnimationFrame(() => setExpanded({ key: listKey, limit: nextLimit }))
-    return () => cancelAnimationFrame(id)
-  }, [entries.length, renderedLimit, listKey])
-  const visibleEntries = entries.length > renderedLimit ? entries.slice(0, renderedLimit) : entries
-
-  // The dictionaries' stylesheets once for the whole list, not once per entry they appear in
-  // (lib/glossaryStyles.ts); Add to Anki still gets each entry's glossary as Yomitan gave it.
-  const shared = useMemo(() => shareGlossaryStyles(visibleEntries.map((f) => f.glossary ?? '')), [visibleEntries])
-  const sheet = useMemo(() => displayCss(shared.css), [shared.css])
-  const needsDictionaryImages = useMemo(
-    () =>
-      Boolean(baseUrl && term && state === 'loaded') &&
-      stableDictMedia.length === 0 &&
-      visibleEntries.some((f) => hasGlossaryImages(f.glossary)),
-    [baseUrl, term, state, stableDictMedia.length, visibleEntries]
-  )
-  const [fetchedMedia, setFetchedMedia] = useState<{ key: string; items: DictionaryMediaItem[][] } | null>(null)
-  const [dictInfoState, setDictInfoState] = useState<{
-    baseUrl: string
-    map: Map<string, DictionaryInfoEntry>
-  } | null>(null)
-  const mediaKey = `${baseUrl ?? ''}::${term}`
-  useEffect(() => {
-    if (!baseUrl) return
-    let cancelled = false
-    void invoke<DictionaryInfoEntry[] | null>('yomitan_dictionary_info', { baseUrl })
-      .then((list) => {
-        if (!cancelled && Array.isArray(list)) {
-          setDictInfoState({ baseUrl, map: indexDictionaryInfo(list) })
-        }
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [baseUrl])
-  const dictionaryInfo = dictInfoState?.baseUrl === baseUrl ? dictInfoState.map : null
-  useEffect(() => {
-    if (!needsDictionaryImages || !baseUrl || !term) return
-    let cancelled = false
-    void invoke<DictionaryMediaItem[][]>('yomitan_dictionary_media', { baseUrl, term })
-      .then((items) => {
-        if (!cancelled && Array.isArray(items) && items.length > 0) {
-          setFetchedMedia({ key: mediaKey, items })
-        }
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [needsDictionaryImages, baseUrl, term, mediaKey])
-  const entryImages = fetchedMedia?.key === mediaKey ? fetchedMedia.items : null
-  const displayEntries = useMemo(
-    () => visibleEntries.map((f, i) => (f.glossary ? { ...f, glossary: shared.glossaries[i] } : f)),
-    [visibleEntries, shared.glossaries]
-  )
-  if (state !== 'loaded') {
-    return (
-      <TermDefinitionView
-        term={term}
-        state={state}
-        errorMessage={errorMessage}
-        languageCode={language.code}
-        textLang={textLang}
-      />
-    )
-  }
-  // Autoplay belongs to the first entry that actually has audio — the most
-  // exact match wins; shorter sub-term matches stay silent unless clicked.
-  const firstAudioIdx = visibleEntries.findIndex((f) => audioItemForEntry(f, stableAudioMedia) !== null)
-  const list = visibleEntries.map((f, i) => (
-    <div key={`${keyPrefix}:${term}:${i}`} className="popover-entry">
-      <TermDefinitionView
-        term={term}
-        state="loaded"
-        fields={displayEntries[i]}
-        dictionaryMedia={stableDictMedia}
-        entryImages={entryImages?.[i]}
-        dictionaryInfo={dictionaryInfo}
-        showPitchAccents={showPitchAccents}
-        onCrossRef={onCrossRef}
-        languageCode={language.code}
-        textLang={textLang}
-        actions={
-          <>
-            <PopoverAudio
-              item={audioItemForEntry(f, stableAudioMedia)}
-              autoplay={autoplay && i === firstAudioIdx}
-              volume={audioVolume}
-            />
-            {ankiConfig ? (
-              <PopoverAddToAnki
-                term={f.expression || term}
-                fields={f}
-                audioMedia={stableAudioMedia}
-                dictionaryMedia={stableDictMedia}
-                sentence={sentence}
-                config={ankiConfig}
-                triggerNonce={i === 0 ? ankiTriggerNonce : undefined}
-              />
-            ) : null}
-          </>
-        }
-      />
-    </div>
-  ))
-  return (
-    <>
-      {sheet ? <div hidden dangerouslySetInnerHTML={{ __html: sheet }} /> : null}
-      {list}
-    </>
   )
 }
 

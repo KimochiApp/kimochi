@@ -1,20 +1,19 @@
 ---
 title: Browser extension
-description: Read text in pictures on web pages, such as manga pages and game screenshots, with the Kimochi browser extension.
+description: Read text in the visible browser tab or in individual pictures with the Kimochi browser extension.
 ---
 
 import { Steps } from '@astrojs/starlight/components'
 import Screenshot from '../../../components/Screenshot.astro'
 
-The Kimochi extension reads text in pictures on web pages: manga pages, game screenshots,
-comics. It reads the [language you're learning](/language/), but its text over the picture is still
-laid out for Japanese, so in other languages it may line up less well. Kimochi reads the picture with your OCR engine, adds the lines to the Log, and draws the
-text over the picture so your browser's dictionary extension can look it up. Kimochi has to be
-running.
+The Kimochi extension reads visible tabs and pictures on web pages. Kimochi reads the
+[language you're learning](/language/) with your OCR engine and adds the lines to the Log. The
+extension draws the text where it found it and opens Kimochi’s dictionary inside the tab. The overlay
+is laid out for Japanese, so other languages may line up less well. Kimochi has to be running.
 
 It works in Chrome, Edge, Brave, Arc and other Chromium browsers. Firefox isn't supported yet.
 
-<Screenshot id="settings-browser" alt="Settings, Browser Extension: what the extension does, and the dictionary extensions it needs (Yomitan, Hachidori, 10ten)." width={760} />
+<Screenshot id="settings-browser" alt="Kimochi Browser Extension settings." width={760} />
 
 ## Installing it
 
@@ -33,22 +32,33 @@ install it by hand:
 
 After a Kimochi update, click the reload arrow on Kimochi's card on the extensions page.
 
-Your browser also needs a dictionary extension of its own, such as
-[Yomitan](https://yomitan.wiki/), [10ten](https://10ten.life/) or Hachidori. Kimochi's built-in
-dictionary doesn't reach web pages.
-
-## Reading a picture
+## Reading an area with Kimochi
 
 1. Click Kimochi in the toolbar, or press <kbd>Alt+K</kbd>.
-2. Click a picture. Press <kbd>↑</kbd> while picking to take a bigger area, such as a two-page
-   spread, and <kbd>↓</kbd> to narrow it again.
-3. Hold <kbd>Shift</kbd> over the text and look words up with your dictionary extension.
+2. Choose **Select area** and drag around the text. **Read visible tab** includes the entire visible page.
+3. Hold <kbd>Alt</kbd> (<kbd>Option</kbd> on Mac) over a word. Kimochi uses its built-in
+   dictionary or the [Yomitan API](/lookups/dictionaries/#yomitan-api) you set up in the app.
+4. Hold <kbd>Alt</kbd> over a word in a definition to look it up. Use **Back** to return.
+5. Choose **Add to Anki** in the definition. Set up your deck and note type in **Settings → Anki**
+   first. With screenshots enabled, Kimochi fills an empty picture field with the image it read,
+   including the entire selected area. Press <kbd>Esc</kbd> to close the pop-up.
 
-The lines also go to the Log, with the picture.
+Change **Settings → Browser Extension → Browser lookup key** to use Alt, Shift, Ctrl or Meta
+(Command on Mac). Open tabs and pop-ups pick up the change immediately. The default leaves
+Shift available for Yomitan. Your desktop lookup shortcut stays unchanged.
 
-With **Auto** on (the extension's toolbar, on by default), Kimochi reads the picture again when it
-changes, including when a reader turns the page or loads the next one. The toolbar also picks the
-OCR model and the session.
+Chrome captures the visible page. The extension crops it locally before sending the selected area
+to Kimochi. After scrolling or resizing, **Auto** reads the same relative area of the viewport.
+Use **Read again** for changes in place, such as a new video frame.
+
+You can also click a picture or video directly and use the same pop-up, or a browser dictionary such as Yomitan or 10ten.
+Press <kbd>↑</kbd> to widen a picture selection or <kbd>↓</kbd> to narrow it.
+
+The overlay stays inside the tab you picked. The lines and captured image also go to the Log.
+
+With **Auto** on, Kimochi reads the viewport again after scrolling, resizing, or navigating within
+the same site. For a picture, Auto follows changes such as turning a page. Use the extension toolbar
+to read again or to pick the OCR model and session.
 
 ## Sessions
 

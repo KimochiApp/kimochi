@@ -11,6 +11,7 @@ import {
   Button,
   Callout,
   IconButton,
+  Select,
   SettingsPage,
   SettingsRow,
   SettingsSection,
@@ -18,6 +19,8 @@ import {
   Switch,
   Tooltip
 } from '@kit'
+import { lookupKeyLabel, lookupKeyWord } from '@ui/lookup-key'
+import { useCapabilities } from '../../bridge/capabilities'
 import { useSetting } from '../../bridge/useSetting'
 import { browserExtensionFolder, useBrowserBridge } from '../../bridge/browserBridge'
 import { writeTextSelf } from '@texthooker/lib/clipboardWrite'
@@ -82,6 +85,10 @@ function Step({ n, title, children }: { n: number; title: ReactNode; children?: 
 
 export function BrowserTab(): ReactNode {
   const [enabled, setEnabled] = useSetting<boolean>('browserExtension.enabled', true)
+  const mac = useCapabilities().os === 'macos'
+  const [storedKey, setLookupKey] = useSetting<string>('browserExtension.lookupKey', 'alt')
+  const keys = ['alt', 'shift', 'ctrl', 'meta']
+  const lookupKey = keys.includes(storedKey) ? storedKey : 'alt'
   const status = useBrowserBridge()
   const [folder, setFolder] = useState<string | null>(null)
   const [folderError, setFolderError] = useState<string | null>(null)
@@ -113,7 +120,7 @@ export function BrowserTab(): ReactNode {
       <header className="browser-hero">
         <img className="browser-hero-icon" src={appIcon} alt="" width={56} height={56} draggable={false} />
         <div className="browser-hero-text">
-          <h2 className="browser-hero-title">Read Japanese in pictures on the web</h2>
+          <h2 className="browser-hero-title">Read text in browser tabs and pictures</h2>
           <p className="browser-hero-summary">
             Kimochi&rsquo;s OCR in Chrome, Edge, Brave, Arc and other Chromium browsers. Kimochi has to be running.
           </p>
@@ -123,14 +130,15 @@ export function BrowserTab(): ReactNode {
         <figure className="browser-demo">
           <BrowserDemoArt />
           <figcaption className="browser-demo-caption">
-            Click Kimochi in the toolbar, then a picture. Hold Shift over the text to look words up.
+            Choose Select area and drag over the text, or choose Read visible tab. Hold {lookupKeyWord(lookupKey, mac)}{' '}
+            over a word to open Kimochi’s dictionary and add it to Anki with the image you read.
           </figcaption>
         </figure>
-        <Callout tone="warn" className="browser-needs">
-          <p className="browser-needs-title">Your browser needs its own pop-up dictionary</p>
+        <Callout className="browser-needs">
+          <p className="browser-needs-title">Looking up words in individual pictures</p>
           <p className="browser-needs-text">
-            The extension turns pictures into text on the page, and a dictionary extension in your browser looks the
-            words up. Any of these works:
+            Click a picture or video to read it with Kimochi. You can also use another browser dictionary with a
+            different lookup key.
           </p>
           <span className="browser-needs-links">
             {DICTIONARIES.map((dictionary) => (
@@ -152,12 +160,26 @@ export function BrowserTab(): ReactNode {
         <SettingsRow
           label="Connect to the browser extension"
           controlId="browser-extension-enabled"
-          description="Lets the extension send Kimochi the pictures you pick."
+          description="Lets the extension send Kimochi the areas, tabs and pictures you choose to read."
         >
           <Switch
             id="browser-extension-enabled"
             checked={enabled}
             onCheckedChange={(value) => void setEnabled(value)}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Browser lookup key"
+          description="Hold this key over text to open Kimochi’s dictionary in the browser. The desktop shortcut stays the same."
+        >
+          <Select
+            aria-label="Browser lookup key"
+            value={lookupKey}
+            onValueChange={(key) => void setLookupKey(key)}
+            options={keys.map((value) => ({
+              value,
+              label: value === 'meta' && !mac ? 'Meta (Super)' : lookupKeyLabel(value, mac)
+            }))}
           />
         </SettingsRow>
         {enabled ? (
@@ -236,7 +258,7 @@ export function BrowserTab(): ReactNode {
           </Step>
           <Step n={4} title="Pin Kimochi and try it">
             <span className="browser-step-detail">
-              Pin it from the puzzle-piece menu, then click it (or press Alt+K) and click a picture with Japanese in it.
+              Pin it from the puzzle-piece menu, then click it (or press Alt+K) and choose Select area.
             </span>
           </Step>
         </ol>

@@ -5,6 +5,7 @@
 #![recursion_limit = "256"]
 mod boot;
 mod browser_bridge;
+mod browser_popup;
 mod cli;
 mod evidence;
 mod reader;

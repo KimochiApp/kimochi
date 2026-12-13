@@ -63,7 +63,7 @@ export function clearYomitanCache() {
 // /ankiFields returns media items as { ankiFilename, content } (raw base64).
 // Normalize to our { ankiFilename, contentBase64 } shape so the popover path
 // matches the Rust-emitted MediaItem shape used in ShowPayload::Loaded.
-function normalizeMedia(raw: unknown): AnkiMediaItem[] {
+export function normalizeMedia(raw: unknown): AnkiMediaItem[] {
   if (!Array.isArray(raw)) return []
   return raw
     .map((item) => {

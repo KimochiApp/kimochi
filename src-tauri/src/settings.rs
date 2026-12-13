@@ -133,7 +133,7 @@ pub fn defaults() -> Value {
         "screenshotAnnotations": true,
         // The browser extension's connection (browser_bridge.rs): on unless turned off in
         // Settings → Sources, so the extension works as soon as it is installed.
-        "browserExtension": { "enabled": true },
+        "browserExtension": { "enabled": true, "lookupKey": "alt" },
         // The local stats API (stats_api.rs): off until switched on in Settings → Stats; this
         // computer only unless `lan`; `apiKey` empty for none (a secret: never synced).
         "statsApi": { "enabled": false, "port": 4649, "lan": false, "apiKey": "" },
