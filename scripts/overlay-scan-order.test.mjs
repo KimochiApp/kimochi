@@ -17,6 +17,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { load } from './load.mjs'
 
 // --- A linked DOM: what the scanner walks and what the card and the hint bar are built with. ----
 
@@ -242,6 +243,8 @@ const BY_CLASS = {
   'overlay-hints': { position: 'fixed', display: 'flex' },
   'ocr-word': { position: 'absolute', display: 'inline-flex' },
   'ocr-word-text': { display: 'block' },
+  'ocr-lookbehind': { display: 'inline-block' },
+  'ocr-lookahead': { display: 'inline-block' },
   'ocr-group': { position: 'absolute', display: 'block' }
 }
 const BASE = {
@@ -432,7 +435,7 @@ function sentence(node, offset, length, layoutAwareScan) {
     SENTENCE_ENDS,
     new Map(),
     new Map()
-  ).text
+  )
 }
 
 const BOTH = [true, false]
@@ -531,8 +534,53 @@ test("Anki sentences are what they are without Kimochi's controls on the page", 
   for (const [mode, line, offset, length, expected] of cases) {
     const at = `${mode} line ${line}`
     for (const shape of [{ menuOpen: true }, { card: false, hints: false }])
-      assert.equal(sentence(overlay({ mode, ...shape }).texts[line], offset, length, true), expected, at)
+      assert.equal(sentence(overlay({ mode, ...shape }).texts[line], offset, length, true).text, expected, at)
   }
   // The card's own line is its own sentence.
-  assert.equal(sentence(overlay().cardText, 2, 5, true), '猫が食べました')
+  assert.equal(sentence(overlay().cardText, 2, 5, true).text, '猫が食べました')
+})
+
+test('the browser overlay lets Yomitan mine both lines of a centered subtitle', async () => {
+  const { browserLines } = await load('browser-lines.js')
+  const line = (description, groupId, left, top, right, bottom) => ({
+    description,
+    groupId,
+    granularity: 'block',
+    boundingPoly: {
+      vertices: [
+        { x: left, y: top },
+        { x: right, y: top },
+        { x: right, y: bottom },
+        { x: left, y: bottom }
+      ]
+    }
+  })
+  const first = 'やっぱりみんなシンガポールで'
+  const second = '思い浮かべるのは'
+  const lines = browserLines(
+    {
+      geometry: true,
+      textAnnotations: [
+        { description: first + '\n' + second, granularity: 'aggregate' },
+        line(first, 'top', 132, 418, 818, 471),
+        line(second, 'bottom', 271, 475, 677, 525),
+        line('別の字幕', 'unrelated', 363, 620, 585, 670)
+      ]
+    },
+    {},
+    { width: 960, height: 720 }
+  )
+  assert.deepEqual(
+    lines.map(({ before, after }) => [before, after]),
+    [
+      [undefined, second],
+      [first, undefined],
+      [undefined, undefined]
+    ]
+  )
+
+  const bottom = lines[1]
+  const word = new FakeText(bottom.text)
+  make('div', 'ocr-word', make('span', 'ocr-word-text', make('span', 'ocr-lookbehind', bottom.before), word))
+  assert.deepEqual(sentence(word, 0, '思い浮かべる'.length, true), { text: first + second, offset: first.length })
 })

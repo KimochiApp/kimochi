@@ -39,7 +39,7 @@ const px = (value) => (value ? String(Math.round(parseFloat(value) * 100) / 100)
 function drawnText(node) {
   if (node.tag === 'text') return [node.textContent]
   if (node.className === 'ocr-glyph') return [[node.textContent, px(node.style.marginLeft), px(node.style.marginRight)]]
-  if (node.className === 'ocr-lookahead') return []
+  if (node.className === 'ocr-lookahead' || node.className === 'ocr-lookbehind') return []
   if (node.children.length) return node.children.flatMap(drawnText)
   return node.textContent ? [node.textContent] : []
 }

@@ -177,7 +177,8 @@ export async function installApiLookup({
     block: WORD_BOX,
     sentenceOf: (node) => {
       const box = node.parentElement?.closest(WORD_BOX)
-      const sentence = box?.renderText ?? box?.querySelector('.ocr-word-current')?.textContent ?? null
+      const sentence =
+        box?.renderSentence ?? box?.renderText ?? box?.querySelector('.ocr-word-current')?.textContent ?? null
       // A word a line broke with a hyphen goes on the card whole.
       return sentence === null ? null : joinBrokenWords(sentence, language)
     },

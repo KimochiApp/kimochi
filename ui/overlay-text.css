@@ -301,8 +301,9 @@
 }
 
 /* --- the text ---------------------------------------------------------------------------- */
-/* Lookahead: the following words' text, after the hovered word, for a lookup to
-   run into when OCR split a word (render.js). It has to satisfy two readers.
+/* Lookahead extends a lookup into the following boxes when OCR split a word.
+   Lookbehind supplies the preceding boxes when extracting an Anki sentence.
+   Both have to satisfy two readers.
 
    Yomitan's `DOMTextScanner` (yomitan/js/dom/dom-text-scanner.js) only enters an
    element whose computed style `isStyleVisible` accepts: `visibility` not hidden,
@@ -323,6 +324,7 @@
    painted, nothing hit-tests, and the popup host drops zero-area source rectangles
    (`withExtent` in popup-geometry.ts). The zero-size box keeps the line from
    growing. Transforms need a non-inline box, hence `inline-block`. */
+.ocr-lookbehind,
 .ocr-lookahead {
   display: inline-block;
   width: 0;
@@ -330,6 +332,10 @@
   overflow: hidden;
   vertical-align: top;
   transform: scale(0);
+}
+.ocr-lookbehind {
+  /* Multi-line boxes set their own font size to zero. */
+  font-size: 1px;
 }
 .ocr-group .ocr-lookahead {
   position: absolute;
