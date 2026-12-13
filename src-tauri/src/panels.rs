@@ -528,12 +528,13 @@ fn ensure(
     let spec = spec(label).ok_or_else(|| format!("invalid: unknown panel {label:?}"))?;
     let bounds = saved_bounds(settings, spec);
     let pinned = pinned_default(settings, spec);
+    let title = if label == MAIN { app.config().product_name.as_deref().unwrap_or(spec.title) } else { spec.title };
     // Deliberately never sets a data store identifier: every webview must share one
     // WKWebsiteDataStore so `tauri://localhost` resolves to the same IndexedDB in
     // every window. A per-window store would silently split the Yomitan dictionary
     // database between the overlay's backend and the settings window.
     let mut builder = tauri::WebviewWindowBuilder::new(app, spec.label, tauri::WebviewUrl::App(spec.url.into()))
-        .title(spec.title)
+        .title(title)
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .inner_size(spec.width, spec.height)
         .min_inner_size(spec.min_width, spec.min_height)

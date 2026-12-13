@@ -30,6 +30,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ocrCrateDir } from './ocr-crates.mjs'
+import macosDevConfig from '../src-tauri/tauri.dev-macos.conf.json' with { type: 'json' }
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)))
 const task = process.argv[2]
@@ -69,7 +70,7 @@ const node = (pkg, name, args) => run(process.execPath, [bin(pkg, name), ...args
 
 if (task === 'launch') {
   if (darwin) {
-    exitOnFailure(run('open', ['src-tauri/target/debug/bundle/macos/Kimochi.app']))
+    exitOnFailure(run('open', [`src-tauri/target/debug/bundle/macos/${macosDevConfig.productName}.app`]))
     process.exit(0)
   }
   const executable = path.join('src-tauri/target/debug', process.platform === 'win32' ? 'kimochi.exe' : 'kimochi')
@@ -86,10 +87,8 @@ if (darwin && (task === 'bundle' || task === 'release') && !env.APPLE_SIGNING_ID
   const identities = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning'], {
     encoding: 'utf8'
   })
-  // Developer ID first: it is what CI signs with, and macOS keys a permission grant (Screen
-  // Recording) to the signing certificate. A local bundle signed with a different certificate
-  // under the same bundle id leaves a grant System Settings shows as on while the app is denied,
-  // until `tccutil reset ScreenCapture dev.kimochi.app` clears it.
+  // Prefer Developer ID to match CI. A consistent signing identity helps macOS reuse permission
+  // grants across rebuilds with the same bundle identifier.
   const match =
     identities.stdout?.match(/([A-F0-9]{40}) "(Developer ID Application):/) ??
     identities.stdout?.match(/([A-F0-9]{40}) "(Apple Development):/)
@@ -282,6 +281,8 @@ if (process.platform === 'linux') {
 // `release` is the optimised, installable app; `bundle` is the faster debug build.
 const bundles = { darwin: 'app', win32: 'nsis', linux: 'deb,appimage' }[process.platform]
 if (!bundles) throw new Error(`No bundle format configured for ${process.platform}`)
+const macosDevBundle = darwin && (task === 'bundle' || env.KIMOCHI_TRIAL_BUILD === '1')
+const devConfig = macosDevBundle ? ['--config', 'src-tauri/tauri.dev-macos.conf.json'] : []
 // Windows: tauri.windows.conf.json's signCommand names `node`, which tauri looks up on PATH;
 // a runner service (LocalSystem) can fail that lookup, so name this very node and script.
 const signOverride =
@@ -305,6 +306,7 @@ let built = node('@tauri-apps/cli', 'tauri', [
   ...(task === 'release' ? [] : ['--debug']),
   '--bundles',
   bundles,
+  ...devConfig,
   ...signOverride,
   ...extra
 ])

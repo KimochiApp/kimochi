@@ -2,8 +2,8 @@
 //!
 //! Two copies fight over everything that is per-machine rather than per-process: the
 //! global shortcuts, the gamepad, the keyboard watcher, ScreenCaptureKit streams of the
-//! same window, the overlay's place above the game. The release app and a `tauri dev`
-//! build have different identifiers and different data directories, so nothing else
+//! same window, the overlay's place above the game. The release app and the development
+//! bundle have different identifiers and different data directories, so nothing else
 //! stops them running side by side — and a copy left hung in the background (a
 //! "zombie" window) once quietly broke capture for the live one.
 //!

@@ -4433,7 +4433,9 @@ fn finish_setup(
         if let Some(tauri::menu::MenuItemKind::Submenu(app_menu)) = menu.items()?.first() {
             // The default menu's first item is the system about panel.
             app_menu.remove_at(0)?;
-            let about = tauri::menu::MenuItemBuilder::with_id("app-about", "About Kimochi").build(app)?;
+            let about =
+                tauri::menu::MenuItemBuilder::with_id("app-about", format!("About {}", app.package_info().name))
+                    .build(app)?;
             app_menu.insert(&about, 0)?;
             let settings = tauri::menu::MenuItemBuilder::with_id("app-settings", "Settings…")
                 .accelerator("CmdOrCtrl+,")

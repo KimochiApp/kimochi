@@ -8,7 +8,7 @@
 // `.app` bundle. A debug binary built by `tauri dev` loads its pages from the dev server, which
 // must already be running (`node node_modules/vite/bin/vite.js --config vite.dev.config.ts`).
 // The runs use the real app data directory (settings, dictionaries), as a launch by hand would.
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -115,7 +115,9 @@ async function main() {
   const asJson = args.includes('--json')
   const binary = resolveBinary(args.find((arg) => !arg.startsWith('--')))
   if (!existsSync(binary)) throw Error(`no binary at ${binary}`)
-  const evidence = path.join(dataDir(), 'evidence.jsonl')
+  const paths = spawnSync(binary, ['paths', '--json'], { encoding: 'utf8', timeout: 5000 })
+  const evidence =
+    (paths.status === 0 && JSON.parse(paths.stdout).evidenceLog) || path.join(dataDir(), 'evidence.jsonl')
   const rows = []
   for (let run = 1; run <= runs; run++) {
     await sleep(settle)

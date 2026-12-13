@@ -1,6 +1,6 @@
 // The self-updater's release side: what `src-tauri/src/updater.rs` downloads and how it finds it.
 //
-//   node scripts/updater-artifacts.mjs sign --target <rust triple> [--profile release|debug] [--out <dir>]
+//   node scripts/updater-artifacts.mjs sign --target <rust triple> [--profile release|debug] [--product <name>] [--out <dir>]
 //       After `npm run release:bundle` on this OS: the file the app downloads for each manifest key
 //       (macOS: a tar.gz of the .app, made here; Windows: the NSIS installer; Linux: the AppImage,
 //       and the .deb for deb installs), its minisign signature (`<asset>.sig`, made with
@@ -200,7 +200,7 @@ async function sign(options) {
   const bundleDir = path.join(root, 'src-tauri/target', profile, 'bundle')
   const out = path.resolve(options.out ?? path.join(root, 'src-tauri/target', profile, 'updater'))
   await mkdir(out, { recursive: true })
-  const entries = plan(triple, version, await listFiles(bundleDir), productName)
+  const entries = plan(triple, version, await listFiles(bundleDir), options.product ?? productName)
   for (const entry of entries) {
     const source = path.join(bundleDir, entry.source)
     let artifact

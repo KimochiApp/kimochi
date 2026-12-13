@@ -28,5 +28,6 @@ test('each platform picks its bundle and nothing else', () => {
   assert.ok(!PLATFORMS['linux-x64'].files.test('Kimochi_1.1.0_amd64.AppImage.sig'))
   assert.ok(PLATFORMS['windows-x64'].files.test('Kimochi_1.1.0_x64-setup.exe'))
   assert.ok(PLATFORMS.macos.files.test('Kimochi.app.zip'))
+  assert.ok(PLATFORMS.macos.files.test('Kimochi-Dev.app.zip'))
   assert.equal(contentType('Kimochi.AppImage'), 'application/vnd.appimage')
 })

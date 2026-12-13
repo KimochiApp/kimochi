@@ -1,12 +1,16 @@
 /** Native macOS regression. Run after `npm run bundle`; never captures or calls OCR. */
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import macosDevConfig from '../src-tauri/tauri.dev-macos.conf.json' with { type: 'json' }
 
 if (process.platform !== 'darwin') {
   throw new Error('This native popup regression currently requires macOS')
 }
 const executable = fileURLToPath(
-  new URL('../src-tauri/target/debug/bundle/macos/Kimochi.app/Contents/MacOS/kimochi', import.meta.url)
+  new URL(
+    `../src-tauri/target/debug/bundle/macos/${macosDevConfig.productName}.app/Contents/MacOS/kimochi`,
+    import.meta.url
+  )
 )
 const result = spawnSync(executable, [], {
   env: { ...process.env, KIMOCHI_READER_POPUP_SMOKE: '1' },

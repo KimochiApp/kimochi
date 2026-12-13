@@ -170,10 +170,17 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// Whether this build checks on its own: a bundle, never a `tauri dev` binary (there is no
-/// `.app` or AppImage to replace), unless a test endpoint is set.
-fn automatic() -> bool {
-    !cfg!(debug_assertions) || std::env::var_os("KIMOCHI_UPDATE_ENDPOINT").is_some()
+/// Release bundles check for updates on their own. Development builds enable this when a
+/// test endpoint is set.
+fn automatic(_app: &tauri::AppHandle) -> bool {
+    if std::env::var_os("KIMOCHI_UPDATE_ENDPOINT").is_some() {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    if _app.config().identifier == crate::cli::endpoint::MACOS_DEV_IDENTIFIER {
+        return false;
+    }
+    !cfg!(debug_assertions)
 }
 
 /// Why this build may not download and install an update (`None`: it may). A `tauri dev` binary may check, but
@@ -183,8 +190,8 @@ fn automatic() -> bool {
 /// it, for testing against a local manifest.
 ///
 /// A Flatpak installs the release's `.flatpak` instead of the plugin's bundle ([`flatpak_update`]).
-fn not_installable() -> Option<&'static str> {
-    if !automatic() {
+fn not_installable(app: &tauri::AppHandle) -> Option<&'static str> {
+    if !automatic(app) {
         Some(DEV_BUILD_NO_INSTALL)
     } else {
         None
@@ -390,7 +397,7 @@ impl Updates {
                 State::Available | State::Failed => {}
                 _ => return Err("invalid: there is no update to download".into()),
             }
-            if let Some(reason) = not_installable() {
+            if let Some(reason) = not_installable(&self.app) {
                 inner.status.fail(Stage::Install, reason.into());
                 drop(inner);
                 self.emit();
@@ -548,7 +555,7 @@ impl Updates {
             if inner.status.state != State::Ready {
                 return Err("invalid: no update has been downloaded".into());
             }
-            if let Some(reason) = not_installable() {
+            if let Some(reason) = not_installable(&self.app) {
                 return Err(format!("invalid: {reason}"));
             }
             let (Some(update), Some(bytes)) = (inner.update.clone(), inner.bytes.take()) else {
@@ -940,7 +947,7 @@ mod flatpak_update {
 }
 
 pub fn install(app: &tauri::AppHandle, report: impl Fn(Value) + Send + Sync + 'static, before_exit: fn()) {
-    let automatic = automatic();
+    let automatic = automatic(app);
     let updates = Arc::new(Updates {
         app: app.clone(),
         inner: Mutex::new(Inner {

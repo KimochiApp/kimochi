@@ -46,14 +46,17 @@ It is not part of `CI`, so it never blocks a merge; when it fails, the Nix packa
 attention (often a pin `nix/package.nix` repeats, such as ONNX Runtime's, which
 `scripts/nix-pins.test.mjs` also checks).
 
-On macOS, Screen Recording permission belongs to the certificate an app was signed with, not just
-its bundle id. `npm run bundle` signs with your Developer ID certificate if you have one (else
-Apple Development, else ad-hoc). If you switch between builds signed differently (a local bundle,
-a CI build, an ad-hoc one), System Settings can show Kimochi as allowed while capture is still
-refused. Clear the old grant and allow it again:
+On macOS, local debug bundles and CI trial bundles install as **Kimochi Dev.app**. Add it in
+System Settings → Privacy & Security → Screen & System Audio Recording to give it its own grant
+alongside **Kimochi**. The dev bundle uses its own settings and dictionaries under
+`~/Library/Application Support/dev.kimochi.app.development`. Launching either app closes the other.
+
+`npm run bundle` prefers an installed Developer ID certificate, then Apple Development, then
+ad-hoc signing. If you switch signing identities and macOS shows **Kimochi Dev** as allowed while
+capture fails, clear its grant and add it again:
 
 ```sh
-tccutil reset ScreenCapture dev.kimochi.app
+tccutil reset ScreenCapture dev.kimochi.app.development
 ```
 
 **UI work without the native app.** `npm run preview:ui` serves every window in Chrome against
@@ -130,7 +133,7 @@ publishes it, and installed copies update to it. Never bump the version or tag b
 | `npm run bundle` | Debug bundle for this OS: `.app` (macOS), NSIS `-setup.exe` (Windows), `.deb` + `.AppImage` (Linux), under `src-tauri/target/debug/bundle/`. Stages the OCR runtime and licences first; the OCR models are downloaded by the app on demand, not bundled. |
 | `npm run release:bundle` | Optimised bundle for this OS, under `src-tauri/target/release/bundle/`. |
 | `npm run release -- <x.y.z>` | Cuts a release: bumps the version, moves `CHANGELOG.md`'s Unreleased entries under it, commits, tags `v<x.y.z>` and pushes; CI builds and publishes it (see Releases above). `--dry-run` checks and shows the changes without writing anything. |
-| `npm start` | Launches the **already-built** debug output: `open`s `Kimochi.app` on macOS, starts `target/debug/kimochi(.exe)` elsewhere. Rebuild after changes. |
+| `npm start` | Launches the latest debug bundle (`Kimochi Dev.app` on macOS) or the debug executable on Windows and Linux. Rebuild after changes. |
 | `npm run dev` | Rebuilds `dist/` (`prepare.mjs`), then `tauri dev` with live reload (see the README). Stages OCR assets only if they have never been staged. The main window and panels can be screenshotted and screen-recorded; the OCR overlay and pop-ups are excluded from capture while the source is a whole display or Quick Shot (on Windows, only then; with a window source they can be recorded too). |
 | `npm run dev:local` | `npm run dev` against a local Kimochi server, for account and cloud work (maintainers only: the server's source is not public). Finds the server repository (`KIMOCHI_SERVER_DIR`, else `../kimochi-server`), applies its new local D1 migrations, starts the server (wrangler on :3000) and the website (`site:dev`, Vite on :1450) unless they already answer, then runs the app with `KIMOCHI_SERVER=local`. A debug build reads that over the server setting; Settings → Account shows the server in use and, in debug builds, switches between production and local without a restart (each keeps its own sign-in). Quitting the app or Ctrl-C stops only what the script started. `npm run dev:local -- --servers-only` starts just the server and website. |
 | `npm run bench:startup -- [binary] [--runs 5]` | Launches the app several times and prints the median time, from process start, of each step to the main window showing its content (native setup, window shown, page loaded, rendered, painted). Every launch records these as a `startup` line in `evidence.jsonl`; `KIMOCHI_BOOT_TRACE=1` prints the native ones as they happen. Defaults to the debug binary, whose pages need the dev server running; pass `target/release/kimochi(.exe)` or a `.app` for a release build. Uses your real app data. |

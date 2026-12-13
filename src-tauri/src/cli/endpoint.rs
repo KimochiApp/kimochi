@@ -14,8 +14,29 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// `tauri.conf.json`'s identifier: the data folders are named after it (a test keeps them equal).
+/// Bundle identifiers used for the app's data folders.
 pub const IDENTIFIER: &str = "dev.kimochi.app";
+#[cfg(target_os = "macos")]
+pub const MACOS_DEV_IDENTIFIER: &str = "dev.kimochi.app.development";
+
+#[cfg(target_os = "macos")]
+fn identifier() -> &'static str {
+    // The Tauri CLI passes config overrides to Cargo for both the bundle and generate_context!.
+    // Read the same override for offline CLI commands, which run before Tauri starts.
+    static OVERRIDE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    OVERRIDE
+        .get_or_init(|| {
+            let config: Value = serde_json::from_str(option_env!("TAURI_CONFIG")?).ok()?;
+            Some(config.get("identifier")?.as_str()?.to_owned())
+        })
+        .as_deref()
+        .unwrap_or(IDENTIFIER)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn identifier() -> &'static str {
+    IDENTIFIER
+}
 /// This build's flavor, and the other one's: a release CLI can drive a development app (macOS
 /// runs one Kimochi at a time, so there is never a choice to make there).
 pub const FLAVOR: &str = if cfg!(dev) { "dev" } else { "release" };
@@ -34,6 +55,10 @@ fn file_name(flavor: &str) -> &'static str {
 
 /// The app's data folder, as Tauri's `app_data_dir()` names it, without an app to ask.
 pub fn data_dir() -> Option<PathBuf> {
+    data_dir_for(identifier())
+}
+
+fn data_dir_for(identifier: &str) -> Option<PathBuf> {
     #[cfg(not(target_os = "windows"))]
     let home = || std::env::var_os("HOME").map(PathBuf::from);
     #[cfg(target_os = "macos")]
@@ -45,7 +70,7 @@ pub fn data_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| home().map(|h| h.join(".local/share")));
-    base.map(|b| b.join(IDENTIFIER))
+    base.map(|b| b.join(identifier))
 }
 
 /// The app's local data folder (`app_local_data_dir()`): the Log, sessions and models.
@@ -85,9 +110,18 @@ pub fn endpoint_path(flavor: &str) -> Option<PathBuf> {
 /// The endpoints to try, this build's flavor first.
 pub fn candidates() -> Vec<Endpoint> {
     let other = if FLAVOR == "dev" { "release" } else { "dev" };
-    [FLAVOR, other]
-        .iter()
-        .filter_map(|flavor| endpoint_path(flavor))
+    #[cfg(target_os = "macos")]
+    let identifiers = if identifier() == MACOS_DEV_IDENTIFIER {
+        [MACOS_DEV_IDENTIFIER, IDENTIFIER]
+    } else {
+        [identifier(), MACOS_DEV_IDENTIFIER]
+    };
+    #[cfg(not(target_os = "macos"))]
+    let identifiers = [identifier()];
+    identifiers
+        .into_iter()
+        .filter_map(data_dir_for)
+        .flat_map(|dir| [dir.join(file_name(FLAVOR)), dir.join(file_name(other))])
         .filter_map(|path| std::fs::read(path).ok())
         .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
         .collect()
@@ -170,6 +204,14 @@ mod tests {
     fn the_identifier_is_the_apps() {
         let config: Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
         assert_eq!(config["identifier"], IDENTIFIER);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macos_dev_identifier_is_the_apps() {
+        let config: Value = serde_json::from_str(include_str!("../../tauri.dev-macos.conf.json")).unwrap();
+        assert_eq!(config["identifier"], MACOS_DEV_IDENTIFIER);
+        assert_ne!(MACOS_DEV_IDENTIFIER, IDENTIFIER);
     }
 
     /// A stand-in app: answers each request with `answer(request)`.

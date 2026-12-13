@@ -76,8 +76,11 @@ test('the plan names the file the app downloads for each key', () => {
 })
 
 test('a stale bundle of another name or version beside this build is left alone', () => {
-  const mac = plan('aarch64-apple-darwin', '0.2.0', ['macos/Kimochi Next POC.app', 'macos/Kimochi.app'])
+  const macBundles = ['macos/Kimochi Dev.app', 'macos/Kimochi.app']
+  const mac = plan('aarch64-apple-darwin', '0.2.0', macBundles)
   assert.equal(mac[0].source, 'macos/Kimochi.app')
+  const trial = plan('aarch64-apple-darwin', '0.2.0', macBundles, 'Kimochi Dev')
+  assert.equal(trial[0].source, 'macos/Kimochi Dev.app')
   const win = plan('x86_64-pc-windows-msvc', '0.2.0', [
     'nsis/Kimochi_0.1.0_x64-setup.exe',
     'nsis/Kimochi_0.2.0_x64-setup.exe'

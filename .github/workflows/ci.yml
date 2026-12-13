@@ -140,9 +140,11 @@ jobs:
             }
 
             const bundle = `src-tauri/target/${profile}/bundle`
+            const macProduct = mode === 'trial' ? 'Kimochi Dev' : 'Kimochi'
+            const macArchive = macProduct.replaceAll(' ', '-') + '.app.zip'
             const platforms = [
               { id: 'macos', name: 'macOS', runner: 'macos-latest', target: 'aarch64-apple-darwin',
-                artifacts: `${bundle}/macos/Kimochi.app.zip`, pr: true },
+                artifacts: `${bundle}/macos/${macArchive}`, product: macProduct, pr: true },
               { id: 'windows-x64', name: 'Windows x64', runner: 'windows-2025', target: 'x86_64-pc-windows-msvc',
                 artifacts: `${bundle}/nsis/*-setup.exe`, pr: true },
               { id: 'linux-x64', name: 'Linux x64', runner: 'ubuntu-24.04', target: 'x86_64-unknown-linux-gnu',
@@ -559,6 +561,7 @@ jobs:
       - name: Bundle (${{ needs.plan.outputs.mode }})
         run: npm run ${{ needs.plan.outputs.script }}
         env:
+          KIMOCHI_TRIAL_BUILD: ${{ needs.plan.outputs.mode == 'trial' && '1' || '' }}
           # Windows: scripts/sign-windows.mjs (signCommand) signs when these are present and
           # skips with a warning otherwise. KIMOCHI_REQUIRE_SIGNING makes a partial secret set
           # an error rather than a silently unsigned installer.
@@ -572,8 +575,10 @@ jobs:
 
       - name: Verify macOS signature and notarisation
         if: runner.os == 'macOS' && env.HAS_APPLE_SIGNING == 'true'
+        env:
+          PRODUCT_NAME: ${{ matrix.product }}
         run: |
-          app=src-tauri/target/${{ needs.plan.outputs.profile }}/bundle/macos/Kimochi.app
+          app="src-tauri/target/${{ needs.plan.outputs.profile }}/bundle/macos/$PRODUCT_NAME.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
@@ -607,14 +612,18 @@ jobs:
       # (`tauri signer generate`); its public half is `plugins.updater.pubkey` in tauri.conf.json.
       - name: Updater artifacts
         env:
+          PRODUCT_NAME: ${{ matrix.product || 'Kimochi' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: node scripts/updater-artifacts.mjs sign --target "$KIMOCHI_TARGET" --profile ${{ needs.plan.outputs.profile }} --out ../updater
+        run: node scripts/updater-artifacts.mjs sign --target "$KIMOCHI_TARGET" --profile ${{ needs.plan.outputs.profile }} --product "$PRODUCT_NAME" --out ../updater
 
       # A zip keeps the .app's file modes and signature intact.
       - name: Archive macOS app
         if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent src-tauri/target/${{ needs.plan.outputs.profile }}/bundle/macos/Kimochi.app src-tauri/target/${{ needs.plan.outputs.profile }}/bundle/macos/Kimochi.app.zip
+        env:
+          PRODUCT_NAME: ${{ matrix.product }}
+          ARCHIVE: ${{ matrix.artifacts }}
+        run: ditto -c -k --keepParent "src-tauri/target/${{ needs.plan.outputs.profile }}/bundle/macos/$PRODUCT_NAME.app" "$ARCHIVE"
 
       # Releases keep tauri's versioned file names.
       - name: Upload to release
