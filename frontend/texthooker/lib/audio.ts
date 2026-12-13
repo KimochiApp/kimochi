@@ -40,6 +40,7 @@ let fallbackIdle: ReturnType<typeof setTimeout> | undefined
 let playNonce = 0
 
 function isLinux(): boolean {
+  if (globalThis.location?.protocol === 'chrome-extension:') return false
   const platform = (globalThis as { __KIMOCHI_PLATFORM__?: { os?: string } }).__KIMOCHI_PLATFORM__
   if (platform?.os) return platform.os === 'linux'
   return typeof navigator !== 'undefined' && /Linux/i.test(navigator.userAgent)

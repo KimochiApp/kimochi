@@ -16,6 +16,11 @@ const source = join(here, 'extension')
 const dist = join(here, 'dist')
 const stage = join(dist, 'stage')
 
+execFileSync(
+  process.execPath,
+  [join(here, '../node_modules/vite/bin/vite.js'), 'build', '--config', 'vite.browser.config.ts'],
+  { cwd: join(here, '..') }
+)
 const manifest = JSON.parse(readFileSync(join(source, 'manifest.json'), 'utf8'))
 delete manifest.key
 if (manifest.description.length > 132)

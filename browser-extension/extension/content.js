@@ -2,7 +2,7 @@
 //
 // Injected when the toolbar button is clicked (background.js). It lets the reader pick a picture
 // on the page, asks the worker to read it with Kimochi, and lays the lines Kimochi found over the
-// picture, so the browser's own dictionary pop-up (Yomitan, 10ten, …) can look them up.
+// picture. Selected areas and visible tabs use Kimochi's dictionary in an extension iframe.
 //
 // Nothing about the look lives here. Kimochi sends its overlay stylesheet (ui/overlay-text.css)
 // and its settings (highlight colour and strength, card appearance, click-through, grouping,
@@ -20,6 +20,8 @@
   const Z = 2147483645
   const PROXIMITY = 300
   const MIN_SIZE = 24
+  const VIEWPORT = Symbol('tab viewport')
+  const VIEWPORT_SETTLE_MS = 600
   // A canvas drawn on keeps drawing for a moment (tiles, a fade): read it once that settles.
   const REDRAW_SETTLE_MS = 300
 
@@ -35,11 +37,21 @@
   let widened = []
   /** What the reader picked: a picture, or a container of pictures (see `refresh`). */
   let target = null
+  let readingTab = false
+  // Normalized coordinates keep the same part of the viewport selected on resize.
+  let area = null
+  // The page can edit DOM attributes, so associate boxes privately with their scan.
+  const boxFrames = new WeakMap()
+  let drag = null
+  let viewportReason = 'auto'
+  let viewportTimer = 0
   let scanSeq = 0
   let message = ''
   let messageTone = 'neutral'
-  let shift = false
-  /** The layer stays open after Shift is let go while the pointer is on a lit box. */
+  let lookupDown = false
+  let lookupModifier = 'Alt'
+  let externalKeyDown = false
+  /** The layer stays open after the modifier is released while the pointer is on a lit box. */
   let held = false
   let pointer = { x: -1, y: -1 }
 
@@ -99,10 +111,15 @@
   .pick{position:fixed;display:none;border:2px solid var(--accent);background:rgba(62,99,221,.12);border-radius:6px;pointer-events:none;transition:all 90ms ease-out}
   .pick[data-on]{display:block}
   .panel{background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
-  .banner{position:fixed;left:50%;top:20px;transform:translateX(-50%);padding:10px 16px;display:none;gap:14px;align-items:center;pointer-events:auto;white-space:nowrap}
+  .selector{position:fixed;inset:0;pointer-events:auto;cursor:crosshair;touch-action:none;user-select:none}
+  .selector[hidden]{display:none}
+  .dictionary{position:fixed;border:0;background:transparent;pointer-events:auto;z-index:2}
+  .banner{max-width:calc(100vw - 32px);flex-wrap:wrap;justify-content:center;position:fixed;left:50%;top:20px;transform:translateX(-50%);padding:10px 16px;display:none;gap:14px;align-items:center;pointer-events:auto;white-space:nowrap}
   .banner[data-on]{display:flex}
   .banner strong{font-weight:620}
   .banner .hint{color:var(--ink2);font-size:12px}
+  .banner button{height:30px;padding:0 10px;background:var(--accent-soft);color:var(--accent-text)}
+  @media (max-width:760px){.banner .hint{display:none}}
   kbd{font:600 11px/1 inherit;font-family:inherit;padding:3px 6px;border-radius:5px;background:var(--hover);border:1px solid var(--line);color:var(--ink2)}
   .bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:none;align-items:center;gap:6px;padding:8px;pointer-events:auto;max-width:calc(100vw - 32px)}
   .bar[data-on]{display:flex}
@@ -171,8 +188,8 @@
   @media (prefers-reduced-motion: reduce){.pick,[data-tip]::after{transition:none}.pip[data-tone=busy]{animation:none}}
 </style>
 <div class="ui">
-  <div class="pick"></div>
-  <div class="banner panel" role="status"><strong>Click a picture for Kimochi to read</strong><span class="hint"><kbd>↑</kbd><kbd>↓</kbd> bigger or smaller area</span><span class="hint"><kbd>Esc</kbd> cancel</span></div>
+  <div class="selector" hidden></div><div class="pick"></div>
+  <div class="banner panel"><strong>Drag an area or click a picture</strong><span class="hint"><kbd>↑</kbd><kbd>↓</kbd> bigger or smaller area</span><button type="button">Read visible tab</button><button type="button" class="select-area">Select area</button><span class="hint"><kbd>Esc</kbd> cancel</span></div>
   <div class="bar panel" role="toolbar" aria-label="Kimochi">
     <span class="logo"><img alt="Kimochi"><span class="pip"></span></span>
     <span class="msg" role="status"></span>
@@ -201,6 +218,63 @@
   const menu = shadow.querySelector('.menu')
   const sessionName = shadow.querySelector('[data-act=session] .name')
   const buttons = Object.fromEntries([...shadow.querySelectorAll('button[data-act]')].map((b) => [b.dataset.act, b]))
+  banner.querySelector('button').addEventListener('click', () => chooseViewport('select', null))
+  const selector = shadow.querySelector('.selector')
+  banner.querySelector('.select-area').addEventListener('click', () => {
+    banner.removeAttribute('data-on')
+    pickBox.removeAttribute('data-on')
+    selector.hidden = false
+    hud.removeAttribute('data-on')
+  })
+  selector.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || drag) return
+    event.preventDefault()
+    selector.setPointerCapture(event.pointerId)
+    drag = {
+      x: event.clientX,
+      y: event.clientY,
+      id: event.pointerId,
+      picture: banner.hasAttribute('data-on') ? (candidate ?? pictureAt(event.clientX, event.clientY)) : null
+    }
+    banner.removeAttribute('data-on')
+    pickBox.removeAttribute('data-on')
+    hud.removeAttribute('data-on')
+  })
+  function dragRect(event) {
+    const x = Math.max(0, Math.min(innerWidth, event.clientX))
+    const y = Math.max(0, Math.min(innerHeight, event.clientY))
+    return {
+      left: Math.min(x, drag.x),
+      top: Math.min(y, drag.y),
+      width: Math.abs(x - drag.x),
+      height: Math.abs(y - drag.y)
+    }
+  }
+  selector.addEventListener('pointermove', (event) => {
+    if (drag?.id !== event.pointerId) return
+    const r = dragRect(event)
+    for (const [key, value] of Object.entries(r)) pickBox.style[key] = value + 'px'
+    pickBox.setAttribute('data-on', '')
+  })
+  selector.addEventListener('pointercancel', startPicking)
+  selector.addEventListener('pointerup', (event) => {
+    if (drag?.id !== event.pointerId) return
+    const r = dragRect(event)
+    const picked = drag.picture
+    drag = null
+    if (r.width < 8 || r.height < 8) {
+      if (!picked || !inView(picked, true)) return startPicking()
+      stopPicking()
+      choose(picked)
+      return
+    }
+    chooseViewport('select', {
+      x: r.left / innerWidth,
+      y: r.top / innerHeight,
+      w: r.width / innerWidth,
+      h: r.height / innerHeight
+    })
+  })
 
   hud.addEventListener('click', (event) => {
     const action = event.target.closest?.('button')?.dataset.act
@@ -460,7 +534,10 @@
     syncWatch()
     rememberTarget()
     render()
-    if (on) refresh('auto')
+    if (readingTab) {
+      if (on) viewportChanged()
+      else clearTimeout(viewportTimer)
+    } else if (on) refresh('auto')
   }
 
   function mount() {
@@ -619,6 +696,7 @@
     port = chrome.runtime.connect({ name: 'kimochi' })
     port.onMessage.addListener(onMessage)
     port.onDisconnect.addListener(() => {
+      cache.clear()
       port = null
       // The worker was restarted (an extension update, or it was stopped): reconnect while on.
       if (active) setTimeout(() => active && !port && connectPort(), 500)
@@ -638,6 +716,9 @@
 
   function onMessage(msg) {
     switch (msg.type) {
+      case 'popup-reply':
+        calls.get(msg.id)?.(msg)
+        break
       case 'status':
         status = msg.status
         if (status === 'connected') askPage()
@@ -649,6 +730,7 @@
         } else if (inflight) {
           // Kimochi went away mid-reading: that reading isn't coming. Read it again on reconnect.
           clearTimeout(inflight.timer)
+          showAfterCapture(inflight.id)
           queue.unshift(inflight.p)
           inflight = null
         }
@@ -681,6 +763,13 @@
         render()
         break
       case 'settings': {
+        const modifier =
+          { shift: 'Shift', ctrl: 'Control', meta: 'Meta', alt: 'Alt' }[msg.settings?.browserLookupKey] ?? 'Alt'
+        if (modifier !== lookupModifier || settings?.lookupKey !== msg.settings?.lookupKey) {
+          lookupModifier = modifier
+          resetModifiers()
+          dictionary?.channel.port1.postMessage({ type: 'modifier', modifier })
+        }
         settings = msg.settings
         if (msg.css) css = msg.css
         applyLook()
@@ -689,8 +778,14 @@
       }
       case 'ended':
         if (active) {
-          clearBoxes()
-          queue = []
+          if (readingTab) {
+            clearTimeout(viewportTimer)
+            dropAll()
+            viewportReason = 'auto'
+          } else {
+            clearBoxes()
+            queue = []
+          }
           setMessage('Kimochi switched to another source', 'warn')
           render()
         }
@@ -699,10 +794,7 @@
         rescanAll()
         break
       case 'captured':
-        boxLayer.removeAttribute('data-hide')
-        uiHost.style.visibility = ''
-        break
-      case 'reading':
+        showAfterCapture(msg.id)
         break
       case 'unchanged':
         finish(msg.id, (p) => {
@@ -714,7 +806,10 @@
         })
         break
       case 'result':
+        if (inflight?.id !== msg.id || pics.get(inflight.p.el) !== inflight.p)
+          port?.postMessage({ type: 'release-frame', id: msg.id })
         if (inflight?.id === msg.id) {
+          if (readingTab) viewportReason = 'auto'
           if (msg.result?.session) session = msg.result.session
           applyResult(msg)
           rememberTarget()
@@ -729,6 +824,25 @@
             p.fetchFailed = true
             enqueue(p, p.reason)
           })
+          break
+        }
+        if (msg.message === 'tab-inactive') {
+          finish(
+            msg.id,
+            (p) => {
+              p.state = 'queued'
+              queue.unshift(p)
+            },
+            false
+          )
+          setMessage('Return to this tab to finish reading', 'neutral')
+          render()
+          // A switch away and back can finish before the worker reports the interrupted capture.
+          const p = queue[0]
+          if (p && !p.retriedCapture) {
+            p.retriedCapture = true
+            setTimeout(() => pump(), VIEWPORT_SETTLE_MS)
+          }
           break
         }
         finish(msg.id, (p) => {
@@ -788,6 +902,9 @@
   // ------------------------------------------------------------------ picking
 
   function startPicking() {
+    closeDictionary()
+    drag = null
+    selector.hidden = false
     activate()
     picking = true
     candidate = null
@@ -798,6 +915,8 @@
   }
 
   function stopPicking() {
+    drag = null
+    selector.hidden = true
     picking = false
     candidate = null
     widened = []
@@ -863,35 +982,13 @@
     pickBox.setAttribute('data-on', '')
   }
 
-  const swallow = (event) => {
-    if (!picking) return
-    if (event.composedPath?.().includes(uiHost)) return
-    event.preventDefault()
-    event.stopImmediatePropagation()
-  }
-  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'contextmenu', 'dblclick', 'auxclick']) {
-    window.addEventListener(type, swallow, true)
-  }
-  window.addEventListener(
-    'click',
-    (event) => {
-      if (!picking || event.composedPath?.().includes(uiHost)) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      const picked = candidate ?? pictureAt(event.clientX, event.clientY)
-      stopPicking()
-      if (picked) choose(picked)
-      else render()
-    },
-    true
-  )
-
-  // ------------------------------------------------------------------ the pointer and Shift
+  // ------------------------------------------------------------------ the pointer and lookup modifiers
 
   window.addEventListener(
     'pointermove',
     (event) => {
       pointer = { x: event.clientX, y: event.clientY }
+      if (picking && !banner.hasAttribute('data-on')) return
       if (picking) {
         const next = pictureAt(event.clientX, event.clientY)
         // A pick widened with ↑ stays while the pointer stays inside it.
@@ -903,6 +1000,7 @@
         }
         return
       }
+      if (event.isTrusted && pics.size) scanPointer(event)
       if (pics.size) scheduleProximity()
     },
     { capture: true, passive: true }
@@ -916,8 +1014,11 @@
           event.preventDefault()
           event.stopImmediatePropagation()
           stopPicking()
-          if (!target) stop()
-          else render()
+          if (!target && !readingTab) stop()
+          else {
+            layout()
+            pump()
+          }
         } else if (
           event.key === 'ArrowUp' &&
           candidate?.parentElement &&
@@ -935,8 +1036,33 @@
         }
         return
       }
-      if (event.key === lookupKey() && !shift) {
-        shift = true
+      if (
+        dictionary &&
+        event.isTrusted &&
+        !event.isComposing &&
+        event.key === 'Enter' &&
+        (event.ctrlKey || event.metaKey)
+      ) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (!event.repeat) dictionary.channel.port1.postMessage({ type: 'add' })
+        return
+      }
+      if (event.key === 'Escape' && dictionary) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        closeDictionary()
+        return
+      }
+      if (!event.isTrusted || event.repeat) return
+      // Unless chosen for Kimochi, Shift exposes the text to Yomitan without
+      // starting a second lookup or consuming the browser's keyboard event.
+      if (event.key === lookupModifier) {
+        lookupDown = true
+        gate()
+        scanWord()
+      } else if (isExternalKey(event.key)) {
+        externalKeyDown = true
         gate()
       }
     },
@@ -945,27 +1071,169 @@
   window.addEventListener(
     'keyup',
     (event) => {
-      if (event.key !== lookupKey()) return
-      shift = false
+      if (event.key === lookupModifier) {
+        lookupDown = false
+        scanner?.stop()
+      } else if (isExternalKey(event.key)) {
+        externalKeyDown = false
+      } else return
       // Once lit, a box stays usable while the pointer is on it, as in the overlay.
       held = Boolean(boxUnderPointer()?.hasAttribute('data-lit'))
       gate()
     },
     true
   )
-  window.addEventListener('blur', () => {
-    shift = false
+  window.addEventListener('blur', resetModifiers)
+  function resetModifiers() {
+    lookupDown = false
+    externalKeyDown = false
+    scanner?.stop()
     held = false
     gate()
-  })
+  }
+
+  // The shared scanner runs in Chrome's isolated world. Only our own iframe gets
+  // the other end of this private channel. Page messages never become commands.
+  let scanner
+  let dictionary
+  let callId = 0
+  const calls = new Map()
+  function invoke(command, args) {
+    return new Promise((resolve, reject) => {
+      const id = ++callId
+      const timer = setTimeout(() => {
+        calls.delete(id)
+        reject(new Error('Kimochi did not answer'))
+      }, 60000)
+      calls.set(id, (reply) => {
+        calls.delete(id)
+        clearTimeout(timer)
+        if (reply.error) reject(new Error(reply.error))
+        else resolve(reply.value)
+      })
+      post({ type: 'popup', id, command, args })
+    })
+  }
+
+  async function prepareScanner() {
+    if (scanner) return
+    try {
+      const { createScanner, languageOf } = await import(chrome.runtime.getURL('popup/scanner.js'))
+      scanner ??= createScanner({
+        region: '#kimochi-ext-boxes .ocr-word',
+        block: '.ocr-word',
+        spaces: () => languageOf(settings?.language).spaces,
+        sentenceOf: (node) => node.data,
+        tokenize: async (text, scanLength) => {
+          try {
+            return await invoke('yomitan_tokenize', { text, scanLength })
+          } catch (error) {
+            if (active && pics.size) {
+              setMessage(
+                settings?.dictionaryPopup
+                  ? 'Check dictionary settings in Kimochi'
+                  : 'Update Kimochi to use the dictionary',
+                'warn'
+              )
+              render()
+            }
+            throw error
+          }
+        },
+        show: showDictionary
+      })
+      if (lookupDown) scanWord()
+    } catch {
+      setMessage('Rebuild and reload the Kimochi extension', 'danger')
+      render()
+    }
+  }
+  // Chrome can miss the original keydown when focus moves into the tab.
+  function scanPointer(event) {
+    if (!lookupDown) {
+      if (!event.getModifierState(lookupModifier) || !boxUnderPointer()) return
+      held = true
+      gate()
+    }
+    scanWord()
+  }
+
+  function scanWord() {
+    if (picking) return
+    const frame = boxFrames.get(boxUnderPointer())
+    if (!frame) return
+    scanner?.scan({ ...pointer, screenX: pointer.x, screenY: pointer.y, frame })
+  }
+  function closeDictionary() {
+    scanner?.stop()
+    scanner?.clearSelection()
+    dictionary?.channel.port1.close()
+    dictionary?.frame.remove()
+    dictionary = null
+  }
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.composedPath().includes(uiHost)) return
+      if (dictionary) closeDictionary()
+      if (event.isTrusted && !picking && pics.size && event.button === 0) {
+        pointer = { x: event.clientX, y: event.clientY }
+        scanPointer(event)
+      }
+    },
+    true
+  )
+
+  function showDictionary({ term, sentence, anchor, point }) {
+    if (picking || ![...pics.values()].some((p) => p.frame === point.frame)) return
+    if (!dictionary) {
+      const frame = document.createElement('iframe')
+      frame.title = 'Kimochi dictionary'
+      frame.className = 'dictionary'
+      frame.src = chrome.runtime.getURL('popup/index.html')
+      frame.allow = 'autoplay'
+      const channel = new MessageChannel()
+      dictionary = { frame, channel }
+      channel.port1.postMessage({ type: 'modifier', modifier: lookupModifier })
+      frame.addEventListener(
+        'load',
+        () => {
+          if (dictionary?.frame === frame)
+            frame.contentWindow.postMessage('kimochi-dictionary', new URL(frame.src).origin, [channel.port2])
+        },
+        { once: true }
+      )
+      channel.port1.onmessage = async ({ data }) => {
+        if (dictionary?.frame !== frame) return
+        if (data.type === 'close') return closeDictionary()
+        if (data.type !== 'invoke') return
+        const reply = { type: 'reply', id: data.id }
+        try {
+          reply.value = await invoke(data.command, data.args)
+        } catch (error) {
+          reply.error = error.message
+        }
+        channel.port1.postMessage(reply)
+      }
+      shadow.append(frame)
+    }
+    const width = Math.min(innerWidth, (settings?.popupWidth || 480) + 32)
+    const height = Math.min(innerHeight, (settings?.popupHeight || 360) + 22)
+    const top = anchor?.y ?? point.y
+    const below = top + (anchor?.height ?? 12)
+    const y = below + height <= innerHeight ? below : Math.max(0, top - height)
+    const x = Math.max(0, Math.min(innerWidth - width, (anchor?.x ?? point.x) - 16))
+    Object.assign(dictionary.frame.style, { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' })
+    dictionary.scan = point.frame
+    dictionary.channel.port1.postMessage({ type: 'lookup', hit: { term, sentence, frame: point.frame } })
+  }
 
   const clickThrough = () => settings?.clickThrough !== false
-  /** The key that opens the gate (`overlayLookupKey` in Kimochi), as `KeyboardEvent.key` names it. */
-  const lookupKey = () => ({ ctrl: 'Control', alt: 'Alt', meta: 'Meta' })[settings?.lookupKey] ?? 'Shift'
+  // Keep the desktop overlay modifier available for other dictionary extensions.
+  const isExternalKey = (key) => key === 'Shift' || key === { ctrl: 'Control', meta: 'Meta' }[settings?.lookupKey]
 
-  /** Boxes take the pointer: always without click-through; with it, while Shift is held. */
   function gate() {
-    const open = !clickThrough() || shift || held
+    const open = !clickThrough() || lookupDown || externalKeyDown || held
     boxLayer.toggleAttribute('data-open', open)
     if (open) {
       // The box under a resting pointer lights now, not on the next move.
@@ -1006,7 +1274,7 @@
     if (into && into.dataset.group === box.dataset.group) return
     for (const el of boxLayer.querySelectorAll(`[data-group="${CSS.escape(box.dataset.group)}"]`))
       el.removeAttribute('data-lit')
-    if (held && !shift) {
+    if (held && !lookupDown && !externalKeyDown) {
       held = false
       gate()
     }
@@ -1056,6 +1324,9 @@
   const lineCount = () => [...pics.values()].reduce((n, p) => n + p.lines.length, 0)
 
   function choose(element, reason = 'select') {
+    area = null
+    readingTab = false
+    clearTimeout(viewportTimer)
     if (target !== element) {
       unwatch()
       dropAll()
@@ -1068,6 +1339,34 @@
     syncWatch()
     rememberTarget()
     refresh(reason)
+  }
+
+  function chooseViewport(reason = 'select', selection = area) {
+    area = selection
+    activate()
+    unwatch()
+    dropAll()
+    clearTimeout(viewportTimer)
+    target = null
+    readingTab = true
+    viewportReason = reason
+    waiting = false
+    if (reason !== 'auto') stopPicking()
+    setMessage('', 'neutral')
+    rememberTarget()
+    addPic(VIEWPORT, null, reason)
+    render()
+  }
+
+  function viewportChanged() {
+    if (!readingTab) return
+    // The boxes belong to a screenshot at a specific scroll position and viewport size.
+    dropAll()
+    clearTimeout(viewportTimer)
+    const reread = viewportReason !== 'auto' || autoOn()
+    if (reread) viewportTimer = setTimeout(() => chooseViewport(viewportReason), VIEWPORT_SETTLE_MS)
+    setMessage(reread ? '' : 'The view changed. Read the tab again.', 'neutral')
+    render()
   }
 
   /** The part of `el` that can be seen: inside the window and every scrolling or clipping box around it. */
@@ -1280,6 +1579,9 @@
   function place(p, reason) {
     const known = p.key && p.key !== 'loading' ? cache.get(p.key) : null
     if (known) {
+      // Reuse the original capture along with the cached boxes.
+      if (p.frame !== known.frame) releaseFrame(p)
+      p.frame = known.frame
       setLines(p, known.lines, known.region)
       p.state = 'done'
       waiting = false
@@ -1306,15 +1608,43 @@
     place(p, 'auto')
   }
 
+  function forgetCached(key) {
+    const entry = cache.get(key)
+    if (!entry) return
+    cache.delete(key)
+    if (![...pics.values()].some((p) => p.frame === entry.frame))
+      port?.postMessage({ type: 'release-frame', id: entry.frame })
+  }
+  function releaseFrame(p) {
+    if (!p.frame) return
+    if (dictionary?.scan === p.frame) closeDictionary()
+    if (
+      ![...cache.values()].some((item) => item.frame === p.frame) &&
+      ![...pics.values()].some((other) => other !== p && other.frame === p.frame)
+    )
+      port?.postMessage({ type: 'release-frame', id: p.frame })
+    p.frame = null
+  }
   function dropPic(p) {
+    releaseFrame(p)
     queue = queue.filter((q) => q !== p)
     p.layer.remove()
     pics.delete(p.el)
   }
 
   function dropAll() {
+    closeDictionary()
     for (const p of [...pics.values()]) dropPic(p)
     queue = []
+    if (inflight) {
+      clearTimeout(inflight.timer)
+      showAfterCapture(inflight.id)
+      try {
+        port?.postMessage({ type: 'cancel-scan', id: inflight.id })
+      } catch {
+        // The worker already went away.
+      }
+    }
     inflight = null
   }
 
@@ -1327,9 +1657,9 @@
 
   /** Read the next picture in line, if nothing is being read. */
   async function pump() {
-    if (inflight || status !== 'connected') return
+    if (inflight || picking || document.hidden || status !== 'connected') return
     let p = queue.shift()
-    while (p && !pics.has(p.el)) p = queue.shift()
+    while (p && pics.get(p.el) !== p) p = queue.shift()
     if (!p) {
       render()
       return
@@ -1358,8 +1688,10 @@
       // A screenshot mustn't contain our own boxes or toolbar; they come back on `captured`.
       boxLayer.setAttribute('data-hide', '')
       uiHost.style.visibility = 'hidden'
+      hiddenForScan = id
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     }
+    if (inflight?.id !== id) return
     post({
       type: 'scan',
       id,
@@ -1369,6 +1701,7 @@
       fresh: !p.stashed,
       src: plan.src ?? null,
       rect: plan.rect ?? null,
+      fullTab: p.el === VIEWPORT && !area,
       viewport: plan.viewport ?? null,
       region: plan.region,
       page: { title: document.title, url: location.href },
@@ -1376,14 +1709,23 @@
     })
   }
 
+  let hiddenForScan = null
+  function showAfterCapture(id) {
+    if (hiddenForScan !== id) return
+    hiddenForScan = null
+    boxLayer.removeAttribute('data-hide')
+    uiHost.style.visibility = ''
+  }
+
   /** The reading `id` is over: `apply` it, then read the next picture. */
-  function finish(id, apply) {
+  function finish(id, apply, next = true) {
     if (inflight?.id !== id) return
     clearTimeout(inflight.timer)
+    showAfterCapture(id)
     const p = inflight.p
     inflight = null
-    if (pics.has(p.el)) apply(p)
-    pump()
+    if (pics.get(p.el) === p) apply(p)
+    if (next) pump()
     render()
   }
 
@@ -1395,6 +1737,9 @@
 
   function applyResult(msg) {
     finish(msg.id, (p) => {
+      releaseFrame(p)
+      p.frame = msg.id
+      void prepareScanner()
       const result = msg.result ?? {}
       const r = msg.region ?? { x: 0, y: 0, w: 1, h: 1 }
       const lines = (result.lines ?? []).map((line) => ({
@@ -1405,8 +1750,15 @@
       p.stashed = null
       p.state = 'done'
       if (p.key && p.key !== 'loading') {
-        cache.set(p.key, { lines, region: r })
-        if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value)
+        forgetCached(p.key)
+        cache.set(p.key, { lines, region: r, frame: p.frame, bytes: msg.bytes })
+        let bytes = 0
+        for (const entry of cache.values()) bytes += entry.bytes
+        while (cache.size > MAX_CACHE || bytes > 32 * 1024 * 1024) {
+          const oldest = cache.keys().next().value
+          bytes -= cache.get(oldest).bytes
+          forgetCached(oldest)
+        }
       }
       if (result.geometry === false)
         setMessage(`Kimochi's engine (${result.engine}) reads text without places: it's in the Log`, 'warn')
@@ -1419,6 +1771,20 @@
   function capturePlan(p) {
     const el = p.el
     const whole = { x: 0, y: 0, w: 1, h: 1 }
+    if (el === VIEWPORT) {
+      const viewport = { width: innerWidth, height: innerHeight }
+      const region = area ?? whole
+      return {
+        rect: {
+          x: region.x * innerWidth,
+          y: region.y * innerHeight,
+          width: region.w * innerWidth,
+          height: region.h * innerHeight
+        },
+        viewport,
+        region
+      }
+    }
     if (!p.fetchFailed) {
       if (el instanceof HTMLImageElement && el.complete && el.naturalWidth) {
         const src = el.currentSrc || el.src
@@ -1475,10 +1841,14 @@
 
   /** Read every picture in view again (Read again, or Kimochi's scan button). */
   function rescanAll() {
+    if (readingTab) {
+      chooseViewport('rescan')
+      return
+    }
     if (!target) return
     refresh('rescan')
     for (const p of pics.values()) {
-      if (p.key) cache.delete(p.key)
+      if (p.key) forgetCached(p.key)
       p.stashed = p.lines.length ? { lines: p.lines, region: p.region } : null
       enqueue(p, 'rescan')
     }
@@ -1579,6 +1949,13 @@
 
   let lastSignature = null
   function rememberTarget() {
+    if (readingTab) {
+      post({
+        type: 'remember-target',
+        signature: { viewport: true, area, origin: location.origin, session, auto: autoMode }
+      })
+      return
+    }
     if (!target?.isConnected) return
     lastSignature = signatureOf(target)
     post({ type: 'remember-target', signature: lastSignature })
@@ -1587,8 +1964,12 @@
   /** A full page load in a tab that was reading (background.js): find the picture's like and read it. */
   function resume(signature) {
     activate()
-    lastSignature = signature
     if (signature.session) session = signature.session
+    if (signature.viewport) {
+      chooseViewport('auto', signature.area ?? null)
+      return
+    }
+    lastSignature = signature
     waiting = true
     setMessage('', 'busy')
     render()
@@ -1633,6 +2014,11 @@
   let navTimer = 0
 
   function leavingPage() {
+    if (readingTab) {
+      dropAll()
+      clearTimeout(viewportTimer)
+      return
+    }
     if (!active || (!target && !lastSignature)) return
     for (const p of pics.values()) setLines(p, [], null)
     layout()
@@ -1646,6 +2032,10 @@
   function pageChanged() {
     if (location.href === lastHref) return
     lastHref = location.href
+    if (readingTab) {
+      viewportChanged()
+      return
+    }
     if (!active || (!target && !lastSignature)) return
     leavingPage()
     if (!autoOn()) return
@@ -1666,12 +2056,16 @@
   window.navigation?.addEventListener('navigatesuccess', () => pageChanged())
   window.addEventListener('popstate', () => pageChanged())
   // Leaving for another document: nothing stale stays up while the old page is still shown.
-  window.addEventListener('pagehide', () => boxLayer.setAttribute('hidden', ''))
+  window.addEventListener('pagehide', () => {
+    boxLayer.setAttribute('hidden', '')
+    if (readingTab) leavingPage()
+  })
   // Back from the back/forward cache: the page as it was, looked at again in case it changed.
   window.addEventListener('pageshow', (event) => {
     if (!event.persisted || !active) return
     boxLayer.removeAttribute('hidden')
-    refresh('auto')
+    if (readingTab) viewportChanged()
+    else refresh('auto')
   })
 
   /** Where the picture's own pixels sit on screen: the element's content box, as object-fit draws an image in it. */
@@ -1723,8 +2117,12 @@
   function layout() {
     if (picking) return
     for (const p of pics.values()) {
-      const v = p.lines.length ? visibleRect(p.el) : null
-      const c = v ? contentRect(p.el) : null
+      const viewport =
+        p.el === VIEWPORT
+          ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth, height: innerHeight }
+          : null
+      const v = p.lines.length ? (viewport ?? visibleRect(p.el)) : null
+      const c = v ? (viewport ?? contentRect(p.el)) : null
       if (!v || c.width < 2 || c.height < 2) {
         p.layer.hidden = true
         continue
@@ -1762,6 +2160,7 @@
       const el = document.createElement('div')
       el.className = `ocr-word${line.vertical ? ' ocr-vertical' : ''}${grouped ? ' kx-grouped' : ''}`
       el.dataset.group = key
+      boxFrames.set(el, p.frame)
       const thickness = line.vertical ? box.w : box.h
       const length = line.vertical ? box.h : box.w
       const count = Math.max(1, [...line.text].length)
@@ -1867,11 +2266,13 @@
   window.addEventListener(
     'resize',
     () => {
+      viewportChanged()
       scheduleLayout()
       scheduleRefresh()
     },
     { passive: true }
   )
+  document.addEventListener('visibilitychange', () => pump())
   // A picture in the scope finished loading (a slider's next page, a lazy image).
   document.addEventListener(
     'load',
@@ -1890,6 +2291,10 @@
   window.addEventListener(
     'scroll',
     () => {
+      if (readingTab) {
+        viewportChanged()
+        return
+      }
       // A picture read off the screen while partly out of view: read the rest once it's in view.
       if (!autoOn()) return
       clearTimeout(scrollTimer)
@@ -2012,7 +2417,7 @@
   }
 
   function render() {
-    hud.toggleAttribute('data-on', active)
+    hud.toggleAttribute('data-on', active && (!picking || banner.hasAttribute('data-on')))
     autoToggle.setAttribute('aria-checked', String(autoMode))
     autoToggle.dataset.tip = autoMode
       ? 'Auto is on: the picture is read again when it changes, and on the next page'
@@ -2021,7 +2426,13 @@
     const opening = message === 'Opening Kimochi…'
     const reading = busy()
     const lines = lineCount()
-    buttons.read.disabled = !target || !connected || reading
+    buttons.read.disabled = (!target && !readingTab) || !connected || reading
+    buttons.read.dataset.tip = area
+      ? 'Read the area again'
+      : readingTab
+        ? 'Read the visible tab again'
+        : 'Read the picture again'
+    buttons.read.setAttribute('aria-label', buttons.read.dataset.tip)
     buttons.session.disabled = !connected
     engineButton.disabled = !connected
     buttons.open.dataset.tip = connected ? 'Open Kimochi' : 'Start Kimochi'
@@ -2041,11 +2452,17 @@
     else if (status === 'offline') {
       text = opening ? message : 'Kimochi isn’t running'
       tone = opening ? 'neutral' : 'danger'
-    } else if (picking) text = 'Pick a picture'
+    } else if (picking) text = 'Drag an area or click a picture'
     else if (reading) text = 'Reading…'
-    else if (!target) text = 'Pick a picture to read'
+    else if (!target && !readingTab) text = 'Select an area, tab or picture'
     else if (!text)
-      text = lines ? `${lines} line${lines === 1 ? '' : 's'} found` : pics.size ? 'No text found' : 'No picture in view'
+      text = lines
+        ? `${lines} line${lines === 1 ? '' : 's'} found`
+        : pics.size
+          ? 'No text found'
+          : readingTab
+            ? 'Tab view changed'
+            : 'Picture out of view. Pick again to drag an area.'
     hudMsg.dataset.tone = tone === 'danger' ? 'danger' : ''
     hudMsg.textContent = text
     // Without the app nothing works: say where to get it.
@@ -2067,6 +2484,10 @@
 
   function stop() {
     active = false
+    cache.clear()
+    area = null
+    readingTab = false
+    clearTimeout(viewportTimer)
     stopPicking()
     unwatch()
     dropAll()

@@ -307,6 +307,19 @@ impl Bridge {
                 );
                 self.emit_status();
             }
+            Some("popup") => {
+                let app = self.app.clone();
+                let id = message["id"].clone();
+                tauri::async_runtime::spawn(async move {
+                    let reply = match crate::browser_popup::invoke(app, message).await {
+                        Ok(value) => json!({"type":"result", "id":id, "value":value}),
+                        Err(error) => json!({"type":"error", "id":id, "message":error}),
+                    };
+                    if let Some(bridge) = bridge() {
+                        bridge.send_to(client, reply);
+                    }
+                });
+            }
             Some("ping") => self.send_to(client, json!({"type": "pong"})),
             Some("scan") => {
                 if let Err(error) = self.scan(client, &message) {
@@ -554,6 +567,11 @@ impl Bridge {
         let auto_ocr = service.view.lock().unwrap().auto_ocr;
         json!({
             "autoOcr": auto_ocr,
+            "dictionaryPopup": true,
+            "browserLookupKey": settings.get_or("browserExtension.lookupKey", "alt".to_string()),
+            "popupWidth": settings.get_or("superTexthooker.popoverWidth", 480),
+            "popupHeight": settings.get_or("superTexthooker.popoverHeight", 360),
+            "language": settings.get_or("language", "ja".to_string()),
             "clickThrough": settings.get_or("overlayClickThrough", true),
             "lookupKey": settings.get_or("overlayLookupKey", "shift".to_string()),
             "overlayStyle": settings.get("overlayStyle").ok().flatten().unwrap_or(Value::Null),

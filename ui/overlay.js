@@ -6344,6 +6344,16 @@ await native.watchSettings((key) => {
 
 await native.listen('texthook-line', ({ payload }) => onHookLine(payload))
 await native.listen('external-line', ({ payload }) => onExternalLine(payload))
+await native.listen('browser-dictionary', async ({ payload }) => {
+  const { action, body, reply } = payload
+  try {
+    const { browserDictionary } = await import('./browser-dictionary.js')
+    const value = await browserDictionary(extensionApi, action, body)
+    await window.__TAURI__.event.emit(reply, { value })
+  } catch (error) {
+    await window.__TAURI__.event.emit(reply, { error: String(error?.message ?? error) })
+  }
+})
 await native.listen('browser-scan', ({ payload }) => void onBrowserScan(payload))
 await native.listen('texthook-status', ({ payload }) => onHookStatus(payload))
 void native.optional('texthook_status').then((status) => status && onHookStatus(status))

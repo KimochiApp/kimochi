@@ -1407,8 +1407,12 @@ Sync now.
 ## Browser bridge
 
 The Kimochi browser extension (`browser-extension/extension/`, an MV3 extension for Chrome, Edge
-and Brave) picks a picture on a web page, Kimochi reads it, and the extension lays the lines over
-the picture for the browser's own dictionary pop-up. Native side: `src-tauri/src/browser_bridge.rs`.
+and Brave) reads a selected rectangle, visible tab or picture. For a rectangle or tab the extension
+renders Kimochi's React pop-up in an extension iframe. The worker routes `{type: "popup", id, command, args}`
+to `browser_popup.rs` and returns `result.value` or `error.message` only to the requesting tab.
+The desktop supplies dictionary and Anki endpoints. For `anki_add_note`, the worker verifies the
+scan ID and includes the same PNG used for OCR. The built-in engine answers `browser-dictionary`
+events in the overlay. The custom API path uses the desktop reader's HTTP client.
 
 | Command | Signature |
 | --- | --- |
