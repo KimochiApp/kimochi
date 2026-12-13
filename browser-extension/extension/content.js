@@ -1086,6 +1086,19 @@
     ) {
       const cs = getComputedStyle(a)
       if (cs.overflowX === 'visible' && cs.overflowY === 'visible' && cs.clipPath === 'none') continue
+      if (a === document.body && cs.clipPath === 'none') {
+        const root = getComputedStyle(document.documentElement)
+        // Body overflow can belong to the viewport, which we've already clipped to.
+        if (
+          root.overflowX === 'visible' &&
+          root.overflowY === 'visible' &&
+          root.contain === 'none' &&
+          cs.contain === 'none' &&
+          root.contentVisibility === 'visible' &&
+          cs.contentVisibility === 'visible'
+        )
+          continue
+      }
       const b = a.getBoundingClientRect()
       left = Math.max(left, b.left)
       top = Math.max(top, b.top)
