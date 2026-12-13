@@ -16,6 +16,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - 🐧 On Linux desktops running X11 (Linux Mint's Cinnamon, Xfce, MATE and others), the dictionary pop-up over the game now scrolls with the mouse wheel, and you can select text in it.
 - 🐧 **Niri (Flatpak):** choosing a window or screen in the system picker no longer fails straight away with "The shared screen or window has closed". The Flatpak reads Niri's screen sharing the same way the AppImage already does, and on any other desktop that shares the screen only through the graphics card, capture now adapts instead of failing.
 - 🐧 **Linux:** when a shared screen or window stops for good, Kimochi now lets it go. The desktop stops sharing straight away, and a shared screen clears back to choosing a source, as a closed window already did, instead of keeping a card whose Scan can't work.
+- 🍎 MeikiOCR loads its bundled runtime in ad-hoc-signed macOS builds.
 
 ## [1.4.0] - 2026-12-10
 

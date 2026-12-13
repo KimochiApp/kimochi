@@ -140,12 +140,29 @@ If flakes are not enabled, add `--extra-experimental-features 'nix-command flake
 `nix` command. A flake in a Git checkout sees only tracked files, so `git add` new files before
 `nix run .` or `nix build`.
 
+### Nix on macOS
+
+The dev shell works on Apple Silicon Macs. It provides Node, Rust and the Rust
+targets for the Wine hook helpers. Install the Xcode Command Line Tools for Apple's SDK,
+compiler and signing tools. From the repository root, run:
+
+```sh
+nix develop
+npm ci
+APPLE_SIGNING_IDENTITY=- npm run bundle
+npm start
+```
+
+Quit any running copy of Kimochi before `npm start`. For live reload during development, use
+`npm run dev` after `npm ci`.
+
 ### Other source builds
 
 You need Node 22+ and stable Rust, plus per OS:
 
-- **macOS 14+**: the Xcode Command Line Tools. Run the bundle rather than the bare executable,
-  which can get a different WebKit storage identity and appear to lose your dictionaries.
+- **macOS 14+**: the Xcode Command Line Tools and the Rust targets for the Wine hook helpers
+  (`rustup target add x86_64-pc-windows-gnullvm i686-pc-windows-gnullvm`). Launch the `.app` bundle
+  so WebKit opens the app's existing dictionary storage.
 - **Windows 10 22H2 or 11** (x64 or ARM64): the Visual Studio Build Tools "Desktop development
   with C++" workload. For the OneOCR helpers also `rustup target add x86_64-pc-windows-msvc
   aarch64-pc-windows-msvc` and the MSVC ARM64 build tools.

@@ -32,7 +32,8 @@ site/public/demo/
 site/public/guide/sutemo/
 site/public/guide/original/
 
-# Agent worktrees and local tool state
+# Worktrees and local tool state
+.direnv/
 .claude/
 
 # Private working notes stay on the maintainer's machine, never in the repository: plans,
