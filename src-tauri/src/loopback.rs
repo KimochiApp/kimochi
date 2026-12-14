@@ -651,18 +651,39 @@ async fn handle(
     if method != Method::GET && method != Method::HEAD {
         return refuse(StatusCode::METHOD_NOT_ALLOWED);
     }
-    let path = request.uri().path().to_string();
-    let app = server.app.clone();
-    let found = tauri::async_runtime::spawn_blocking(move || crate::extensions::lookup(&app, ENGINE, &path))
-        .await
-        .ok()
-        .flatten();
+    let path = request.uri().path();
+    // No disk access on a hit, so the async worker can answer directly.
+    let cached = match crate::extensions::target(path) {
+        Some(crate::extensions::Target::File(rel)) => {
+            crate::extension_store::cached(ENGINE, &rel).map(|asset| (crate::extensions::mime_for(&rel), asset))
+        }
+        _ => None,
+    };
+    let found = if cached.is_some() {
+        cached
+    } else {
+        let path = path.to_string();
+        let app = server.app.clone();
+        tauri::async_runtime::spawn_blocking(move || crate::extensions::lookup(&app, ENGINE, &path))
+            .await
+            .ok()
+            .flatten()
+    };
     match found {
-        Some((mime, bytes)) => builder
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::CONTENT_LENGTH, bytes.len())
-            .body(if method == Method::HEAD { axum::body::Body::empty() } else { axum::body::Body::from(bytes) })
-            .unwrap_or_default(),
+        Some((mime, asset)) => {
+            if crate::extensions::revalidate(&mut builder, headers, &asset.etag) {
+                return builder.status(StatusCode::NOT_MODIFIED).body(axum::body::Body::empty()).unwrap_or_default();
+            }
+            builder
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::CONTENT_LENGTH, asset.bytes.len())
+                .body(if method == Method::HEAD {
+                    axum::body::Body::empty()
+                } else {
+                    axum::body::Body::from(asset.bytes)
+                })
+                .unwrap_or_default()
+        }
         None => builder.status(StatusCode::NOT_FOUND).body(axum::body::Body::empty()).unwrap_or_default(),
     }
 }

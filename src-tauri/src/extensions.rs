@@ -330,16 +330,29 @@ pub fn isolation_headers(id: &str, supported: bool) -> Vec<(&'static str, &'stat
     }
 }
 
+/// Unchanged files can use the pin's digest directly, including most scripts.
+pub(crate) fn needs_transform(id: &str, rel: &str, bytes: &[u8]) -> bool {
+    rel.ends_with(".js")
+        && (patches().iter().any(|p| p.engine == id && p.file == rel) || json_imports().is_match(bytes))
+}
+
+pub(crate) fn transform_js(id: &str, rel: &str, bytes: Vec<u8>) -> Vec<u8> {
+    json_imports_as_fetch(patched(id, rel, bytes))
+}
+
 /// The `Content-Type` and bytes an extension origin answers for `uri_path`: the extension's own
 /// file or a host page (`/__kimochi/…`). Shared by the custom scheme and Hachidori's loopback
 /// origin (`loopback.rs`), so both serve exactly the same tree.
-pub fn lookup(app: &tauri::AppHandle, id: &str, uri_path: &str) -> Option<(&'static str, Vec<u8>)> {
+pub fn lookup(
+    app: &tauri::AppHandle,
+    id: &str,
+    uri_path: &str,
+) -> Option<(&'static str, crate::extension_store::ServedAsset)> {
     match target(uri_path) {
-        Some(Target::Host(key)) => exact_asset(app, &key).map(|bytes| (mime_for(&key), bytes)),
-        Some(Target::File(rel)) => crate::extension_store::read(id, &rel).map(|bytes| {
-            let bytes = if rel.ends_with(".js") { json_imports_as_fetch(patched(id, &rel, bytes)) } else { bytes };
-            (mime_for(&rel), bytes)
+        Some(Target::Host(key)) => exact_asset(app, &key).map(|bytes| {
+            (mime_for(&key), crate::extension_store::ServedAsset { bytes: bytes.into(), etag: String::new() })
         }),
+        Some(Target::File(rel)) => crate::extension_store::read(id, &rel).map(|bytes| (mime_for(&rel), bytes)),
         None => None,
     }
 }
@@ -376,7 +389,10 @@ fn patched(id: &str, rel: &str, bytes: Vec<u8>) -> Vec<u8> {
     if wanted.peek().is_none() {
         return bytes;
     }
-    let Ok(mut text) = String::from_utf8(bytes.clone()) else { return bytes };
+    let mut text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(error) => return error.into_bytes(),
+    };
     for patch in wanted {
         if text.matches(patch.find.as_str()).count() == 1 {
             text = text.replacen(patch.find.as_str(), &patch.replace, 1);
@@ -387,24 +403,57 @@ fn patched(id: &str, rel: &str, bytes: Vec<u8>) -> Vec<u8> {
     text.into_bytes()
 }
 
+fn json_imports() -> &'static regex::bytes::Regex {
+    static PATTERN: std::sync::OnceLock<regex::bytes::Regex> = std::sync::OnceLock::new();
+    PATTERN.get_or_init(|| {
+        regex::bytes::Regex::new(
+            r#"import\(\s*("[^"\n]+\.json"|'[^'\n]+\.json')\s*,\s*\{\s*(?:with|assert)\s*:\s*\{\s*type\s*:\s*["']json["']\s*\}\s*\}\s*\)"#,
+        )
+        .expect("valid pattern")
+    })
+}
+
 /// `import("./x.json", { with: { type: "json" } })` as the equivalent fetch. WebKitGTK cannot
 /// import a JSON module inside a worker ("Importing a module script failed."), and Hachidori's
 /// engine runs in one: its furigana table is such an import, so every lookup whose results had
 /// an irregular reading (今日 → こんにちは, 大人, 明日) failed whole. Untouched without one.
 fn json_imports_as_fetch(bytes: Vec<u8>) -> Vec<u8> {
-    static PATTERN: std::sync::OnceLock<regex::bytes::Regex> = std::sync::OnceLock::new();
-    let pattern = PATTERN.get_or_init(|| {
-        regex::bytes::Regex::new(
-            r#"import\(\s*("[^"\n]+\.json"|'[^'\n]+\.json')\s*,\s*\{\s*(?:with|assert)\s*:\s*\{\s*type\s*:\s*["']json["']\s*\}\s*\}\s*\)"#,
-        )
-        .expect("valid pattern")
-    });
+    let pattern = json_imports();
     if !pattern.is_match(&bytes) {
         return bytes;
     }
     pattern
         .replace_all(&bytes, &b"fetch(new URL($1, import.meta.url)).then((response) => response.json()).then((json) => ({ default: json }))"[..])
         .into_owned()
+}
+
+/// Release switches reuse URLs. A browser can retain the response, but must revalidate
+/// against the current representation (including any host patches) before using it.
+pub fn revalidate(response: &mut tauri::http::response::Builder, request: &tauri::http::HeaderMap, etag: &str) -> bool {
+    use tauri::http::{header, HeaderValue};
+    if etag.is_empty() {
+        return false;
+    }
+    let Some(headers) = response.headers_mut() else { return false };
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+    headers.insert(header::ETAG, HeaderValue::from_str(etag).expect("quoted SHA-256"));
+    request.get_all(header::IF_NONE_MATCH).iter().filter_map(|value| value.to_str().ok()).any(|value| {
+        value.split(',').map(str::trim).any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag)
+    })
+}
+
+#[test]
+fn validators_apply_only_to_pinned_representations() {
+    use tauri::http::{header, HeaderMap, Response};
+    let mut headers = HeaderMap::new();
+    headers.insert(header::IF_NONE_MATCH, r#""old", W/"current""#.parse().unwrap());
+    let mut response = Response::builder().header(header::CACHE_CONTROL, "no-store");
+    assert!(!revalidate(&mut response, &headers, ""));
+    assert_eq!(response.headers_ref().unwrap()[header::CACHE_CONTROL], "no-store");
+    assert!(!revalidate(&mut response, &headers, r#""new""#));
+    assert!(revalidate(&mut response, &headers, r#""current""#));
+    assert_eq!(response.headers_ref().unwrap()[header::ETAG], r#""current""#);
+    assert_eq!(response.headers_ref().unwrap()[header::CACHE_CONTROL], "private, no-cache");
 }
 
 /// Answers one request on an extension scheme. Runs off the main thread.
@@ -418,11 +467,24 @@ pub fn respond(
         .header("Access-Control-Allow-Origin", "*")
         .header("Cache-Control", "no-store");
     let isolate = crate::platform::CROSS_ORIGIN_ISOLATION && crate::platform::hachidori_threads_allowed();
-    let response = isolation_headers(id, isolate)
+    let mut response = isolation_headers(id, isolate)
         .into_iter()
         .fold(response, |response, (name, value)| response.header(name, value));
     match lookup(app, id, request.uri().path()) {
-        Some((mime, bytes)) => response.header("Content-Type", mime).body(bytes),
+        Some((mime, asset)) => {
+            let head = request.method() == tauri::http::Method::HEAD;
+            if (head || request.method() == tauri::http::Method::GET)
+                && revalidate(&mut response, request.headers(), &asset.etag)
+            {
+                response.status(304).body(Vec::new())
+            } else {
+                response.header("Content-Type", mime).header("Content-Length", asset.bytes.len()).body(if head {
+                    Vec::new()
+                } else {
+                    asset.bytes.to_vec()
+                })
+            }
+        }
         None => response.status(404).body(Vec::new()),
     }
     .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))

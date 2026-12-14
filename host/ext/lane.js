@@ -243,6 +243,14 @@ function createLane(win, { engine, origin, label }) {
           },
           { once: true }
         )
+        frame.addEventListener(
+          'error',
+          () => {
+            clearTimeout(timer)
+            resolve(false)
+          },
+          { once: true }
+        )
         frame.src = `${origin}${LANE_PATH}`
         doc.body.append(frame)
       } catch {

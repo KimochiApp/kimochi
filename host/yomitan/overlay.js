@@ -53,29 +53,47 @@ function install(win) {
   })
 
   function storage(area) {
-    const commit = (apply) =>
-      (hub.writes = hub.writes
+    // Queue mutations, not snapshots. Each batch starts after the previous save (and any
+    // rollback), so a failed save cannot overwrite writes that arrived while it was in flight.
+    const commit = (apply) => {
+      if (area === 'local' && hub.pendingBatch?.area === area) {
+        hub.pendingBatch.jobs.push(apply)
+        return hub.writes
+      }
+      const batch = { area, jobs: [apply] }
+      hub.pendingBatch = batch
+      hub.writes = hub.writes
         .catch(() => {})
         .then(async () => {
-          const data = hub[area]
-          const { changes, rollback } = apply(data)
-          if (Object.keys(changes).length === 0) return
+          if (hub.pendingBatch === batch) hub.pendingBatch = null
+          const entries = []
           try {
-            if (area === 'local')
+            for (const job of batch.jobs) {
+              const entry = job(hub[area])
+              if (Object.keys(entry.changes).length) entries.push(entry)
+            }
+            if (entries.length && area === 'local') {
               await root.__TAURI__.core.invoke('storage_save', {
                 value: hub.local,
                 extension: yomitanStorageExtension(resolveEngine(root))
               })
-          } catch (e) {
-            rollback()
-            throw e
+            }
+          } catch (error) {
+            for (const entry of entries.reverse()) entry.rollback()
+            throw error
           }
-          for (const c of hub.contexts.values()) {
-            if (c.events.onChanged.hasListeners()) c.events.onChanged.emit(clone(changes), area)
+          for (const { changes } of entries) {
+            for (const c of hub.contexts.values()) {
+              if (c.events.onChanged.hasListeners()) c.events.onChanged.emit(clone(changes), area)
+            }
           }
-        }))
+        })
+      return hub.writes
+    }
     return {
       get: api(async (keys) => {
+        // A later write must not join a batch this read is waiting for.
+        hub.pendingBatch = null
         await hub.writes
         return selectStorage(hub[area], keys, clone)
       }),
@@ -216,6 +234,7 @@ function createHub(root) {
     local: {},
     session: {},
     writes: Promise.resolve(),
+    pendingBatch: null,
     manifest: null,
     bridgePort: null,
     register(win, events) {

@@ -29,8 +29,8 @@
 //! context's asset provider so Yomitan keeps `tauri://localhost/` and its users' IndexedDB). Only
 //! paths in the pinned map are answered; the tree is the ready download, or under `tauri dev` the
 //! developer cache `extensions/<id>/` (unless `KIMOCHI_EXTENSIONS_NO_DEV_TREE` is set); no path
-//! component may be a link; and each file is hashed against the map the first time it is served
-//! in a session.
+//! component may be a link. Every disk read is checked against the map before the final bytes
+//! enter the bounded cache.
 //!
 //! # State machine
 //!
@@ -58,7 +58,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, VecDeque},
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -156,7 +156,8 @@ pub struct Release {
 pub struct Engine {
     pub pin: Pin,
     pub files: BTreeMap<String, String>,
-    pub previous: Vec<Release>,
+    previous_json: &'static str,
+    previous: OnceLock<Vec<Release>>,
 }
 
 fn is_sha256(value: &str) -> bool {
@@ -173,6 +174,7 @@ fn plain(s: &str) -> bool {
 }
 
 /// A file map lists a manifest, and only paths the unpacker would write, each with a SHA-256.
+#[cfg(any(test, debug_assertions))]
 fn check_files(what: &str, files: &BTreeMap<String, String>) -> Result<(), String> {
     if files.is_empty() || !files.contains_key("manifest.json") {
         return Err(format!("{what} lists no manifest.json"));
@@ -193,7 +195,7 @@ impl Engine {
     /// the id matches, the URL is https, the hash is a SHA-256, the size is known, every version
     /// is a plain directory name (an earlier one never the pinned one), and every file path is one
     /// the unpacker would accept.
-    pub fn parse(id: &str, source: &str, files: &str, previous: &str) -> Result<Self, String> {
+    pub fn parse(id: &str, source: &str, files: &str, previous: &'static str) -> Result<Self, String> {
         let pin: Pin = serde_json::from_str(source).map_err(|e| format!("{id}.source.json: {e}"))?;
         let files: BTreeMap<String, String> =
             serde_json::from_str(files).map_err(|e| format!("{id}.sha256.json: {e}"))?;
@@ -212,19 +214,33 @@ impl Engine {
         if !plain(&pin.version) {
             return Err(format!("{id}.source.json: version {:?} is not a plain name", pin.version));
         }
+        // The compiled-in maps are validated by the pin tests on every change.
+        #[cfg(any(test, debug_assertions))]
         check_files(&format!("{id}.sha256.json"), &files)?;
+        Ok(Engine { pin, files, previous_json: previous, previous: OnceLock::new() })
+    }
+
+    fn previous(&self) -> &[Release] {
+        self.previous.get_or_init(|| {
+            self.parse_previous(self.previous_json).expect("compiled-in previous pins checked by tests")
+        })
+    }
+
+    fn parse_previous(&self, previous: &str) -> Result<Vec<Release>, String> {
+        let id = &self.pin.id;
         let previous: Vec<Release> = serde_json::from_str(previous).map_err(|e| format!("{id}.previous.json: {e}"))?;
         for (i, release) in previous.iter().enumerate() {
             let what = format!("{id}.previous.json {:?}", release.version);
-            if !plain(&release.version) || release.version == pin.version {
+            if !plain(&release.version) || release.version == self.pin.version {
                 return Err(format!("{what}: not a plain name, or the pinned version"));
             }
             if previous[..i].iter().any(|r| r.version == release.version) {
                 return Err(format!("{what}: listed twice"));
             }
+            #[cfg(any(test, debug_assertions))]
             check_files(&what, &release.files)?;
         }
-        Ok(Engine { pin, files, previous })
+        Ok(previous)
     }
 
     fn zip_file(&self) -> ModelFile {
@@ -242,16 +258,18 @@ impl Engine {
 }
 
 /// The compiled-in engines, by id.
-pub fn engines() -> &'static BTreeMap<String, Engine> {
-    static ENGINES: OnceLock<BTreeMap<String, Engine>> = OnceLock::new();
+pub fn engines() -> &'static Arc<BTreeMap<String, Engine>> {
+    static ENGINES: OnceLock<Arc<BTreeMap<String, Engine>>> = OnceLock::new();
     ENGINES.get_or_init(|| {
-        PINS.iter()
-            .map(|(id, source, files, previous)| {
-                let engine =
-                    Engine::parse(id, source, files, previous).expect("the extensions/ pins are checked by the tests");
-                (id.to_string(), engine)
-            })
-            .collect()
+        Arc::new(
+            PINS.iter()
+                .map(|(id, source, files, previous)| {
+                    let engine = Engine::parse(id, source, files, previous)
+                        .expect("the extensions/ pins are checked by the tests");
+                    (id.to_string(), engine)
+                })
+                .collect(),
+        )
     })
 }
 
@@ -471,7 +489,8 @@ pub fn unpack(
         // `create_new`: a second entry with the same name would otherwise replace the first.
         let mut out = File::options().write(true).create_new(true).open(&target).map_err(|e| io("write", e))?;
         out.write_all(&data).map_err(|e| io("write", e))?;
-        out.sync_all().map_err(|e| io("write", e))?;
+        // This is disposable staging data. Only publish the tree after the whole pin
+        // matches. Reads verify the bytes again before caching them.
         actual.insert(name, hex(Sha256::digest(&data)));
     }
     let problems = compare_hashes(expected, &actual);
@@ -519,10 +538,10 @@ fn version_dir(root: &Path, engine: &Engine) -> PathBuf {
 /// an app update left the user with. Its directory, like the pinned one's, only ever came from a
 /// rename after every file was verified (by the build that pinned it).
 pub fn installed_previous<'a>(root: &Path, engine: &'a Engine) -> Option<&'a Release> {
-    if version_dir(root, engine).is_dir() {
+    if version_dir(root, engine).is_dir() || !root.join(&engine.pin.id).is_dir() {
         return None;
     }
-    engine.previous.iter().find(|release| root.join(&engine.pin.id).join(&release.version).is_dir())
+    engine.previous().iter().find(|release| root.join(&engine.pin.id).join(&release.version).is_dir())
 }
 
 /// The version `installed.json` names: some release was downloaded once, even one too old to be
@@ -696,12 +715,13 @@ pub struct Serving<'a> {
 /// updates of engines an app update re-pinned.
 pub struct ExtensionStore {
     root: PathBuf,
-    engines: BTreeMap<String, Engine>,
+    engines: Arc<BTreeMap<String, Engine>>,
     fetch: Arc<dyn Fetch>,
     slots: Mutex<HashMap<String, Slot>>,
     notify: OnceLock<Notify>,
     switch: OnceLock<Switch>,
     closing: AtomicBool,
+    cleanup: OnceLock<()>,
     /// The version each engine is served from this session. Chosen the first time it is asked
     /// for, and changed only by a finished update ([`Self::activate`]), so a window that loaded
     /// one release never fetches files of another.
@@ -718,13 +738,13 @@ pub struct ExtensionStore {
 }
 
 impl ExtensionStore {
-    pub fn new(root: PathBuf, engines: BTreeMap<String, Engine>, fetch: Arc<dyn Fetch>) -> Arc<Self> {
+    pub fn new(root: PathBuf, engines: impl Into<Arc<BTreeMap<String, Engine>>>, fetch: Arc<dyn Fetch>) -> Arc<Self> {
         Self::with_retry_delays(root, engines, fetch, RETRY_DELAYS.to_vec())
     }
 
     pub fn with_retry_delays(
         root: PathBuf,
-        engines: BTreeMap<String, Engine>,
+        engines: impl Into<Arc<BTreeMap<String, Engine>>>,
         fetch: Arc<dyn Fetch>,
         retry_delays: Vec<Duration>,
     ) -> Arc<Self> {
@@ -733,12 +753,13 @@ impl ExtensionStore {
             fs::read(root.join(UPDATES)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         Arc::new(Self {
             root,
-            engines,
+            engines: engines.into(),
             fetch,
             slots: Mutex::new(HashMap::new()),
             notify: OnceLock::new(),
             switch: OnceLock::new(),
             closing: AtomicBool::new(false),
+            cleanup: OnceLock::new(),
             active: Mutex::new(HashMap::new()),
             updates: Mutex::new(updates),
             queue: Mutex::new(Default::default()),
@@ -803,7 +824,7 @@ impl ExtensionStore {
             if version == engine.pin.version {
                 Some((engine.pin.version.as_str(), &engine.files))
             } else {
-                engine.previous.iter().find(|r| r.version == version).map(|r| (r.version.as_str(), &r.files))
+                engine.previous().iter().find(|r| r.version == version).map(|r| (r.version.as_str(), &r.files))
             }
         };
         let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
@@ -856,6 +877,17 @@ impl ExtensionStore {
             .collect()
     }
 
+    // A worker may start immediately after setup. Never let startup cleanup sweep
+    // its staging directory or remove an old tree retained during a live switch.
+    fn ensure_clean(&self) {
+        self.cleanup.get_or_init(|| {
+            let removed = self.clean_all();
+            if !removed.is_empty() {
+                report(json!({ "check": "extension-store-cleaned", "removed": removed }));
+            }
+        });
+    }
+
     /// Start, resume or retry. A no-op while one runs or once ready.
     pub fn start(self: &Arc<Self>, id: &str) {
         if self.closing.load(Ordering::SeqCst) {
@@ -888,6 +920,7 @@ impl ExtensionStore {
         let worker = control.clone();
         let owned = id.to_string();
         let spawned = std::thread::Builder::new().name(format!("kimochi-{id}-download")).spawn(move || {
+            store.ensure_clean();
             let outcome = store.download(&owned, &worker);
             store.finish(&owned, &worker, outcome);
         });
@@ -1059,6 +1092,7 @@ impl ExtensionStore {
     fn activate(&self, engine: &Engine) {
         let id = &engine.pin.id;
         let was = self.active.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), engine.pin.version.clone());
+        forget_verified(id);
         let switched = was.as_deref().filter(|version| *version != engine.pin.version);
         clean(&self.root, engine, switched);
         self.forget_update(id);
@@ -1166,7 +1200,7 @@ impl ExtensionStore {
         {
             let mut updates = self.updates.lock().unwrap_or_else(|p| p.into_inner());
             let before = updates.clone();
-            for (id, engine) in &self.engines {
+            for (id, engine) in self.engines.iter() {
                 let (plan, record) = plan_update(
                     updates.get(id),
                     &engine.pin.version,
@@ -1481,17 +1515,63 @@ impl ExtensionTicker {
 
 /// The store, set once at start-up, so serving needs no app handle (the asset provider has none).
 static STORE: OnceLock<Arc<ExtensionStore>> = OnceLock::new();
-/// Files already hashed against the map this session: `(id, tree, path)`.
-static VERIFIED: OnceLock<Mutex<HashSet<(String, PathBuf, String)>>> = OnceLock::new();
 /// Where serving refusals are reported (`record` in main.rs).
 static REPORT: OnceLock<Box<dyn Fn(Value) + Send + Sync>> = OnceLock::new();
 
-fn verified() -> &'static Mutex<HashSet<(String, PathBuf, String)>> {
-    VERIFIED.get_or_init(Default::default)
+#[derive(Clone)]
+pub struct ServedAsset {
+    pub bytes: axum::body::Bytes,
+    pub etag: String,
+}
+
+// Only downloaded pins participate. Never cache development files or host pages.
+type AssetKey = (String, String, String); // engine, active version, relative path
+const CACHE_LIMIT: usize = 48 * 1024 * 1024;
+
+#[derive(Default)]
+struct AssetCache<const LIMIT: usize = CACHE_LIMIT> {
+    entries: HashMap<AssetKey, ServedAsset>,
+    order: VecDeque<AssetKey>,
+    size: usize,
+    generation: u64,
+}
+
+impl<const LIMIT: usize> AssetCache<LIMIT> {
+    fn insert(&mut self, key: AssetKey, asset: ServedAsset, generation: u64) {
+        let len = asset.bytes.len();
+        if self.generation != generation || len > LIMIT || self.entries.contains_key(&key) {
+            return;
+        }
+        while self.size + len > LIMIT {
+            let oldest = self.order.pop_front().unwrap();
+            self.size -= self.entries.remove(&oldest).unwrap().bytes.len();
+        }
+        self.size += len;
+        self.order.push_back(key.clone());
+        self.entries.insert(key, asset);
+    }
+
+    fn forget(&mut self, id: &str) {
+        // A concurrent miss must not put an evicted release back after a wipe or switch.
+        self.generation = self.generation.wrapping_add(1);
+        self.order.retain(|key| key.0 != id);
+        self.entries.retain(|key, _| key.0 != id);
+        self.size = self.entries.values().map(|asset| asset.bytes.len()).sum();
+    }
+}
+
+fn cache() -> std::sync::MutexGuard<'static, AssetCache> {
+    static CACHE: OnceLock<Mutex<AssetCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
 }
 
 fn forget_verified(id: &str) {
-    verified().lock().unwrap_or_else(|p| p.into_inner()).retain(|(engine, _, _)| engine != id);
+    cache().forget(id);
+}
+
+pub fn cached(id: &str, rel: &str) -> Option<ServedAsset> {
+    let active = STORE.get()?.active.lock().unwrap_or_else(|p| p.into_inner());
+    cache().entries.get(&(id.to_owned(), active.get(id)?.clone(), rel.to_owned())).cloned()
 }
 
 fn report(value: Value) {
@@ -1559,13 +1639,29 @@ pub fn file_without_links(tree: &Path, rel: &str) -> Option<PathBuf> {
     Some(path)
 }
 
-/// One file of an engine's release, or `None` (a 404): only paths in the served release's
-/// compiled-in map, from its tree, never through a link, and hashed against the map the first
-/// time it is served.
-pub fn read(id: &str, rel: &str) -> Option<Vec<u8>> {
-    let (tree, files, _) = serving_files(id)?;
+/// Verify every disk read, including a miss after eviction. The cache owns the final
+/// representation, so a hit needs neither filesystem access nor another script rewrite.
+pub fn read(id: &str, rel: &str) -> Option<ServedAsset> {
+    if let Some(asset) = cached(id, rel) {
+        return Some(asset);
+    }
+    let generation = cache().generation;
+    let (tree, files, source) = serving_files(id)?;
     let expected = files.get(rel)?;
-    read_verified(id, &tree, rel, expected)
+    let bytes = read_verified(id, &tree, rel, expected)?;
+    let (bytes, digest) = if !APP_ORIGIN_ENGINES.contains(&id) && crate::extensions::needs_transform(id, rel, &bytes) {
+        let bytes = crate::extensions::transform_js(id, rel, bytes);
+        let digest = hex(Sha256::digest(&bytes));
+        (bytes, digest)
+    } else {
+        (bytes, expected.clone())
+    };
+    let asset = ServedAsset { bytes: bytes.into(), etag: format!("\"{digest}\"") };
+    if source == "downloaded" {
+        let version = tree.file_name()?.to_str()?;
+        cache().insert((id.to_owned(), version.to_owned(), rel.to_owned()), asset.clone(), generation);
+    }
+    Some(asset)
 }
 
 fn read_verified(id: &str, tree: &Path, rel: &str, expected: &str) -> Option<Vec<u8>> {
@@ -1578,16 +1674,11 @@ fn read_verified(id: &str, tree: &Path, rel: &str, expected: &str) -> Option<Vec
         return None;
     };
     let bytes = fs::read(path).ok()?;
-    let key = (id.to_string(), tree.to_path_buf(), rel.to_string());
-    let seen = verified().lock().unwrap_or_else(|p| p.into_inner()).contains(&key);
-    if !seen {
-        if hex(Sha256::digest(&bytes)) != expected {
-            report(
-                json!({ "check": "extension-file-refused", "engine": id, "file": rel, "reason": "does not match the pinned release" }),
-            );
-            return None;
-        }
-        verified().lock().unwrap_or_else(|p| p.into_inner()).insert(key);
+    if hex(Sha256::digest(&bytes)) != expected {
+        report(
+            json!({ "check": "extension-file-refused", "engine": id, "file": rel, "reason": "does not match the pinned release" }),
+        );
+        return None;
     }
     Some(bytes)
 }
@@ -1659,9 +1750,17 @@ impl<R: tauri::Runtime> tauri::Assets<R> for EngineAssets<R> {
     }
 
     fn get(&self, key: &tauri::utils::assets::AssetKey) -> Option<Cow<'_, [u8]>> {
+        let path: &str = key.as_ref();
+        let rel = path.strip_prefix('/').unwrap_or(path);
+        if rel.starts_with("app/") || rel.starts_with("ui/") || rel.starts_with("spike/") {
+            return self.embedded.get(key);
+        }
         let id = app_origin_engine();
-        match engine_path(id, key.as_ref()) {
-            Some(rel) => read(id, rel).map(|bytes| Cow::Owned(settings_host(rel, bytes))),
+        if let Some(asset) = cached(id, rel) {
+            return Some(Cow::Owned(settings_host(rel, asset.bytes.to_vec())));
+        }
+        match engine_path(id, path) {
+            Some(rel) => read(id, rel).map(|asset| Cow::Owned(settings_host(rel, asset.bytes.to_vec()))),
             None => self.embedded.get(key),
         }
     }
@@ -1725,12 +1824,10 @@ pub fn install(
     use tauri::{Emitter, Manager};
     let root = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("extensions");
     let _ = REPORT.set(Box::new(report_to));
-    let store = ExtensionStore::new(root, engines().clone(), Arc::new(HttpFetch::default()));
+    let store = ExtensionStore::new(root, Arc::clone(engines()), Arc::new(HttpFetch::default()));
     let _ = STORE.set(store.clone());
-    let removed = store.clean_all();
-    if !removed.is_empty() {
-        report(json!({ "check": "extension-store-cleaned", "removed": removed }));
-    }
+    let cleanup = store.clone();
+    std::thread::spawn(move || cleanup.ensure_clean());
     let handle = app.clone();
     let tickers: Mutex<HashMap<String, ExtensionTicker>> = Mutex::new(HashMap::new());
     store.on_change(move |id, transition| {
@@ -1983,6 +2080,7 @@ mod tests {
         assert_eq!(engines["yomitan"].files.len(), 422);
         assert!(engines["yomitan"].files.contains_key("js/comm/api.js"));
         for engine in engines.values() {
+            engine.previous();
             // Upstream's own release, or (OwOtan, which publishes no Chrome build) the one Kimochi
             // builds from its tag (scripts/build-owotan.mjs) and hosts beside its mirror.
             assert!(
@@ -2015,8 +2113,8 @@ mod tests {
         assert!(Engine::parse("demo", &good, r#"{"a.js":"x"}"#, "[]").is_err());
         // Earlier releases: plain names, never the pinned one, each listed once, safe maps.
         let release = |version: &str, name: &str| format!(r#"{{"version":"{version}","files":{}}}"#, files(name));
-        let parsed = Engine::parse("demo", &good, &files("a.js"), &format!("[{}]", release("0.9", "b.js"))).unwrap();
-        assert_eq!(parsed.previous[0].version, "0.9");
+        let parsed = Engine::parse("demo", &good, &files("a.js"), "[]").unwrap();
+        assert_eq!(parsed.parse_previous(&format!("[{}]", release("0.9", "b.js"))).unwrap()[0].version, "0.9");
         for bad in [
             format!("[{}]", release("1.0", "b.js")),
             format!("[{}]", release("../0", "b.js")),
@@ -2024,7 +2122,7 @@ mod tests {
             format!("[{}]", release("0.9", "../b.js")),
             "{}".to_string(),
         ] {
-            assert!(Engine::parse("demo", &good, &files("a.js"), &bad).is_err(), "{bad}");
+            assert!(parsed.parse_previous(&bad).is_err(), "{bad}");
         }
     }
 
@@ -2108,16 +2206,34 @@ mod tests {
     }
 
     #[test]
-    fn served_files_are_allowlisted_link_free_and_hashed_once() {
+    fn cached_assets_are_versioned_bounded_and_cannot_return_after_invalidation() {
+        let mut cache = AssetCache::<4>::default();
+        let key = |version: &str| ("demo".to_owned(), version.to_owned(), "a.js".to_owned());
+        let asset = ServedAsset { bytes: axum::body::Bytes::from_static(b"test"), etag: "tag".into() };
+        cache.insert(key("1"), asset.clone(), 0);
+        cache.insert(key("1"), asset.clone(), 0);
+        assert_eq!(cache.size, 4);
+        assert!(!cache.entries.contains_key(&key("2")));
+        cache.insert(key("2"), asset.clone(), 0);
+        assert!(!cache.entries.contains_key(&key("1")));
+        assert!(cache.entries.contains_key(&key("2")));
+        assert_eq!(cache.size, 4);
+        cache.forget("demo");
+        cache.insert(key("1"), asset, 0);
+        assert!(cache.entries.is_empty() && cache.order.is_empty());
+        assert_eq!(cache.size, 0);
+    }
+
+    #[test]
+    fn served_files_are_allowlisted_link_free_and_verified_on_disk_reads() {
         let dir = TempDir::new("serve");
         let tree = dir.0.join("tree");
         fs::create_dir_all(tree.join("js")).unwrap();
         fs::write(tree.join("js/a.js"), b"good").unwrap();
         let good = sha(b"good");
         assert_eq!(read_verified("t1", &tree, "js/a.js", &good).as_deref(), Some(&b"good"[..]));
-        // A file changed after it was first verified is still served this session (hashing
-        // every request would cost too much), but a fresh tree is checked again.
-        assert!(read_verified("t1", &tree, "js/a.js", &sha(b"other")).is_some());
+        fs::write(tree.join("js/a.js"), b"tampered").unwrap();
+        assert!(read_verified("t1", &tree, "js/a.js", &good).is_none());
         assert!(read_verified("t2", &tree, "js/a.js", &sha(b"other")).is_none());
         assert!(read_verified("t3", &tree, "js/missing.js", &good).is_none());
         assert!(file_without_links(&tree, "js").is_none(), "a directory is not a file");
@@ -2222,7 +2338,8 @@ mod tests {
                 unpack: Unpack::default(),
             },
             files: map(items),
-            previous: Vec::new(),
+            previous_json: "[]",
+            previous: OnceLock::new(),
         };
         (engine, zip)
     }
@@ -2441,7 +2558,7 @@ mod tests {
     /// The next app version's pin of `old`: `version`, remembering `old`'s release.
     fn repinned(old: &Engine, version: &str, items: &[(&'static str, &[u8])]) -> (Engine, Vec<u8>) {
         let (mut engine, zip) = engine_at(&old.pin.id, version, items);
-        engine.previous = vec![Release { version: old.pin.version.clone(), files: old.files.clone() }];
+        engine.previous = OnceLock::from(vec![Release { version: old.pin.version.clone(), files: old.files.clone() }]);
         (engine, zip)
     }
 
@@ -2460,7 +2577,7 @@ mod tests {
     fn quick(root: &Path, engines: &[&Engine], fake: Arc<FakeServer>) -> Arc<ExtensionStore> {
         ExtensionStore::with_retry_delays(
             root.to_path_buf(),
-            engines.iter().map(|e| (e.pin.id.clone(), (*e).clone())).collect(),
+            engines.iter().map(|e| (e.pin.id.clone(), (*e).clone())).collect::<BTreeMap<_, _>>(),
             fake,
             vec![Duration::from_millis(10)],
         )
@@ -2785,7 +2902,7 @@ mod tests {
     #[test]
     fn the_pinned_releases_unpack_to_exactly_their_maps() {
         let Some(dir) = std::env::var_os("KIMOCHI_RELEASE_ZIPS") else { return };
-        for (id, engine) in engines() {
+        for (id, engine) in engines().iter() {
             let zip = fs::read(Path::new(&dir).join(format!("{id}.zip"))).unwrap();
             assert_eq!(sha(&zip), engine.pin.asset.sha256, "{id}");
             assert_eq!(zip.len() as u64, engine.pin.asset.size, "{id}");
