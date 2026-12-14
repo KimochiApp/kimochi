@@ -573,11 +573,7 @@ impl EngineObserver {
             |app| {
                 Box::new(move |Request { image, .. }| -> Answer {
                     let started = Instant::now();
-                    let mut png = Vec::new();
-                    image::DynamicImage::ImageRgb8(image)
-                        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-                        .map_err(|e| Failure::Inference(format!("OneOCR frame: {e}")))?;
-                    let result = crate::oneocr::recognize(&app, &png).map_err(Failure::Inference)?;
+                    let result = crate::oneocr::recognize_rgb(&app, &image).map_err(Failure::Inference)?;
                     Ok(Read {
                         lines: annotation_lines(&result),
                         duration_ms: started.elapsed().as_secs_f64() * 1000.0,

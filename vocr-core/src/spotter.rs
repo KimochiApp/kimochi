@@ -362,7 +362,8 @@ impl Spotter {
     }
 
     /// The decode's maps, (4 + T) planes of ceil(h / 4) x ceil(w / 4), from a network input.
-    fn maps(&mut self, x: &Grey) -> Result<(Vec<i64>, usize, usize), Error> {
+    /// Kept as `i8` (1 byte/cell instead of `i64`'s 8 bytes) while preserving exact `i64` decode math.
+    fn maps(&mut self, x: &Grey) -> Result<(Vec<i8>, usize, usize), Error> {
         let input = TensorRef::from_array_view(([1usize, 1, x.height, x.width], x.data.as_slice()))?;
         let outputs = self.session.run(ort::inputs!["grey" => input])?;
         let (shape, head) = outputs["head"].try_extract_tensor::<i8>()?;
@@ -373,23 +374,21 @@ impl Spotter {
         }
         let (mh, mw) = (x.height.div_ceil(4), x.width.div_ceil(4));
         let planes = 4 + t;
-        let mut out = vec![0i64; planes * mh * mw];
-        for dy in 0..2 {
-            for dx in 0..2 {
-                let q = 2 * dy + dx;
-                for p in 0..planes {
+        let mut out = vec![0i8; planes * mh * mw];
+        for p in 0..planes {
+            let plane_out = &mut out[p * mh * mw..(p + 1) * mh * mw];
+            for dy in 0..2 {
+                let max_r = mh.saturating_sub(dy).div_ceil(2).min(hn);
+                for dx in 0..2 {
+                    let max_c = mw.saturating_sub(dx).div_ceil(2).min(wn);
+                    let q = 2 * dy + dx;
                     let ch = if p < 4 { 4 * q + p } else { 16 + t * q + (p - 4) };
-                    for r in 0..hn {
-                        let row = 2 * r + dy;
-                        if row >= mh {
-                            continue;
-                        }
-                        for cc in 0..wn {
-                            let col = 2 * cc + dx;
-                            if col >= mw {
-                                continue;
-                            }
-                            out[(p * mh + row) * mw + col] = head[(ch * hn + r) * wn + cc] as i64;
+                    let ch_base = ch * hn * wn;
+                    for r in 0..max_r {
+                        let src_row = &head[ch_base + r * wn..ch_base + r * wn + max_c];
+                        let dst_row = &mut plane_out[(2 * r + dy) * mw..];
+                        for (cc, &val) in src_row.iter().enumerate() {
+                            dst_row[2 * cc + dx] = val;
                         }
                     }
                 }
@@ -420,19 +419,20 @@ impl Spotter {
         Ok(self.decode(&maps, mh, mw, f as i64, g))
     }
 
-    fn decode(&self, maps: &[i64], mh: usize, mw: usize, f: i64, g: &Grey) -> Spots {
+    fn decode(&self, maps: &[i8], mh: usize, mw: usize, f: i64, g: &Grey) -> Spots {
         let s = self.stride;
         let plane = |p: usize| &maps[p * mh * mw..(p + 1) * mh * mw];
         let (kmap, omap, a1map, a2map) = (plane(0), plane(1), plane(2), plane(3));
         let (w_, h_) = (g.width as i64, g.height as i64);
         let mask: Vec<bool> = kmap.iter().map(|&v| v > 0).collect();
         let mut cands: Vec<(Key, Raw)> = Vec::new();
+        let mut scores = Vec::with_capacity(1 + self.tags);
         for cells in components(&mask, mh, mw) {
             let n = cells.len();
             if n < self.min_cells {
                 continue;
             }
-            let at = |m: &[i64], (r, c): (usize, usize)| m[r * mw + c];
+            let at = |m: &[i8], (r, c): (usize, usize)| m[r * mw + c] as i64;
             let conf = floor_div(cells.iter().map(|&p| at(kmap, p)).sum(), n as i64);
             if conf < self.conf_min {
                 continue;
@@ -463,7 +463,8 @@ impl Spotter {
             if x1 <= x0 || y1 <= y0 {
                 continue;
             }
-            let mut scores = vec![0i64];
+            scores.clear();
+            scores.push(0i64);
             scores.extend((0..self.tags).map(|t| cells.iter().map(|&p| at(plane(4 + t), p)).sum::<i64>()));
             let mut tag = 0;
             for c in 1..scores.len() {

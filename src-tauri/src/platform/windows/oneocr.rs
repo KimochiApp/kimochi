@@ -1,8 +1,8 @@
 //! Local OneOCR, hosted in a separate native worker. No server or Python.
-use base64::Engine as _;
+use crate::state::Image;
 use serde_json::{json, Value};
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, BufWriter, Write},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -13,6 +13,11 @@ use tauri::Manager;
 
 const FILES: [&str; 3] = ["oneocr.dll", "oneocr.onemodel", "onnxruntime.dll"];
 const NO_WINDOW: u32 = 0x08000000;
+const WIRE_MAGIC: &[u8; 4] = b"1OCR";
+const WIRE_VERSION: u32 = 2;
+const FORMAT_RGBA: u32 = 0;
+const FORMAT_RGB: u32 = 1;
+
 static SNIPPING: OnceLock<Option<PathBuf>> = OnceLock::new();
 static WORKER: LazyLock<Mutex<Option<Worker>>> = LazyLock::new(|| Mutex::new(None));
 
@@ -58,6 +63,7 @@ fn architecture(file: &Path) -> Result<&'static str, String> {
         machine => Err(format!("OneOCR DLL architecture 0x{machine:04X} is unsupported; use x64 or ARM64 files")),
     }
 }
+
 fn assets(app: &tauri::AppHandle) -> Result<Assets, String> {
     let custom = custom_root();
     // A complete user-supplied set wins. Never mix DLLs/models from two versions.
@@ -93,9 +99,8 @@ pub fn capability(app: &tauri::AppHandle) -> Value {
 
 struct Worker {
     child: Child,
-    stdin: ChildStdin,
+    stdin: BufWriter<ChildStdin>,
     replies: mpsc::Receiver<Result<Value, String>>,
-    root: PathBuf,
 }
 impl Drop for Worker {
     fn drop(&mut self) {
@@ -113,10 +118,10 @@ impl Worker {
             .stderr(Stdio::inherit())
             .spawn()
             .map_err(|e| format!("OneOCR worker: {e}"))?;
-        let stdin = child.stdin.take().ok_or("OneOCR worker has no stdin")?;
+        let stdin = BufWriter::with_capacity(1 << 16, child.stdin.take().ok_or("OneOCR worker has no stdin")?);
         let stdout = child.stdout.take().ok_or("OneOCR worker has no stdout")?;
         let (send, replies) = mpsc::channel();
-        let mut worker = Self { child, stdin, replies, root: assets.root.clone() };
+        let mut worker = Self { child, stdin, replies };
         std::thread::Builder::new()
             .name("oneocr-output".into())
             .spawn(move || {
@@ -134,6 +139,12 @@ impl Worker {
         if reply["ready"] != true {
             return Err("OneOCR worker did not become ready".into());
         }
+        if reply["protocol"].as_u64() != Some(u64::from(WIRE_VERSION)) {
+            return Err(
+                "OneOCR helper speaks an older protocol; rebuild Kimochi with npm run bundle (or node scripts/prepare-oneocr.mjs)."
+                    .into(),
+            );
+        }
         Ok(worker)
     }
     fn receive(&mut self, timeout: Duration) -> Result<Value, String> {
@@ -143,22 +154,64 @@ impl Worker {
         }
         Ok(value)
     }
-    fn recognize(&mut self, png: &[u8]) -> Result<Value, String> {
-        let request = json!({"png":base64::engine::general_purpose::STANDARD.encode(png)});
-        writeln!(self.stdin, "{request}")
-            .and_then(|()| self.stdin.flush())
-            .map_err(|e| format!("OneOCR worker input: {e}"))?;
+    fn recognize_raw(
+        &mut self,
+        width: u32,
+        height: u32,
+        format: u32,
+        stride: usize,
+        pixels: &[u8],
+    ) -> Result<Value, String> {
+        if !(1..=10_000).contains(&width) || !(1..=10_000).contains(&height) {
+            return Err("OneOCR capture must be between 1 and 10000 pixels on each side".into());
+        }
+        let channels = if format == FORMAT_RGB { 3usize } else { 4usize };
+        let row_bytes = width as usize * channels;
+        let byte_len = row_bytes
+            .checked_mul(height as usize)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("OneOCR image dimensions overflow")?;
+        if stride < row_bytes || pixels.len() < stride.saturating_mul(height as usize - 1).saturating_add(row_bytes) {
+            return Err("OneOCR pixel buffer is shorter than its geometry".into());
+        }
+        let mut header = [0u8; 24];
+        header[0..4].copy_from_slice(WIRE_MAGIC);
+        header[4..8].copy_from_slice(&WIRE_VERSION.to_le_bytes());
+        header[8..12].copy_from_slice(&width.to_le_bytes());
+        header[12..16].copy_from_slice(&height.to_le_bytes());
+        header[16..20].copy_from_slice(&format.to_le_bytes());
+        header[20..24].copy_from_slice(&byte_len.to_le_bytes());
+        let write = (|| -> std::io::Result<()> {
+            self.stdin.write_all(&header)?;
+            if stride == row_bytes {
+                self.stdin.write_all(&pixels[..byte_len as usize])?;
+            } else {
+                for y in 0..height as usize {
+                    let row = &pixels[y * stride..y * stride + row_bytes];
+                    self.stdin.write_all(row)?;
+                }
+            }
+            self.stdin.flush()
+        })();
+        write.map_err(|e| format!("OneOCR worker input: {e}"))?;
         let reply = self.receive(Duration::from_secs(45))?;
         reply.get("ocr").cloned().ok_or_else(|| "OneOCR worker returned no OCR result".into())
     }
 }
-pub fn recognize(app: &tauri::AppHandle, png: &[u8]) -> Result<Value, String> {
-    let assets = assets(app)?;
+
+fn recognize_raw(
+    app: &tauri::AppHandle,
+    width: u32,
+    height: u32,
+    format: u32,
+    stride: usize,
+    pixels: &[u8],
+) -> Result<Value, String> {
     let mut slot = WORKER.lock().unwrap_or_else(|p| p.into_inner());
-    if slot.as_ref().is_some_and(|worker| worker.root != assets.root) {
-        *slot = None;
-    }
+    // The running process already owns the selected DLLs and model. Resolve and
+    // validate the package only on startup, including after a failed request.
     if slot.is_none() {
+        let assets = assets(app)?;
         // Unpackaged processes cannot LoadLibrary from WindowsApps (error 5).
         // Copy only a complete matching installed package, into a versioned
         // private cache. User-supplied Windows 10 files already live outside it.
@@ -187,10 +240,42 @@ pub fn recognize(app: &tauri::AppHandle, png: &[u8]) -> Result<Value, String> {
         };
         *slot = Some(Worker::start(&assets, &runtime)?);
     }
-    let result = slot.as_mut().unwrap().recognize(png);
+    let result = slot.as_mut().unwrap().recognize_raw(width, height, format, stride, pixels);
     // A timed-out/crashed worker must never contaminate the next frame's reply.
     if result.is_err() {
         *slot = None;
     }
     result
+}
+
+/// Recognise raw RGBA8 pixels directly with zero PNG/base64 overhead.
+pub fn recognize_rgba(
+    app: &tauri::AppHandle,
+    width: u32,
+    height: u32,
+    stride: usize,
+    rgba: &[u8],
+) -> Result<Value, String> {
+    recognize_raw(app, width, height, FORMAT_RGBA, stride, rgba)
+}
+
+/// Recognise a captured frame directly from its RGBA pixels (falling back to PNG decode only
+/// when the frame holds no raw pixels).
+pub fn recognize_image(app: &tauri::AppHandle, image: &Image) -> Result<Value, String> {
+    image
+        .with_pixels(|p| recognize_rgba(app, p.width, p.height, p.stride, p.rgba))
+        .ok_or("OneOCR could not read the captured pixels")?
+}
+
+pub fn recognize_rgb(app: &tauri::AppHandle, image: &image::RgbImage) -> Result<Value, String> {
+    recognize_raw(app, image.width(), image.height(), FORMAT_RGB, image.width() as usize * 3, image.as_raw())
+}
+
+/// Recognise a PNG-encoded capture (decodes once on the host and streams raw RGBA over the pipe).
+pub fn recognize(app: &tauri::AppHandle, png: &[u8]) -> Result<Value, String> {
+    let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .map_err(|e| format!("OneOCR PNG: {e}"))?
+        .into_rgba8();
+    let (width, height) = decoded.dimensions();
+    recognize_rgba(app, width, height, width as usize * 4, decoded.as_raw())
 }

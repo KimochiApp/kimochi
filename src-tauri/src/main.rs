@@ -2591,16 +2591,20 @@ async fn ocr_frame(app: tauri::AppHandle, state: State<'_, Shared>, id: u64, eng
             image.clone()
         };
         // Encoding is outside the frame-store lock so observations can continue. Engines that
-        // read the pixels themselves don't wait for it: their copy of the frame for diagnostics
+        // read the pixels themselves don't wait for it: in verbose mode their diagnostic frame
         // (`last-ocr-frame.png`) is encoded and written beside the scan.
         // Auto OCR's watcher already read these exact pixels with this engine: that read is
         // this scan's result, and running the models again would only repeat it.
         let reused = image.observed_by(&engine);
         let pixels_only = reused.is_some()
-            || matches!(engine.as_str(), "meikiocr" | "local" | "mangaocr" | "ppocr" | "livetext" | "screenai" | "vocr");
+            || (cfg!(windows) && engine == "oneocr")
+            || matches!(
+                engine.as_str(),
+                "meikiocr" | "local" | "mangaocr" | "ppocr" | "livetext" | "screenai" | "vocr" | "googlelens"
+            );
         let png = if pixels_only { None } else { Some(image.png()?) };
         let info = image.info.clone();
-        if screenshots::Config::load(&service.settings).kept > 0 {
+        if debug_report::verbose() && screenshots::Config::load(&service.settings).kept > 0 {
             if let Ok(p) = path(&app, "last-ocr-frame.png") {
                 match &png {
                     Some(png) => {
@@ -2630,9 +2634,9 @@ async fn ocr_frame(app: tauri::AppHandle, state: State<'_, Shared>, id: u64, eng
             "ppocr" => pp_ocr::recognize(&app, &image),
             "screenai" => screen_ai::recognize(&app, &image),
             "vocr" => vocr::recognize(&app, &image),
-            "googlelens" => google_lens::recognize(&png, language),
+            "googlelens" => google_lens::recognize_image(&image, language),
             #[cfg(target_os = "windows")]
-            "oneocr" => oneocr::recognize(&app, &png),
+            "oneocr" => oneocr::recognize_image(&app, &image),
             #[cfg(target_os = "macos")]
             "livetext" => livetext::recognize(&image, language),
             _ => post_ocr(&service.settings, &png),
