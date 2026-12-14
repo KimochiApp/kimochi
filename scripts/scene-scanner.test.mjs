@@ -620,3 +620,21 @@ test('skipped and busy observer frames share one deferred pin slot', async () =>
   assert.equal(state.pins.size, 0)
   assert.deepEqual(state.releases, [2])
 })
+
+test('identical captures still settle text and advance the rolling look cost', async () => {
+  const { scanner, state, step } = harness({ screen: () => DIALOGUE, recognise: (frame) => reading(frame.lines) })
+  state.pixels = true
+  state.lookMs = 2000
+  await step()
+  assert.equal(state.recognitions, 0)
+  const window = []
+  for (const cost of [25, 30, 30, 20, 55, 60, 10, 10, 5, 25, 70, 30, 90, 45, 45, 45, 45, 45]) {
+    state.lookMs = cost
+    await step()
+    window.push(cost)
+    if (window.length > 9) window.shift()
+    assert.equal(scanner.lookCostMs, [...window].sort((a, b) => a - b)[Math.floor(window.length / 2)])
+  }
+  assert.equal(state.reads, 1)
+  assert.equal(state.recognitions, 1)
+})
