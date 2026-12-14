@@ -27,28 +27,42 @@ const applyDictionary = (dictionary: { popupType?: string; customApiUrl?: string
     yomitanApiUrl: resolveYomitanApiUrl(customApiUrl)
   }
 }
-onNativeChange((key, value) => {
-  if (key === 'superTexthooker') {
-    // Gone (removed, or another account's settings loaded without it): the defaults.
-    const stored = (value ?? {}) as Partial<Settings>
-    current = {
-      ...SETTINGS_DEFAULTS,
-      ...stored,
-      inputSource: usableInputSource(inputSourceOf(stored), systemOs()),
-      alwaysOnTop: current.alwaysOnTop,
-      dictionaryMode: current.dictionaryMode,
-      yomitanApiUrl: current.yomitanApiUrl
+// The demo imports this module before installing its native mocks. Only the Log
+// and reader settings clients need these listeners, once they start loading.
+let listening = false
+function listenForChanges(): void {
+  if (listening) return
+  listening = true
+  onNativeChange((key, value) => {
+    if (key === 'superTexthooker') {
+      // Gone (removed, or another account's settings loaded without it): the defaults.
+      const stored = (value ?? {}) as Partial<Settings>
+      current = {
+        ...SETTINGS_DEFAULTS,
+        ...stored,
+        inputSource: usableInputSource(inputSourceOf(stored), systemOs()),
+        alwaysOnTop: current.alwaysOnTop,
+        dictionaryMode: current.dictionaryMode,
+        yomitanApiUrl: current.yomitanApiUrl
+      }
+      emit()
     }
-    emit()
-  }
-  if (key === 'yomitanSettings') {
-    applyDictionary(value as { popupType?: string; customApiUrl?: string } | null | undefined)
-    emit()
-  }
-})
+    if (key === 'yomitanSettings') {
+      applyDictionary(value as { popupType?: string; customApiUrl?: string } | null | undefined)
+      emit()
+    }
+  })
+  void listen<{ label: string; pinned?: boolean }>('panel:state', (e) => {
+    if (e.payload.label === 'log' && typeof e.payload.pinned === 'boolean') {
+      current = { ...current, alwaysOnTop: e.payload.pinned }
+      emit()
+    }
+  }).catch((error) => console.error('[reader] panel subscription failed:', error))
+}
 export function loadSettings(): Promise<Settings> {
   // A reopened Settings view needs the live snapshot, not the initial load's resolved value.
   if (loaded) return Promise.resolve(current)
+  listenForChanges()
   if (!loading)
     loading = (async () => {
       const [saved, pins, dictionary] = await Promise.all([
@@ -95,10 +109,3 @@ export function onSettingsChange(fn: (s: Settings) => void): () => void {
     subs.delete(fn)
   }
 }
-
-void listen<{ label: string; pinned?: boolean }>('panel:state', (e) => {
-  if (e.payload.label === 'log' && typeof e.payload.pinned === 'boolean') {
-    current = { ...current, alwaysOnTop: e.payload.pinned }
-    emit()
-  }
-})
