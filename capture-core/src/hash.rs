@@ -61,35 +61,9 @@ pub fn dhash_rgba(pixels: &[u8], width: u32, height: u32) -> Option<String> {
         return None;
     }
 
-    let mut cells = [0.0f64; (HASH_WIDTH * HASH_HEIGHT) as usize];
-    for cy in 0..HASH_HEIGHT {
-        // Integer edges, so every source pixel belongs to exactly one cell and no
-        // cell is ever empty even for an image narrower than nine pixels.
-        let y0 = (u64::from(cy) * u64::from(height) / u64::from(HASH_HEIGHT)) as u32;
-        let y1 =
-            (((u64::from(cy) + 1) * u64::from(height)).div_ceil(u64::from(HASH_HEIGHT)) as u32).max(y0 + 1).min(height);
-        for cx in 0..HASH_WIDTH {
-            let x0 = (u64::from(cx) * u64::from(width) / u64::from(HASH_WIDTH)) as u32;
-            let x1 = (((u64::from(cx) + 1) * u64::from(width)).div_ceil(u64::from(HASH_WIDTH)) as u32)
-                .max(x0 + 1)
-                .min(width);
-            // Sum channels before weighting so even sub-level differences survive.
-            // Integer Rec. 601 avoids per-pixel floating point and rounding.
-            let mut sums = [0u64; 3];
-            for y in y0..y1 {
-                let row = y as usize * width as usize * 4;
-                let span = &pixels[row + x0 as usize * 4..row + x1 as usize * 4];
-                for p in span.as_chunks::<4>().0 {
-                    sums[0] += u64::from(p[0]);
-                    sums[1] += u64::from(p[1]);
-                    sums[2] += u64::from(p[2]);
-                }
-            }
-            let [r, g, b] = sums;
-            let count = u64::from(x1 - x0) * u64::from(y1 - y0);
-            cells[(cy * HASH_WIDTH + cx) as usize] = (299 * r + 587 * g + 114 * b) as f64 / count as f64;
-        }
-    }
+    let x_ranges = cell_ranges::<{ HASH_WIDTH as usize }>(width);
+    let y_ranges = cell_ranges::<{ HASH_HEIGHT as usize }>(height);
+    let cells = dhash_cells(pixels, width as usize, &x_ranges, &y_ranges, luma_kernel());
 
     let mut bits: u64 = 0;
     let mut n = 0;
@@ -103,6 +77,124 @@ pub fn dhash_rgba(pixels: &[u8], width: u32, height: u32) -> Option<String> {
     }
     debug_assert_eq!(n, 64);
     Some(format!("{bits:016x}"))
+}
+
+/// Integer cell edges so every source pixel belongs to at least one cell and no
+/// cell is ever empty even for an image smaller than the hash grid.
+fn cell_ranges<const N: usize>(extent: u32) -> [(u32, u32); N] {
+    let cells = N as u64;
+    let mut out = [(0u32, 0u32); N];
+    for (i, slot) in out.iter_mut().enumerate() {
+        let start = (i as u64 * u64::from(extent) / cells) as u32;
+        let end = (((i as u64 + 1) * u64::from(extent)).div_ceil(cells) as u32).max(start + 1).min(extent);
+        *slot = (start, end);
+    }
+    out
+}
+
+#[inline]
+fn sum_luma_span_scalar(span: &[u8]) -> u64 {
+    let mut r = 0u64;
+    let mut g = 0u64;
+    let mut b = 0u64;
+    for p in span.as_chunks::<4>().0 {
+        r += u64::from(p[0]);
+        g += u64::from(p[1]);
+        b += u64::from(p[2]);
+    }
+    299 * r + 587 * g + 114 * b
+}
+
+fn dhash_cells(
+    pixels: &[u8],
+    width: usize,
+    x_ranges: &[(u32, u32); HASH_WIDTH as usize],
+    y_ranges: &[(u32, u32); HASH_HEIGHT as usize],
+    sum: fn(&[u8]) -> u64,
+) -> [f64; (HASH_WIDTH * HASH_HEIGHT) as usize] {
+    let mut cells = [0.0f64; (HASH_WIDTH * HASH_HEIGHT) as usize];
+    let row_bytes = width * 4;
+    for (cy, &(y0, y1)) in y_ranges.iter().enumerate() {
+        let mut sums = [0u64; HASH_WIDTH as usize];
+        for y in y0..y1 {
+            let row = y as usize * row_bytes;
+            for (cx, &(x0, x1)) in x_ranges.iter().enumerate() {
+                sums[cx] += sum(&pixels[row + x0 as usize * 4..row + x1 as usize * 4]);
+            }
+        }
+        let rows = u64::from(y1 - y0);
+        for (cx, &(x0, x1)) in x_ranges.iter().enumerate() {
+            let count = u64::from(x1 - x0) * rows;
+            cells[cy * HASH_WIDTH as usize + cx] = sums[cx] as f64 / count as f64;
+        }
+    }
+    cells
+}
+
+// Choose once for the whole frame. Every kernel applies Rec. 601 weights
+// without rounding before averaging, including the trailing partial vector.
+fn luma_kernel() -> fn(&[u8]) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: this function pointer is only returned on AVX2 hosts.
+        return |s| unsafe { luma_avx2(s) };
+    }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        luma_neon
+    }
+    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    {
+        sum_luma_span_scalar
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn luma_avx2(span: &[u8]) -> u64 {
+    use std::arch::x86_64::*;
+    let zero = _mm256_setzero_si256();
+    let weights = _mm256_setr_epi16(299, 587, 114, 0, 299, 587, 114, 0, 299, 587, 114, 0, 299, 587, 114, 0);
+    let (vectors, tail) = span.as_chunks::<32>();
+    let mut total = sum_luma_span_scalar(tail);
+    // Each lane sums two bytes per vector. 64 * 2 * 255 fits in
+    // signed i16, and the weighted pair fits in i32.
+    for group in vectors.chunks(64) {
+        let mut sums = zero;
+        for v in group {
+            // SAFETY: each array spans exactly one unaligned vector.
+            let rgba = unsafe { _mm256_loadu_si256(v.as_ptr().cast()) };
+            let pairs = _mm256_add_epi16(_mm256_unpacklo_epi8(rgba, zero), _mm256_unpackhi_epi8(rgba, zero));
+            sums = _mm256_add_epi16(sums, pairs);
+        }
+        let mut lanes = [0u32; 8];
+        // SAFETY: the eight lanes fill exactly 32 bytes.
+        unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast(), _mm256_madd_epi16(sums, weights)) };
+        total += u64::from(lanes.iter().sum::<u32>());
+    }
+    total
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+fn luma_neon(span: &[u8]) -> u64 {
+    use std::arch::aarch64::*;
+    let (vectors, tail) = span.as_chunks::<64>();
+    let mut total = sum_luma_span_scalar(tail);
+    // At most 16384 bytes per channel in each u32 reduction.
+    for group in vectors.chunks(1024) {
+        let mut r = vdupq_n_u32(0);
+        let mut g = r;
+        let mut b = r;
+        for v in group {
+            // SAFETY: v contains exactly sixteen interleaved RGBA pixels.
+            let p = unsafe { vld4q_u8(v.as_ptr()) };
+            r = vpadalq_u16(r, vpaddlq_u8(p.0));
+            g = vpadalq_u16(g, vpaddlq_u8(p.1));
+            b = vpadalq_u16(b, vpaddlq_u8(p.2));
+        }
+        total += 299 * u64::from(vaddvq_u32(r)) + 587 * u64::from(vaddvq_u32(g)) + 114 * u64::from(vaddvq_u32(b));
+    }
+    total
 }
 
 /// Differing bits between two hashes of the same length; `None` if they differ.
@@ -161,6 +253,38 @@ mod tests {
         assert_eq!(content_fingerprint(&a), format!("{:016x}", content_key(&a)));
         assert_eq!(content_key(&a), content_key(&frame(solid(4, 2, 10))));
         assert_ne!(content_key(&a), content_key(&frame(solid(4, 2, 11))));
+    }
+
+    fn patterned(len: usize) -> Vec<u8> {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut out = Vec::with_capacity(len);
+        for _ in 0..len {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            out.push((seed & 0xff) as u8);
+        }
+        out
+    }
+
+    #[test]
+    fn luma_matches_scalar_at_vector_and_accumulator_boundaries() {
+        let sum = luma_kernel();
+        for w in [1, 3, 4, 7, 8, 9, 15, 16, 17, 511, 512, 513, 16383, 16384, 16385] {
+            let data = patterned(1 + w * 4);
+            let row = &data[1..];
+            assert_eq!(sum(row), sum_luma_span_scalar(row));
+            assert_eq!(sum(&vec![255; w * 4]), 255000 * w as u64);
+        }
+        for (w, h) in [(1, 1), (7, 5), (9, 8), (17, 13), (321, 181), (3840, 2160)] {
+            let data = patterned(w * h * 4 + 1);
+            let xs = cell_ranges(w as u32);
+            let ys = cell_ranges(h as u32);
+            assert_eq!(
+                dhash_cells(&data[1..], w, &xs, &ys, sum),
+                dhash_cells(&data[1..], w, &xs, &ys, sum_luma_span_scalar)
+            );
+        }
     }
 
     #[test]
