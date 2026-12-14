@@ -141,7 +141,8 @@ fn luma_kernel() -> fn(&[u8]) -> u64 {
     }
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     {
-        luma_neon
+        // SAFETY: this branch only compiles on targets with NEON enabled.
+        |s| unsafe { luma_neon(s) }
     }
     #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
     {
@@ -176,6 +177,7 @@ fn luma_avx2(span: &[u8]) -> u64 {
 }
 
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[target_feature(enable = "neon")]
 fn luma_neon(span: &[u8]) -> u64 {
     use std::arch::aarch64::*;
     let (vectors, tail) = span.as_chunks::<64>();

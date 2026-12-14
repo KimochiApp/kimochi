@@ -50,7 +50,8 @@ pub(crate) fn bgra_kernel<const STRAIGHT: bool>() -> RowConverter {
     }
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     {
-        bgra_neon::<STRAIGHT>
+        // SAFETY: this branch only compiles on targets with NEON enabled.
+        |s, out| unsafe { bgra_neon::<STRAIGHT>(s, out) }
     }
     #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
     {
@@ -59,6 +60,7 @@ pub(crate) fn bgra_kernel<const STRAIGHT: bool>() -> RowConverter {
 }
 
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[target_feature(enable = "neon")]
 fn bgra_neon<const STRAIGHT: bool>(src: &[u8], dst: &mut Vec<u8>) -> bool {
     use std::arch::aarch64::*;
     let (groups, tail) = src.as_chunks::<64>();
@@ -204,7 +206,8 @@ fn rgb_kernel() -> fn(&[u8], &mut Vec<u8>) {
     }
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     {
-        rgb_neon
+        // SAFETY: this branch only compiles on targets with NEON enabled.
+        |s, out| unsafe { rgb_neon(s, out) }
     }
     #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
     {
@@ -213,6 +216,7 @@ fn rgb_kernel() -> fn(&[u8], &mut Vec<u8>) {
 }
 
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[target_feature(enable = "neon")]
 fn rgb_neon(src: &[u8], dst: &mut Vec<u8>) {
     use std::arch::aarch64::*;
     let (groups, tail) = src.as_chunks::<64>();
