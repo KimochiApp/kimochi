@@ -130,7 +130,6 @@ import {
   nativeError,
   onEvent,
   openSettings,
-  sourceLiveThumbnail,
   sourceWindowState,
   startSystemPick,
   triggerAction,
@@ -678,6 +677,10 @@ const HOOK_ACTIVE = ['starting', 'downloading', 'attaching', 'hooked']
 
 // ---------------------------------------------------------------------------- live preview
 
+type PreviewReply =
+  | { unchanged: true; token: string }
+  | { unchanged?: false; url: string | null; width: number; height: number; token?: string }
+
 interface Frame {
   id: number
   url: string
@@ -717,6 +720,9 @@ function useLiveFrames(
   })
 
   useEffect(() => {
+    // Each mount starts with a full frame, even if another sidebar has read this source.
+    let lastToken: string | undefined
+    let pending = false
     let alive = true
     let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -725,9 +731,10 @@ function useLiveFrames(
       timer = setTimeout(() => void tick(), ms)
     }
     const tick = async (): Promise<void> => {
-      if (!alive) return
+      if (!alive || pending) return
       // A hidden window shows nothing; resumed by the visibility listener below.
       if (document.visibilityState !== 'visible') return
+      pending = true
       try {
         // WebView2 can keep reporting "visible" after the native window is hidden.
         // Keep a cheap wake-up check, rather than capturing an invisible preview forever.
@@ -736,11 +743,16 @@ function useLiveFrames(
           return
         }
         if (!alive) return
-        const frame = await sourceLiveThumbnail(sourceId)
+        const frame = await invoke<PreviewReply>('source_live_thumbnail', { sourceId, lastToken })
         if (!alive) return
         staleRef.current?.(null)
+        if (frame.unchanged) {
+          schedule(REFRESH_MS)
+          return
+        }
         const url = frame.url
         if (url) {
+          lastToken = frame.token
           setSize((current) => {
             const shape = keepShape(current, frame)
             lastFrames.set(sourceId, { url, size: shape })
@@ -757,6 +769,8 @@ function useLiveFrames(
         // A system-picker source that closed comes back only through the picker.
         if (pickAgain) staleRef.current?.(message)
         schedule(message.startsWith('busy:') ? BUSY_RETRY_MS : REFRESH_MS * 2)
+      } finally {
+        pending = false
       }
     }
     const onVisibility = (): void => {

@@ -810,6 +810,122 @@ impl HoverIntent {
     }
 }
 
+/// One pending notification is enough: the receiver reads the latest view.
+/// A write while it is emitting stays pending for the next pass.
+pub struct ViewStore {
+    inner: Mutex<View>,
+    changed: OnceLock<std::sync::mpsc::SyncSender<()>>,
+    cursor: OnceLock<std::thread::Thread>,
+}
+
+impl ViewStore {
+    pub fn new(view: View) -> Self {
+        Self { inner: Mutex::new(view), changed: OnceLock::new(), cursor: OnceLock::new() }
+    }
+
+    pub fn subscribe(&self) -> std::sync::mpsc::Receiver<()> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.changed.set(tx).expect("one state broadcaster");
+        rx
+    }
+
+    pub fn register_cursor(&self) {
+        self.cursor.set(std::thread::current()).expect("one cursor poll");
+    }
+
+    pub fn notify_state(&self) {
+        if let Some(tx) = self.changed.get() {
+            let _ = tx.try_send(());
+        }
+    }
+
+    pub fn lock(&self) -> std::sync::LockResult<ViewGuard<'_>> {
+        let wrap = |view| ViewGuard { view, store: self, changed: false, idle: false };
+        self.inner.lock().map(wrap).map_err(|e| std::sync::PoisonError::new(wrap(e.into_inner())))
+    }
+}
+
+/// All writers, including hotkeys and background OCR, go through this guard.
+/// Read-only locks never signal. Capture input availability before the first write.
+pub struct ViewGuard<'a> {
+    view: std::sync::MutexGuard<'a, View>,
+    store: &'a ViewStore,
+    changed: bool,
+    idle: bool,
+}
+
+impl std::ops::Deref for ViewGuard<'_> {
+    type Target = View;
+    fn deref(&self) -> &View {
+        &self.view
+    }
+}
+
+impl std::ops::DerefMut for ViewGuard<'_> {
+    fn deref_mut(&mut self) -> &mut View {
+        if !self.changed {
+            self.idle = self.view.regions.is_empty() && !self.view.dictionary;
+            self.changed = true;
+        }
+        &mut self.view
+    }
+}
+
+impl Drop for ViewGuard<'_> {
+    fn drop(&mut self) {
+        if self.changed {
+            if self.idle && (!self.view.regions.is_empty() || self.view.dictionary) {
+                if let Some(cursor) = self.store.cursor.get() {
+                    cursor.unpark();
+                }
+            }
+            self.store.notify_state();
+        }
+    }
+}
+
+#[cfg(test)]
+mod notification_tests {
+    use super::*;
+
+    #[test]
+    fn only_writes_wake_the_broadcaster_and_bursts_coalesce() {
+        let store = ViewStore::new(View::default());
+        let changes = store.subscribe();
+        assert_eq!(store.lock().unwrap().revision, 0);
+        assert!(changes.try_recv().is_err());
+        store.lock().unwrap().status = "reading".into();
+        store.lock().unwrap().revision += 1;
+        assert!(changes.try_recv().is_ok());
+        assert!(changes.try_recv().is_err());
+        store.notify_state();
+        assert!(changes.try_recv().is_ok());
+    }
+
+    #[test]
+    fn publishing_input_wakes_a_parked_cursor() {
+        for dictionary in [false, true] {
+            let store = Arc::new(ViewStore::new(View::default()));
+            let worker = store.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let poll = std::thread::spawn(move || {
+                worker.register_cursor();
+                tx.send(()).unwrap();
+                std::thread::park_timeout(Duration::from_secs(5));
+                tx.send(()).unwrap();
+            });
+            rx.recv().unwrap();
+            if dictionary {
+                store.lock().unwrap().dictionary = true;
+            } else {
+                store.lock().unwrap().regions.insert("overlay".into(), vec![Region::default()]);
+            }
+            rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            poll.join().unwrap();
+        }
+    }
+}
+
 pub struct Service {
     pub backend: Mutex<Box<dyn CaptureBackend>>,
     /// The local first-pass text observer, behind its own lock.
@@ -820,7 +936,7 @@ pub struct Service {
     pub observer: Mutex<crate::text_observer::Observers>,
     pub images: Mutex<Images>,
     pub settings: Arc<Settings>,
-    pub view: Mutex<View>,
+    pub view: ViewStore,
     /// The committed source id. Session-scoped and never persisted directly; a
     /// descriptive record is persisted instead and resolved on restart.
     pub selection: Mutex<Option<String>>,

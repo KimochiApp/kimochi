@@ -1924,9 +1924,13 @@ async fn layer_outputs(operation: String, rect: Option<Rect>) -> Reply<Value> {
 
 /// The chosen source's current pixels for the sidebar's live preview. See `sources::live_thumbnail`.
 #[tauri::command]
-async fn source_live_thumbnail(state: State<'_, Shared>, source_id: String) -> Reply<Value> {
+async fn source_live_thumbnail(
+    state: State<'_, Shared>,
+    source_id: String,
+    last_token: Option<String>,
+) -> Reply<Value> {
     let service = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || sources::live_thumbnail(&service, &source_id))
+    tauri::async_runtime::spawn_blocking(move || sources::live_thumbnail(&service, &source_id, last_token.as_deref()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -4038,7 +4042,7 @@ fn main() {
                 scanning: AtomicBool::new(false),
                 thumbnails: Mutex::new(HashMap::new()),
                 icons: Mutex::new(HashMap::new()),
-                view: Mutex::new(View {
+                view: state::ViewStore::new(View {
                     status: "Choose a source; preview before sending to OCR.".into(),
                     overlay_visible: true,
                     text_overlay_visible: true,
@@ -4743,12 +4747,39 @@ fn make_panel(app: &tauri::AppHandle, service: &Shared, window: &tauri::WebviewW
 /// Panels would otherwise poll `snapshot()` on a timer; a cheap fingerprint means the
 /// payload is only built and sent when it would actually differ.
 fn spawn_state_broadcast(handle: tauri::AppHandle, service: Shared) {
+    use tauri::Listener;
+
+    let changes = service.view.subscribe();
+    let weak = Arc::downgrade(&service);
+    handle.listen("settings:changed", move |event| {
+        #[derive(serde::Deserialize)]
+        struct Change<'a> {
+            key: &'a str,
+        }
+        if let Ok(Change { key: "ankiCropRegions" | "lastSelectedSource" }) = serde_json::from_str(event.payload()) {
+            if let Some(service) = weak.upgrade() {
+                service.view.notify_state();
+            }
+        }
+    });
+    service.view.notify_state();
     std::thread::spawn(move || {
         let mut previous = None;
         let mut status = String::new();
         let mut frontmost = None;
+        let mut checked: Option<Instant> = None;
         loop {
-            std::thread::sleep(Duration::from_millis(100));
+            // Backstop for settings writes that bypass settings:changed. No
+            // fixed debounce on the first change after a quiet interval.
+            let _ = changes.recv_timeout(Duration::from_secs(5));
+            if let Some(last) = checked {
+                if let Some(rest) = Duration::from_millis(16).checked_sub(last.elapsed()) {
+                    std::thread::sleep(rest);
+                }
+            }
+            // A single queued change during the cooldown is covered by this read.
+            let _ = changes.try_recv();
+            checked = Some(Instant::now());
             // Saving an Anki crop changes nothing in the view, only this settings entry.
             let crop = sources::current_crop_key(&service)
                 .and_then(|key| sources::anki_crop_for_key(&service, &key))
@@ -5063,7 +5094,7 @@ fn sync_capture_protection(handle: &tauri::AppHandle, service: &Shared, applied:
 fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
     std::thread::spawn(move || {
         // The reader popover publishes no regions. Wake as soon as its card appears.
-        #[cfg(target_os = "macos")]
+        service.view.register_cursor();
         let cards = {
             use tauri::Listener;
             let visible = Arc::new(AtomicBool::new(false));
@@ -5128,13 +5159,23 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
         let mut surface_origin: Option<(Rect, Instant)> = None;
         loop {
             let interval = if scanning { 8 } else { 16 };
-            // Keep the region check short: new words have no notification. Other
-            // platforms also drive mouse guards and Wayland feeds from this loop.
-            #[cfg(target_os = "macos")]
-            let interval = if !scanning && !was_down && history.is_empty() && !cards.load(Ordering::Relaxed) {
+            // Windows updates capture protection and the mouse guard here,
+            // Wayland relays modifiers, and Gamescope tracks its own free cursor.
+            #[cfg(target_os = "linux")]
+            let can_park = platform::x11_session() && !platform::gamescope::active();
+            #[cfg(not(target_os = "linux"))]
+            let can_park = cfg!(target_os = "macos");
+            let interval = if can_park
+                && !scanning
+                && !was_down
+                && history.is_empty()
+                && !cards.load(Ordering::Relaxed)
+                && !gamepad::navigating()
+                && !OVERLAY_DRAG.load(Ordering::Relaxed)
+            {
                 let v = service.view.lock().unwrap();
                 if v.regions.is_empty() && !v.dictionary {
-                    48
+                    200
                 } else {
                     interval
                 }
@@ -5229,7 +5270,7 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                 let mut v = service.view.lock().unwrap();
                 // No global pointer (Wayland): Shift cannot be read, so everything takes the
                 // mouse as it always has, the surface's own events driving lookups.
-                v.shift_gate = match &sample {
+                let open = match &sample {
                     None => true,
                     Some(s) => {
                         let over = v.regions.iter().any(|(label, rects)| {
@@ -5246,7 +5287,10 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                         gate.update(key_held(&s.modifiers), s.down, over, Instant::now())
                     }
                 };
-                v.shift_gate
+                if v.shift_gate != open {
+                    v.shift_gate = open;
+                }
+                open
             };
             #[cfg(target_os = "linux")]
             {
@@ -5355,7 +5399,9 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                         }
                         live
                     });
-                    v.interactive = interactive_anywhere;
+                    if v.interactive != interactive_anywhere {
+                        v.interactive = interactive_anywhere;
+                    }
                 }
                 was_down = down;
                 // What the overlay cannot see for itself: where the pointer is, and

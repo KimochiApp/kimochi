@@ -351,7 +351,7 @@ pub fn hover_preview(service: &Shared, source_id: &str) -> Result<Value, String>
 /// A fresh thumbnail of the chosen source for the main window's sidebar, which
 /// refreshes it every few seconds. It shares the source's running stream with scans and
 /// the hover preview, so it is a copy and a shrink rather than a capture of its own.
-pub fn live_thumbnail(service: &Shared, source_id: &str) -> Result<Value, String> {
+pub fn live_thumbnail(service: &Shared, source_id: &str, last_token: Option<&str>) -> Result<Value, String> {
     // Behind the game in Gaming Mode nobody sees the preview: skip the capture, shrink and
     // PNG encode (on the Deck they cost more than everything else Kimochi does while idle).
     #[cfg(target_os = "linux")]
@@ -362,30 +362,42 @@ pub fn live_thumbnail(service: &Shared, source_id: &str) -> Result<Value, String
     crate::platform::gnome::refresh_identity(service, source_id);
     let frame = capture_isolated(service, source_id)?;
     let (small, width, height) = downscale(&frame.pixels, frame.info.width, frame.info.height, LIVE_THUMBNAIL_EDGE);
-    live_preview(small, width, height)
+    live_preview(small, width, height, last_token)
 }
 
-/// Only the last scaled frame is retained. Compare the actual pixels and
-/// dimensions so a changed frame can never alias an old one. Always return a
-/// URL, since a newly mounted sidebar may have no previous frame.
-fn live_preview(pixels: Vec<u8>, width: u32, height: u32) -> Result<Value, String> {
+/// A token identifies one exact scaled image in this process. Compare pixels
+/// and dimensions before acknowledging it, even for two frames of the same source.
+/// A new sidebar or an evicted token always gets a complete image.
+fn live_preview(pixels: Vec<u8>, width: u32, height: u32, last_token: Option<&str>) -> Result<Value, String> {
     struct Preview {
         width: u32,
         height: u32,
         pixels: Vec<u8>,
-        response: Value,
+        token: String,
+        url: String,
+    }
+    impl Preview {
+        fn response(&self, last_token: Option<&str>) -> Value {
+            if last_token == Some(self.token.as_str()) {
+                return json!({"unchanged": true, "token": self.token});
+            }
+            json!({"url":self.url, "width":self.width, "height":self.height, "token":self.token})
+        }
     }
     static LAST: std::sync::Mutex<Option<Preview>> = std::sync::Mutex::new(None);
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     if let Some(last) = LAST.lock().unwrap().as_ref() {
         if last.width == width && last.height == height && last.pixels == pixels {
-            return Ok(last.response.clone());
+            return Ok(last.response(last_token));
         }
     }
     let png = encode_png(&pixels, width, height)?;
     let mut url = String::from("data:image/png;base64,");
     base64::engine::general_purpose::STANDARD.encode_string(png, &mut url);
-    let response = json!({"url":url,"width":width,"height":height});
-    *LAST.lock().unwrap() = Some(Preview { width, height, pixels, response: response.clone() });
+    let token = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string();
+    let preview = Preview { width, height, pixels, token, url };
+    let response = preview.response(None);
+    *LAST.lock().unwrap() = Some(preview);
     Ok(response)
 }
 
@@ -468,6 +480,8 @@ fn content_crop(source_id: &str) -> Option<Crop> {
 /// and stays whole). The scan on screen was read with the old crop and goes. Whether a crop was
 /// saved.
 pub fn adopt_content_crop(service: &Service, source_id: &str) -> bool {
+    // Even an already decided crop can have a different full-screen Anki key.
+    service.view.notify_state();
     if service.selection.lock().unwrap().as_deref() != Some(source_id) {
         return false;
     }
@@ -608,6 +622,7 @@ fn commit_with_key_inner(
             view.revision += 1;
         }
     }
+    service.view.notify_state();
     #[cfg(target_os = "linux")]
     platform::gnome::refresh_identity(service, &source.id);
     Ok(json!({ "sourceId": source.id, "crop": crop, "key": key }))
@@ -633,6 +648,7 @@ pub fn commit_anki(service: &Shared, source_id: &str, crop: Option<Crop>) -> Res
     };
     // Literal segments: an application name may contain a dot.
     service.settings.set_many(&[(&["ankiCropRegions", key.as_str()], value)])?;
+    service.view.notify_state();
     Ok(json!({ "sourceId": source.id, "crop": crop, "key": key }))
 }
 
@@ -1053,10 +1069,19 @@ mod tests {
 
     #[test]
     fn live_preview_reuses_only_identical_images() {
-        let frame = live_preview(solid(4, 3, 42), 4, 3).unwrap();
-        assert_eq!(frame, live_preview(solid(4, 3, 42), 4, 3).unwrap());
-        assert_ne!(frame["url"], live_preview(solid(4, 3, 43), 4, 3).unwrap()["url"]);
-        assert_ne!(frame["url"], live_preview(solid(4, 3, 42), 3, 4).unwrap()["url"]);
+        let frame = live_preview(solid(4, 3, 42), 4, 3, None).unwrap();
+        let token = frame["token"].as_str();
+        assert!(token.is_some());
+        let same = live_preview(solid(4, 3, 42), 4, 3, token).unwrap();
+        assert_eq!(same, json!({"unchanged":true,"token":token}));
+        assert!(same.to_string().len() < 100);
+        assert_eq!(frame, live_preview(solid(4, 3, 42), 4, 3, None).unwrap());
+        assert_eq!(frame, live_preview(solid(4, 3, 42), 4, 3, Some("stale")).unwrap());
+        assert_ne!(frame["url"], live_preview(solid(4, 3, 42), 3, 4, token).unwrap()["url"]);
+        let next = live_preview(solid(4, 3, 43), 4, 3, token).unwrap();
+        assert_ne!(frame["token"], next["token"]);
+        assert_ne!(frame["url"], next["url"]);
+        assert_eq!(frame["url"], live_preview(solid(4, 3, 42), 4, 3, token).unwrap()["url"]);
     }
 
     #[test]

@@ -569,18 +569,10 @@ pub fn picker_sources_with_spaces(
         for entry in list.iter() {
             let number =
                 |key: &NSString| -> Option<u32> { entry.objectForKey(key).map(|v| msg_send![&*v, unsignedIntValue]) };
-            let Some(pid) = number(ns_string!("kCGWindowOwnerPID")) else {
-                continue;
-            };
-            let Some(id) = number(ns_string!("kCGWindowNumber")) else {
-                continue;
-            };
             let layer = number(ns_string!("kCGWindowLayer")).unwrap_or(1);
-            let Some(dict) = entry.objectForKey(ns_string!("kCGWindowBounds")) else {
-                continue;
-            };
-            let mut b = Bounds { origin: Point { x: 0., y: 0. }, size: Size { width: 0., height: 0. } };
-            if !CGRectMakeWithDictionaryRepresentation(Retained::as_ptr(&dict).cast(), &mut b) {
+            // Most entries are system surfaces or untitled helpers. Skip
+            // them before decoding bounds and fetching more owner metadata.
+            if layer != 0 {
                 continue;
             }
             let string = |key: &NSString| -> Option<String> {
@@ -590,6 +582,19 @@ pub fn picker_sources_with_spaces(
             // Empty-title windows are overwhelmingly framework helper surfaces, not app
             // documents. They remain capturable by ID, but do not belong in the picker.
             let Some(name) = name else { continue };
+            let Some(pid) = number(ns_string!("kCGWindowOwnerPID")) else {
+                continue;
+            };
+            let Some(id) = number(ns_string!("kCGWindowNumber")) else {
+                continue;
+            };
+            let Some(dict) = entry.objectForKey(ns_string!("kCGWindowBounds")) else {
+                continue;
+            };
+            let mut b = Bounds { origin: Point { x: 0., y: 0. }, size: Size { width: 0., height: 0. } };
+            if !CGRectMakeWithDictionaryRepresentation(Retained::as_ptr(&dict).cast(), &mut b) {
+                continue;
+            }
             if !picker_window_eligible(layer, pid, own, b.size.width, b.size.height, &name) {
                 continue;
             }

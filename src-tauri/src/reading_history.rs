@@ -142,16 +142,12 @@ pub struct HistoryLine {
     pub skipped: bool,
 }
 
-/// Characters read, the way the Japanese reading trackers count them (GameSentenceMiner,
-/// exSTATic, Rubi): every character but punctuation, symbols, spaces and line breaks, by code
-/// point. The same rule as `countChars` (frontend/texthooker/core/charCount.ts), which the Log's
-/// footer counts with. `text` itself is kept, so a different count can always be re-run.
-#[inline]
-fn is_read_char(c: char) -> bool {
-    if c.is_ascii() {
-        return c.is_ascii_alphanumeric();
+// A byte per common code point keeps the inner loop to a single lookup.
+// 0 excludes it, 1 counts it, 2 asks the original Unicode regex.
+const fn category(cp: u32) -> u8 {
+    if cp < 128 {
+        return (cp as u8).is_ascii_alphanumeric() as u8;
     }
-    let cp = c as u32;
     // Fast paths for Japanese/CJK text (verified against `[\p{P}\p{S}\p{Z}\p{Cc}]` across all
     // Unicode scalar values in unit tests): CJK ideographs, Hiragana/Katakana letters, fullwidth
     // alphanumerics, and halfwidth Katakana.
@@ -171,7 +167,7 @@ fn is_read_char(c: char) -> bool {
             | 0xFF41..=0xFF5A
             | 0xFF66..=0xFF9F
     ) {
-        return true;
+        return 1;
     }
     // Common CJK/Japanese punctuation, whitespace and symbols.
     if matches!(
@@ -179,6 +175,8 @@ fn is_read_char(c: char) -> bool {
         0x2000..=0x200A
             | 0x2010..=0x2027
             | 0x2030..=0x205E
+            | 0x25A0..=0x25FF
+            | 0x2669..=0x266F
             | 0x3000..=0x3004
             | 0x3008..=0x301F
             | 0x3030
@@ -188,10 +186,20 @@ fn is_read_char(c: char) -> bool {
             | 0xFF3B..=0xFF40
             | 0xFF5B..=0xFF65
     ) {
-        return false;
+        return 0;
     }
-    is_read_char_slow(c)
+    2
 }
+
+static CATEGORIES: [u8; 65536] = {
+    let mut table = [0; 65536];
+    let mut i = 0;
+    while i < table.len() {
+        table[i] = category(i as u32);
+        i += 1;
+    }
+    table
+};
 
 #[cold]
 fn is_read_char_slow(c: char) -> bool {
@@ -201,8 +209,31 @@ fn is_read_char_slow(c: char) -> bool {
     !NOT_READ.is_match(c.encode_utf8(&mut buf))
 }
 
+/// Characters read, the way the Japanese reading trackers count them (GameSentenceMiner,
+/// exSTATic, Rubi): every character but punctuation, symbols, spaces and line breaks, by code
+/// point. The same rule as `countChars` (frontend/texthooker/core/charCount.ts), which the Log's
+/// footer counts with. `text` itself is kept, so a different count can always be re-run.
 pub fn count_chars(text: &str) -> usize {
-    text.chars().filter(|&c| is_read_char(c)).count()
+    let mut count = 0;
+    let mut bytes = text.as_bytes();
+    while let Some(&lead) = bytes.first() {
+        // The input is valid UTF-8. Decode just the common one- and three-byte
+        // cases here, keeping the regex as the authority for everything else.
+        if lead.is_ascii() {
+            count += CATEGORIES[lead as usize] as usize;
+            bytes = &bytes[1..];
+        } else if (0xe0..=0xef).contains(&lead) {
+            let cp = ((lead as u16 & 15) << 12) | ((bytes[1] as u16 & 63) << 6) | (bytes[2] as u16 & 63);
+            let n = CATEGORIES[cp as usize];
+            count += if n == 2 { is_read_char_slow(char::from_u32(cp.into()).unwrap()) as usize } else { n as usize };
+            bytes = &bytes[3..];
+        } else {
+            let c = text[text.len() - bytes.len()..].chars().next().unwrap();
+            count += is_read_char_slow(c) as usize;
+            bytes = &bytes[c.len_utf8()..];
+        }
+    }
+    count
 }
 
 fn now_ms() -> u64 {
@@ -558,17 +589,38 @@ fn session_names(dir: &Path) -> HashMap<String, String> {
 /// The events folded into the lines read, oldest first. Later events about a line win, except
 /// that it keeps the time it was first read.
 pub fn fold(events: Vec<Event>, names: &HashMap<String, String>) -> Vec<HistoryLine> {
-    let cap = events.len();
-    let mut order: Vec<String> = Vec::with_capacity(cap);
-    let mut lines: HashMap<String, HistoryLine> = HashMap::with_capacity(cap);
-    for event in events {
+    // Index only UIDs. Slots keep the first insertion order for equal timestamps,
+    // including a UID that was removed and then added again.
+    let mut indices = HashMap::<&str, usize>::with_capacity(events.len());
+    let mut winners: Vec<Option<(usize, u64)>> = Vec::with_capacity(events.len());
+    for (i, event) in events.iter().enumerate() {
         if event.op == "delete" {
-            lines.remove(&event.uid);
+            if let Some(&slot) = indices.get(event.uid.as_str()) {
+                winners[slot] = None;
+            }
             continue;
         }
-        let (Some(text), Some(ts)) = (event.text, event.ts) else { continue };
-        let line = HistoryLine {
-            uid: event.uid.clone(),
+        let (Some(_), Some(mut ts)) = (&event.text, event.ts) else { continue };
+        let slot = *indices.entry(&event.uid).or_insert_with(|| {
+            winners.push(None);
+            winners.len() - 1
+        });
+        if let Some((old, first)) = winners[slot] {
+            if event.backfilled && !events[old].backfilled {
+                continue;
+            }
+            ts = ts.min(first);
+        }
+        winners[slot] = Some((i, ts));
+    }
+    drop(indices);
+    let mut events = events;
+    let mut out = Vec::with_capacity(winners.iter().flatten().count());
+    for (i, ts) in winners.into_iter().flatten() {
+        let event = std::mem::take(&mut events[i]);
+        let text = event.text.expect("winning event has text");
+        let mut line = HistoryLine {
+            uid: event.uid,
             ts,
             tz: event.tz.unwrap_or(0),
             chars: count_chars(&text),
@@ -584,30 +636,13 @@ pub fn fold(events: Vec<Event>, names: &HashMap<String, String>) -> Vec<HistoryL
             read_ms: 0,
             skipped: false,
         };
-        match lines.get_mut(&event.uid) {
-            Some(existing) => {
-                let first_read = existing.ts.min(line.ts);
-                let backfilled = existing.backfilled && line.backfilled;
-                // A live record knows more than the backfill's copy (its source and language).
-                if event.backfilled && !existing.backfilled {
-                    continue;
-                }
-                *existing = HistoryLine { ts: first_read, backfilled, ..line };
-            }
-            None => {
-                order.push(event.uid.clone());
-                lines.insert(event.uid, line);
-            }
-        }
-    }
-    let mut out: Vec<HistoryLine> = order.into_iter().filter_map(|uid| lines.remove(&uid)).collect();
-    for line in &mut out {
         if let Some(name) = names.get(&line.session) {
             line.session_name = name.clone();
         }
         if line.session_name.is_empty() {
             line.session_name = "Untitled".into();
         }
+        out.push(line);
     }
     out.sort_by_key(|line| line.ts);
     out
@@ -1481,6 +1516,24 @@ mod tests {
     }
 
     #[test]
+    fn folding_preserves_ties_and_resets_the_timestamp_after_deletion() {
+        let events = vec![
+            add("a", 1, "deleted"),
+            Event { backfilled: true, ..add("b", 3, "old") },
+            Event { op: "delete".into(), uid: "a".into(), ..Default::default() },
+            add("a", 3, "live"),
+            Event { backfilled: true, ..add("a", 2, "ignore this older backfill") },
+            Event { op: "edit".into(), ..add("b", 4, "new") },
+            Event { op: "entry".into(), uid: "b".into(), ts: Some(2), ..Default::default() },
+        ];
+        let result = fold(events, &HashMap::new());
+        assert_eq!(
+            result.iter().map(|l| (l.text.as_str(), l.ts, l.backfilled)).collect::<Vec<_>>(),
+            [("live", 3, false), ("new", 3, false)]
+        );
+    }
+
+    #[test]
     fn pace_matches_sorting_after_old_samples_expire() {
         let mut pace = Pace::default();
         let mut samples = Vec::new();
@@ -1512,7 +1565,7 @@ mod tests {
     #[test]
     fn character_fast_paths_match_unicode_categories() {
         for c in (0..=0x10ffff).filter_map(char::from_u32) {
-            assert_eq!(is_read_char(c), is_read_char_slow(c), "{c:?}");
+            assert_eq!(count_chars(c.encode_utf8(&mut [0; 4])), usize::from(is_read_char_slow(c)), "{c:?}");
         }
     }
 
