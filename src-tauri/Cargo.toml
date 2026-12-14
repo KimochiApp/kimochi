@@ -37,6 +37,8 @@ reqwest = { version = "0.12", features = ["blocking", "gzip", "json", "multipart
 base64 = "0.22"
 # Verifies downloaded OCR models (model_store.rs). Already in the lock file via Tauri.
 sha2 = "0.10"
+# Hardware-accelerated SHA-256 for verified dictionary trees (also used by rustls).
+ring = "0.17"
 # Unpacks the downloaded dictionary-engine releases (extension_store.rs): raw deflate and the zip
 # CRC. Both already in the lock file (through png and image).
 flate2 = "1.1"

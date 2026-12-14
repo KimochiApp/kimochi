@@ -664,27 +664,96 @@ const EXTENSION_HOST_WINDOWS: &[&str] = &[OVERLAY, panels::MAIN, "dictionary", P
 /// The overlay calls this with `repair` from its startup mirror check, which reloads into the
 /// effective engine (possibly none) whatever the setting says.
 #[tauri::command]
-fn dictionary_engine_apply(app: tauri::AppHandle, state: State<Shared>, repair: Option<bool>) -> Reply<()> {
-    let selected = extensions::selected_engine(&state.settings);
-    // `none` is the Yomitan API, which has no files to be missing.
-    if !repair.unwrap_or(false) && selected != extensions::NONE && !extension_store::is_ready(&selected) {
-        return Err(format!("invalid: {selected} is not downloaded"));
-    }
-    reload_engine_windows(&app, &state, &extensions::dictionary_engine(&state.settings))
+async fn dictionary_engine_apply(app: tauri::AppHandle, repair: Option<bool>) -> Reply<()> {
+    panels::on_main_turn(&app, move |app, turn| {
+        let state = app.state::<Shared>();
+        let selected = extensions::selected_engine(&state.settings);
+        // `none` is the Yomitan API, which has no files to be missing.
+        if !repair.unwrap_or(false) && selected != extensions::NONE && !extension_store::is_ready(&selected) {
+            return Err(format!("invalid: {selected} is not downloaded"));
+        }
+        reload_engine_windows(turn, app, &state, &extensions::dictionary_engine(&state.settings))
+    })
+    .await
 }
 
 /// The engine the windows were last built or reloaded for, so a download finishing (or one
 /// being removed) that changes the effective engine moves them once, and only then.
 static APPLIED_ENGINE: Mutex<Option<String>> = Mutex::new(None);
 
-/// Reloads the extension-hosting windows into `engine` (see `dictionary_engine_apply`).
-fn reload_engine_windows(app: &tauri::AppHandle, state: &Shared, engine: &str) -> Reply<()> {
-    *APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()) = Some(engine.to_string());
+fn needs_popup_host(engine: &str, exists: bool) -> bool {
+    !exists && extension_store::APP_ORIGIN_ENGINES.contains(&engine)
+}
+
+/// Builds the hidden `popup-host` WebView window when a Yomitan-hosted engine needs it.
+/// Takes `&panels::MainTurn` so window creation never runs inside a synchronous command or event
+/// callback (preventing WebView2 deadlocks on Windows). Returns `Ok(true)` if newly built,
+/// `Ok(false)` if it already existed.
+fn ensure_popup_host(
+    _turn: &panels::MainTurn,
+    app: &tauri::AppHandle,
+    service: &Shared,
+    engine: &str,
+) -> std::result::Result<bool, Box<dyn std::error::Error>> {
+    if !needs_popup_host(engine, app.get_webview_window(POPUP_HOST).is_some()) {
+        return Ok(false);
+    }
+    let store = &service.settings;
+    let script = |asset| extensions::init_script(app, POPUP_HOST, asset).map_err(std::io::Error::other);
+    let shim = script("/spike/panel-shim.js")?.unwrap_or_default();
+    let ext_host = script(extensions::EXT_HOST)?;
+    let window_builder =
+        tauri::WebviewWindowBuilder::new(app, POPUP_HOST, tauri::WebviewUrl::App("ui/popup-host.html".into()))
+            .title("Dictionary")
+            // Hidden between pop-ups, and the Log's Yomitan frontend calls into it all the while
+            // (`popupFactoryHide`, `…ShowContent`) over a cross-frame port that gives up after 3 s
+            // without an acknowledgement. WebKit's default suspends a hidden view (macOS 14+), so
+            // after a pause every call timed out and Log lookups stopped (#97).
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+            .decorations(false)
+            .transparent(true)
+            .accept_first_mouse(true)
+            .resizable(false)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .visible(false)
+            .inner_size(400., 250.)
+            .initialization_script_for_all_frames(platform::platform_prelude())
+            .initialization_script_for_all_frames(panels::label_prelude(POPUP_HOST, engine) + &shim);
+    let window_builder = match ext_host {
+        Some(script) => window_builder.initialization_script_for_all_frames(script),
+        None => window_builder,
+    };
+    #[cfg(target_os = "linux")]
+    let window_builder = window_builder.focusable(platform::wayland_overlay_unavailable());
+    let window = window_builder.build()?;
+    boot::mark("popup-host-built");
+    let _ = window.set_content_protected(settings::exclude_from_capture(store));
+    // The dictionary is hovered and clicked while the reader stays in their
+    // game; a panel is what lets it be used without activating this app.
+    make_panel(app, service, &window);
+    Ok(true)
+}
+
+/// Create the host before reloading its clients. On a later switch keep the window
+/// and reload it as before, so no destroy/recreate race can lose the Log's frame band.
+fn reload_engine_windows(turn: &panels::MainTurn, app: &tauri::AppHandle, state: &Shared, engine: &str) -> Reply<()> {
+    let previous = extension_store::app_origin_engine();
     extension_store::set_app_origin_engine(engine);
+    let created = ensure_popup_host(turn, app, state, engine).map_err(|error| {
+        extension_store::set_app_origin_engine(previous);
+        format!("native: could not build popup host: {error}")
+    })?;
+    *APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()) = Some(engine.to_string());
     let engine = engine.to_string();
     let mut reloaded = Vec::new();
     let mut failed = Vec::new();
     for label in EXTENSION_HOST_WINDOWS {
+        if *label == POPUP_HOST && created {
+            continue;
+        }
         let Some(window) = app.get_webview_window(label) else {
             continue;
         };
@@ -773,18 +842,22 @@ pub(crate) fn follow_dictionary_setting(app: &tauri::AppHandle) {
 /// host. A download the user started from Settings or onboarding for a different engine changes
 /// nothing here: those pages save the choice and apply it themselves once it is ready.
 fn follow_effective_engine(app: &tauri::AppHandle) {
-    let Some(state) = app.try_state::<Shared>() else { return };
-    let engine = extensions::dictionary_engine(&state.settings);
-    let applied = APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    if applied.as_deref() == Some(engine.as_str()) {
-        return;
-    }
-    if let Some(overlay) = app.get_webview_window(OVERLAY) {
-        let key = serde_json::to_string(&engine).unwrap_or_default();
-        let _ = overlay.eval(format!("try{{localStorage.setItem('kimochi.dictionaryEngine',{key})}}catch(e){{}}"));
-    }
-    record(app, &state, json!({ "check": "dictionary-engine-follow", "from": applied, "engine": engine }));
-    let _ = reload_engine_windows(app, &state, &engine);
+    panels::later(app, |app, turn| {
+        let Some(state) = app.try_state::<Shared>() else { return };
+        let engine = extensions::dictionary_engine(&state.settings);
+        let applied = APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if applied.as_deref() == Some(engine.as_str()) {
+            return;
+        }
+        if let Some(overlay) = app.get_webview_window(OVERLAY) {
+            let key = serde_json::to_string(&engine).unwrap_or_default();
+            let _ = overlay.eval(format!("try{{localStorage.setItem('kimochi.dictionaryEngine',{key})}}catch(e){{}}"));
+        }
+        record(app, &state, json!({ "check": "dictionary-engine-follow", "from": applied, "engine": engine }));
+        if let Err(error) = reload_engine_windows(turn, app, &state, &engine) {
+            record(app, &state, json!({"check":"dictionary-engine-reload-failed", "engine":engine, "error":error}));
+        }
+    });
 }
 
 /// A background update finished and the engine now serves its new release: when the windows run
@@ -792,17 +865,22 @@ fn follow_effective_engine(app: &tauri::AppHandle) {
 /// origin's storage, which the reload keeps). Until then they ran the earlier release throughout,
 /// so no window ever mixes the two.
 fn follow_engine_update(app: &tauri::AppHandle, id: &str) {
-    let Some(state) = app.try_state::<Shared>() else { return };
-    let engine = extensions::dictionary_engine(&state.settings);
-    let applied = APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    record(
-        app,
-        &state,
-        json!({ "check": "dictionary-engine-updated", "engine": id, "effective": engine, "applied": applied }),
-    );
-    if engine == id && applied.as_deref() == Some(id) {
-        let _ = reload_engine_windows(app, &state, &engine);
-    }
+    let id = id.to_owned();
+    panels::later(app, move |app, turn| {
+        let Some(state) = app.try_state::<Shared>() else { return };
+        let engine = extensions::dictionary_engine(&state.settings);
+        let applied = APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        record(
+            app,
+            &state,
+            json!({ "check": "dictionary-engine-updated", "engine": id, "effective": engine, "applied": applied }),
+        );
+        if engine == id && applied.as_deref() == Some(id.as_str()) {
+            if let Err(error) = reload_engine_windows(turn, app, &state, &engine) {
+                record(app, &state, json!({"check":"dictionary-engine-reload-failed", "engine":engine, "error":error}));
+            }
+        }
+    });
 }
 
 /// The dictionary engine as the windows should run it: `selected` (the setting's host engine),
@@ -4240,7 +4318,7 @@ fn main() {
 /// other windows, in the order they were always built, then the menu, tray, shortcuts and
 /// watchers. Runs once, in a main-thread turn of its own.
 fn finish_setup(
-    _turn: &panels::MainTurn,
+    turn: &panels::MainTurn,
     app: &tauri::AppHandle,
     service: &Shared,
     store: &Arc<Settings>,
@@ -4363,52 +4441,8 @@ fn finish_setup(
     // one must not take the keyboard out of their game. See `platform::make_panel`.
     make_panel(&handle, &service, &overlay);
 
-    // The dictionary popup's own window. Small, borderless and always on top,
-    // so the original popup renders as a floating native window instead of an
-    // iframe clipped to whichever panel happened to own the scanned text.
-    //
-    // It is a real window and takes the mouse normally — there is no invisible
-    // surface over the desktop to get wrong. It never takes focus on its own:
-    // the reader is pointing at a word in another window.
-    {
-        let script = |asset| extensions::init_script(&handle, POPUP_HOST, asset).map_err(std::io::Error::other);
-        let shim = script("/spike/panel-shim.js")?.unwrap_or_default();
-        let ext_host = script(extensions::EXT_HOST)?;
-        let window_builder =
-            tauri::WebviewWindowBuilder::new(app, POPUP_HOST, tauri::WebviewUrl::App("ui/popup-host.html".into()))
-                .title("Dictionary")
-                // Hidden between pop-ups, and the Log's Yomitan frontend calls into it all the while
-                // (`popupFactoryHide`, `…ShowContent`) over a cross-frame port that gives up after 3 s
-                // without an acknowledgement. WebKit's default suspends a hidden view (macOS 14+), so
-                // after a pause every call timed out and Log lookups stopped (#97).
-                .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-                .decorations(false)
-                .transparent(true)
-                .accept_first_mouse(true)
-                .resizable(false)
-                .shadow(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .focused(false)
-                .visible(false)
-                .inner_size(400., 250.)
-                .initialization_script_for_all_frames(platform::platform_prelude())
-                .initialization_script_for_all_frames(
-                    panels::label_prelude(POPUP_HOST, &extensions::dictionary_engine(&store)) + &shim,
-                );
-        let window_builder = match ext_host {
-            Some(script) => window_builder.initialization_script_for_all_frames(script),
-            None => window_builder,
-        };
-        #[cfg(target_os = "linux")]
-        let window_builder = window_builder.focusable(platform::wayland_overlay_unavailable());
-        let window = window_builder.build()?;
-        boot::mark("popup-host-built");
-        let _ = window.set_content_protected(settings::exclude_from_capture(&store));
-        // The dictionary is hovered and clicked while the reader stays in their
-        // game; a panel is what lets it be used without activating this app.
-        make_panel(&handle, &service, &window);
-    }
+    // Only the Log's Yomitan frontend needs a separate native popup window.
+    ensure_popup_host(turn, app, &service, &extensions::dictionary_engine(&store))?;
 
     // The active extension engine's hidden window (DICTIONARY_ENGINES.md §5.4), where
     // its background and offscreen documents keep first-party, persistent storage.
@@ -5781,6 +5815,20 @@ fn request_accessibility() -> Reply<bool> {
 #[cfg(test)]
 mod tests {
     use serde_json::{json, Value};
+
+    #[test]
+    fn popup_host_follows_the_effective_engine_at_boot_and_on_switch() {
+        for engine in ["hachidori", "tenten", "custom-api", extensions::NONE] {
+            assert!(!needs_popup_host(engine, false));
+        }
+        for engine in ["yomitan", "owotan"] {
+            let pending = extensions::effective(engine, |_| false);
+            let installed = extensions::effective(engine, |_| true);
+            assert!(!needs_popup_host(&pending, false));
+            assert!(needs_popup_host(&installed, false));
+            assert!(!needs_popup_host(&installed, true));
+        }
+    }
 
     #[test]
     fn the_pop_up_engine_is_written_whole_or_dotted() {

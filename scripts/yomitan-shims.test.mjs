@@ -93,6 +93,35 @@ test('storage.local persists through storage_save and reports Chrome-shaped chan
   assert.equal(top.saved.length, 2, 'session storage is never persisted')
 })
 
+test('a failed batch rolls back before the next local save, retaining later writes', async () => {
+  const { top } = overlay()
+  const local = top.chrome.storage.local
+  await Promise.all([local.set({ a: 1 }), local.set({ a: 2 })])
+  assert.equal(top.saved.length, 1)
+  assert.equal(top.saved[0].a, 2)
+
+  const save = top.__TAURI__.core.invoke
+  let rejectSave
+  const saving = new Promise((started) => {
+    top.__TAURI__.core.invoke = () =>
+      new Promise((_, reject) => {
+        rejectSave = reject
+        started()
+      })
+  })
+  const batch = Promise.allSettled([local.set({ a: 3 }), local.remove('a')])
+  await saving
+  const next = local.set({ b: 4 })
+  top.__TAURI__.core.invoke = save
+  rejectSave(Error('storage unavailable'))
+  assert.deepEqual(
+    (await batch).map((r) => r.status),
+    ['rejected', 'rejected']
+  )
+  await next
+  assert.deepEqual({ ...top.saved.at(-1) }, { a: 2, b: 4 })
+})
+
 test('callback forms set chrome.runtime.lastError only for the callback', async () => {
   const { top } = overlay()
   const seen = await vm.runInContext(

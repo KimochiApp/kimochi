@@ -53,18 +53,18 @@ use crate::model_store::{
     self, percent, remove_dir, sha256_file, Fetch, HttpFetch, ModelFile, Phase, Progress, Stop, CANCEL, PAUSE,
     PROGRESS_INTERVAL, RUN,
 };
+use ring::digest::{digest, SHA256};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU8, Ordering},
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, OnceLock, RwLock,
     },
     time::{Duration, Instant},
 };
@@ -414,7 +414,18 @@ pub(crate) fn entry_data(zip: &[u8], entry: &ZipEntry) -> Result<Vec<u8>, String
 }
 
 fn hex(digest: impl AsRef<[u8]>) -> String {
-    digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    const LUT: &[u8; 16] = b"0123456789abcdef";
+    let bytes = digest.as_ref();
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(LUT[(b >> 4) as usize] as char);
+        out.push(LUT[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    hex(digest(&SHA256, bytes))
 }
 
 /// Differences between two hash maps, as `compareHashes` words them; empty when equal.
@@ -452,8 +463,11 @@ pub fn unpack(
         format!("{}/", safe_entry_path(strip_prefix).map_err(failed)?)
     };
     let root = staging.to_path_buf();
-    let mut actual = BTreeMap::new();
-    for entry in zip_entries(zip).map_err(failed)? {
+    let entries = zip_entries(zip).map_err(failed)?;
+    let mut dirs = HashSet::new();
+    let mut seen_files = HashSet::with_capacity(entries.len());
+    let mut files: Vec<(String, PathBuf, ZipEntry)> = Vec::with_capacity(entries.len());
+    for entry in entries {
         match control.load(Ordering::SeqCst) {
             PAUSE => return Err(Stop::Paused),
             CANCEL => return Err(Stop::Cancelled),
@@ -477,22 +491,77 @@ pub fn unpack(
         if !target.starts_with(&root) || target == root {
             return Err(Stop::Failed(format!("Zip entry escapes the target: {name}")));
         }
-        let io = |what: &str, e: io::Error| Stop::Failed(format!("could not {what} {name}: {e}"));
         if entry.directory {
-            fs::create_dir_all(&target).map_err(|e| io("create", e))?;
+            dirs.insert(target);
             continue;
         }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| io("create", e))?;
+        if !seen_files.insert(name.clone()) {
+            return Err(Stop::Failed(format!("could not write {name}: duplicate zip entry")));
         }
-        let data = entry_data(zip, &entry).map_err(failed)?;
-        // `create_new`: a second entry with the same name would otherwise replace the first.
-        let mut out = File::options().write(true).create_new(true).open(&target).map_err(|e| io("write", e))?;
-        out.write_all(&data).map_err(|e| io("write", e))?;
-        // This is disposable staging data. Only publish the tree after the whole pin
-        // matches. Reads verify the bytes again before caching them.
-        actual.insert(name, hex(Sha256::digest(&data)));
+        if let Some(parent) = target.parent() {
+            if parent != root {
+                dirs.insert(parent.to_path_buf());
+            }
+        }
+        files.push((name, target, entry));
     }
+    // Pre-create every unique directory once before workers write files.
+    for dir in dirs {
+        match control.load(Ordering::SeqCst) {
+            PAUSE => return Err(Stop::Paused),
+            CANCEL => return Err(Stop::Cancelled),
+            _ => {}
+        }
+        fs::create_dir_all(&dir).map_err(|e| Stop::Failed(format!("could not create {}: {e}", dir.display())))?;
+    }
+    // Distribute the largest modules first. Each worker borrows the same verified zip,
+    // writes only its own create-new files and returns its own list of digests.
+    files.sort_unstable_by_key(|item| std::cmp::Reverse(item.2.size));
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4).min(files.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let aborted = AtomicBool::new(false);
+    let worker = || -> Result<Vec<_>, Stop> {
+        let mut verified = Vec::new();
+        while !aborted.load(Ordering::Relaxed) {
+            match control.load(Ordering::SeqCst) {
+                PAUSE => return Err(Stop::Paused),
+                CANCEL => return Err(Stop::Cancelled),
+                _ => {}
+            }
+            let Some((name, target, entry)) = files.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
+            let data = entry_data(zip, entry).map_err(failed)?;
+            File::options()
+                .write(true)
+                .create_new(true)
+                .open(target)
+                // Catch delayed write errors before the verified tree replaces the old one.
+                .and_then(|mut out| {
+                    out.write_all(&data)?;
+                    out.sync_all()
+                })
+                .map_err(|e| Stop::Failed(format!("could not write {name}: {e}")))?;
+            verified.push((name.clone(), sha256(&data)));
+        }
+        Ok(verified)
+    };
+    let run = || {
+        let result = worker();
+        if result.is_err() {
+            aborted.store(true, Ordering::Relaxed);
+        }
+        result
+    };
+    let actual = std::thread::scope(|scope| {
+        // Use the download worker too. If a helper cannot start, the others take its work.
+        let handles: Vec<_> =
+            (1..workers).filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, run).ok()).collect();
+        let mut actual = BTreeMap::new();
+        actual.extend(run()?);
+        for handle in handles {
+            actual.extend(handle.join().map_err(|_| Stop::Failed("unpack worker panicked".into()))??);
+        }
+        Ok::<_, Stop>(actual)
+    })?;
     let problems = compare_hashes(expected, &actual);
     if problems.is_empty() {
         Ok(())
@@ -725,7 +794,7 @@ pub struct ExtensionStore {
     /// The version each engine is served from this session. Chosen the first time it is asked
     /// for, and changed only by a finished update ([`Self::activate`]), so a window that loaded
     /// one release never fetches files of another.
-    active: Mutex<HashMap<String, String>>,
+    active: RwLock<HashMap<String, String>>,
     /// `updates.json`.
     updates: Mutex<BTreeMap<String, UpdateRecord>>,
     /// Updates waiting their turn: one runs at a time, the selected engine's first.
@@ -760,7 +829,7 @@ impl ExtensionStore {
             switch: OnceLock::new(),
             closing: AtomicBool::new(false),
             cleanup: OnceLock::new(),
-            active: Mutex::new(HashMap::new()),
+            active: RwLock::new(HashMap::new()),
             updates: Mutex::new(updates),
             queue: Mutex::new(Default::default()),
             updating: Mutex::new(None),
@@ -827,7 +896,7 @@ impl ExtensionStore {
                 engine.previous().iter().find(|r| r.version == version).map(|r| (r.version.as_str(), &r.files))
             }
         };
-        let mut active = self.active.lock().unwrap_or_else(|p| p.into_inner());
+        let mut active = self.active.write().unwrap_or_else(|p| p.into_inner());
         if let Some(current) = active.get(id).cloned() {
             if let Some((version, files)) = release(&current) {
                 let dir = self.root.join(id).join(version);
@@ -972,7 +1041,7 @@ impl ExtensionStore {
         if wipe {
             // Removed: nothing is left to update, now or on a later launch.
             self.forget_update(id);
-            self.active.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
+            self.active.write().unwrap_or_else(|p| p.into_inner()).remove(id);
         }
         forget_verified(id);
         self.emit(id, true);
@@ -1091,7 +1160,7 @@ impl ExtensionStore {
     /// for its files) and the switch hook reloads the engine's windows onto the new one.
     fn activate(&self, engine: &Engine) {
         let id = &engine.pin.id;
-        let was = self.active.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), engine.pin.version.clone());
+        let was = self.active.write().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), engine.pin.version.clone());
         forget_verified(id);
         let switched = was.as_deref().filter(|version| *version != engine.pin.version);
         clean(&self.root, engine, switched);
@@ -1521,11 +1590,25 @@ static REPORT: OnceLock<Box<dyn Fn(Value) + Send + Sync>> = OnceLock::new();
 #[derive(Clone)]
 pub struct ServedAsset {
     pub bytes: axum::body::Bytes,
-    pub etag: String,
+    pub etag: Option<axum::http::HeaderValue>,
+    pub mime: axum::http::HeaderValue,
+    pub length: axum::http::HeaderValue,
+}
+
+impl ServedAsset {
+    pub fn new(path: &str, bytes: Vec<u8>, digest: Option<&str>) -> Self {
+        let etag =
+            digest.map(|hash| axum::http::HeaderValue::from_str(&format!("\"{hash}\"")).expect("quoted SHA-256"));
+        let mime = axum::http::HeaderValue::from_static(crate::extensions::mime_for(path));
+        let length = axum::http::HeaderValue::from(bytes.len());
+        Self { bytes: bytes.into(), etag, mime, length }
+    }
 }
 
 // Only downloaded pins participate. Never cache development files or host pages.
-type AssetKey = (String, String, String); // engine, active version, relative path
+// The pin maps live for the process lifetime. Borrow their keys instead of allocating
+// three strings on every cache hit.
+type AssetKey = (&'static str, &'static str, &'static str); // engine, active version, relative path
 const CACHE_LIMIT: usize = 48 * 1024 * 1024;
 
 #[derive(Default)]
@@ -1547,7 +1630,7 @@ impl<const LIMIT: usize> AssetCache<LIMIT> {
             self.size -= self.entries.remove(&oldest).unwrap().bytes.len();
         }
         self.size += len;
-        self.order.push_back(key.clone());
+        self.order.push_back(key);
         self.entries.insert(key, asset);
     }
 
@@ -1560,18 +1643,19 @@ impl<const LIMIT: usize> AssetCache<LIMIT> {
     }
 }
 
-fn cache() -> std::sync::MutexGuard<'static, AssetCache> {
-    static CACHE: OnceLock<Mutex<AssetCache>> = OnceLock::new();
-    CACHE.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
+fn cache() -> &'static RwLock<AssetCache> {
+    static CACHE: OnceLock<RwLock<AssetCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
 }
 
 fn forget_verified(id: &str) {
-    cache().forget(id);
+    cache().write().unwrap_or_else(|p| p.into_inner()).forget(id);
 }
 
 pub fn cached(id: &str, rel: &str) -> Option<ServedAsset> {
-    let active = STORE.get()?.active.lock().unwrap_or_else(|p| p.into_inner());
-    cache().entries.get(&(id.to_owned(), active.get(id)?.clone(), rel.to_owned())).cloned()
+    let active = STORE.get()?.active.read().unwrap_or_else(|p| p.into_inner());
+    let version = active.get(id)?.as_str();
+    cache().read().unwrap_or_else(|p| p.into_inner()).entries.get(&(id, version, rel)).cloned()
 }
 
 fn report(value: Value) {
@@ -1598,17 +1682,29 @@ pub fn dev_tree(id: &str) -> Option<PathBuf> {
 /// The tree an engine is served from and the map its files are checked against: its download
 /// (the pinned release, or the earlier one in use while an update downloads), else the debug dev
 /// tree.
-fn serving_files(id: &str) -> Option<(PathBuf, &'static BTreeMap<String, String>, &'static str)> {
+struct ServingTree {
+    dir: PathBuf,
+    version: Option<&'static str>,
+    files: &'static BTreeMap<String, String>,
+    source: &'static str,
+}
+
+fn serving_files(id: &str) -> Option<ServingTree> {
     if let Some(serving) = STORE.get().and_then(|store| store.serving(id)) {
-        return Some((serving.dir, serving.files, "downloaded"));
+        return Some(ServingTree {
+            dir: serving.dir,
+            version: Some(serving.version),
+            files: serving.files,
+            source: "downloaded",
+        });
     }
     let engine = engine(id)?;
-    dev_tree(id).map(|dir| (dir, &engine.files, "development"))
+    dev_tree(id).map(|dir| ServingTree { dir, version: None, files: &engine.files, source: "development" })
 }
 
 /// The tree an engine is served from: its installed download, else the debug dev tree.
 pub fn serving_tree(id: &str) -> Option<(PathBuf, &'static str)> {
-    serving_files(id).map(|(dir, _, source)| (dir, source))
+    serving_files(id).map(|serving| (serving.dir, serving.source))
 }
 
 /// Whether an engine can be served now. `none` and unknown ids never are.
@@ -1619,11 +1715,11 @@ pub fn is_ready(id: &str) -> bool {
 /// `rel` under `tree`, provided no component is a link and the last is a regular file.
 pub fn file_without_links(tree: &Path, rel: &str) -> Option<PathBuf> {
     let mut path = tree.to_path_buf();
-    let segments: Vec<&str> = rel.split('/').collect();
-    for (i, segment) in segments.iter().enumerate() {
+    let mut segments = rel.split('/').peekable();
+    while let Some(segment) = segments.next() {
         path.push(segment);
         let meta = fs::symlink_metadata(&path).ok()?;
-        let last = i + 1 == segments.len();
+        let last = segments.peek().is_none();
         if meta.file_type().is_symlink() || (last && !meta.is_file()) || (!last && !meta.is_dir()) {
             return None;
         }
@@ -1645,21 +1741,21 @@ pub fn read(id: &str, rel: &str) -> Option<ServedAsset> {
     if let Some(asset) = cached(id, rel) {
         return Some(asset);
     }
-    let generation = cache().generation;
-    let (tree, files, source) = serving_files(id)?;
-    let expected = files.get(rel)?;
-    let bytes = read_verified(id, &tree, rel, expected)?;
-    let (bytes, digest) = if !APP_ORIGIN_ENGINES.contains(&id) && crate::extensions::needs_transform(id, rel, &bytes) {
-        let bytes = crate::extensions::transform_js(id, rel, bytes);
-        let digest = hex(Sha256::digest(&bytes));
-        (bytes, digest)
+    let generation = cache().read().unwrap_or_else(|p| p.into_inner()).generation;
+    let tree = serving_files(id)?;
+    let (path, expected) = tree.files.get_key_value(rel)?;
+    let bytes = read_verified(id, &tree.dir, rel, expected)?;
+    let (bytes, changed) = if APP_ORIGIN_ENGINES.contains(&id) {
+        (bytes, false)
     } else {
-        (bytes, expected.clone())
+        crate::extensions::maybe_transform_js(id, rel, bytes)
     };
-    let asset = ServedAsset { bytes: bytes.into(), etag: format!("\"{digest}\"") };
-    if source == "downloaded" {
-        let version = tree.file_name()?.to_str()?;
-        cache().insert((id.to_owned(), version.to_owned(), rel.to_owned()), asset.clone(), generation);
+    let transformed = changed.then(|| sha256(&bytes));
+    let asset = ServedAsset::new(rel, bytes, Some(transformed.as_ref().unwrap_or(expected)));
+    if let Some(version) = tree.version {
+        let engine = STORE.get()?.engines.get(id)?;
+        let key = (engine.pin.id.as_str(), version, path.as_str());
+        cache().write().unwrap_or_else(|p| p.into_inner()).insert(key, asset.clone(), generation);
     }
     Some(asset)
 }
@@ -1674,7 +1770,7 @@ fn read_verified(id: &str, tree: &Path, rel: &str, expected: &str) -> Option<Vec
         return None;
     };
     let bytes = fs::read(path).ok()?;
-    if hex(Sha256::digest(&bytes)) != expected {
+    if sha256(&bytes) != expected {
         report(
             json!({ "check": "extension-file-refused", "engine": id, "file": rel, "reason": "does not match the pinned release" }),
         );
@@ -2057,7 +2153,7 @@ mod tests {
     }
 
     fn sha(bytes: &[u8]) -> String {
-        hex(Sha256::digest(bytes))
+        sha256(bytes)
     }
 
     fn map(items: &[(&str, &[u8])]) -> BTreeMap<String, String> {
@@ -2150,6 +2246,45 @@ mod tests {
     }
 
     #[test]
+    fn parallel_unpack_checks_every_file_and_rejects_duplicates_and_interruptions() {
+        let dir = TempDir::new("parallel");
+        let items = [
+            item("a/1.js", b"1"),
+            item("a/2.js", b"22"),
+            item("b/c/3", b"333"),
+            item("four", b"4444"),
+            item("empty", b""),
+        ];
+        let expected = items.iter().map(|it| (it.name.to_owned(), sha(&it.data))).collect();
+        let zip = make_zip(&items);
+        for (signal, stop) in [(PAUSE, Stop::Paused), (CANCEL, Stop::Cancelled)] {
+            assert_eq!(unpack(&zip, &dir.0, "", &expected, &AtomicU8::new(signal)), Err(stop));
+        }
+        let duplicate = make_zip(&[item("a/1.js", b"1"), item("a/1.js", b"1")]);
+        assert!(unpack(&duplicate, &dir.0, "", &expected, &run()).is_err());
+        unpack(&zip, &dir.0, "", &expected, &run()).unwrap();
+        for it in items {
+            assert_eq!(fs::read(dir.0.join(it.name)).unwrap(), it.data);
+        }
+        assert_eq!(sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_parent_is_checked_again_on_disk_reads() {
+        let dir = TempDir::new("parent-link");
+        let parent = dir.0.join("js");
+        fs::create_dir(&parent).unwrap();
+        fs::write(parent.join("a.js"), b"ok").unwrap();
+        let read = || read_verified("demo", &dir.0, "js/a.js", &sha(b"ok"));
+        assert!(read().is_some());
+        let moved = dir.0.join("moved");
+        fs::rename(&parent, &moved).unwrap();
+        std::os::unix::fs::symlink(moved, parent).unwrap();
+        assert!(read().is_none());
+    }
+
+    #[test]
     fn unpack_strips_a_prefix_and_refuses_entries_outside_it() {
         let dir = TempDir::new("prefix");
         let a = b"{}".to_vec();
@@ -2208,8 +2343,8 @@ mod tests {
     #[test]
     fn cached_assets_are_versioned_bounded_and_cannot_return_after_invalidation() {
         let mut cache = AssetCache::<4>::default();
-        let key = |version: &str| ("demo".to_owned(), version.to_owned(), "a.js".to_owned());
-        let asset = ServedAsset { bytes: axum::body::Bytes::from_static(b"test"), etag: "tag".into() };
+        let key = |version: &'static str| ("demo", version, "a.js");
+        let asset = ServedAsset::new("a.js", b"test".to_vec(), Some("tag"));
         cache.insert(key("1"), asset.clone(), 0);
         cache.insert(key("1"), asset.clone(), 0);
         assert_eq!(cache.size, 4);

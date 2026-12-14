@@ -5,6 +5,7 @@
 //! The engines' own files are downloaded on demand and served by `extension_store`.
 use crate::settings::Settings;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 use tauri::Manager;
@@ -211,11 +212,11 @@ fn valid_extension_id(id: &str) -> bool {
 
 /// What a request path on an extension's scheme names.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Target {
+pub enum Target<'a> {
     /// A host script or page: the `dist/spike/` asset key (`/spike/<path>`).
     Host(String),
     /// A file of the extension's release, relative to its tree (`extension_store::read`).
-    File(String),
+    File(Cow<'a, str>),
 }
 
 /// What a request path on an extension's scheme maps to, or `None` for a 404.
@@ -225,20 +226,22 @@ pub enum Target {
 /// so an encoded `..` or `/` cannot escape either tree. Directory paths (`/`, a trailing slash)
 /// never resolve: the extensions never ask for one. A file must also be in the pinned map
 /// (`extension_store::read`), which is a second, filesystem-independent allowlist.
-pub fn target(uri_path: &str) -> Option<Target> {
-    let path = percent_decode(uri_path)?;
-    let path = path.strip_prefix('/')?;
-    if path.is_empty() || path.ends_with('/') {
+pub fn target(uri_path: &str) -> Option<Target<'_>> {
+    let path = if uri_path.as_bytes().contains(&b'%') {
+        let decoded = percent_decode(uri_path)?;
+        Cow::Owned(decoded.strip_prefix('/')?.to_owned())
+    } else {
+        Cow::Borrowed(uri_path.strip_prefix('/')?)
+    };
+    if path.split('/').any(|s| s.is_empty() || s == "." || s == ".." || s.contains(['\\', '\0'])) {
         return None;
     }
-    let segments: Vec<&str> = path.split('/').collect();
-    if segments.iter().any(|s| s.is_empty() || *s == "." || *s == ".." || s.contains(['\\', '\0'])) {
-        return None;
-    }
-    match segments.split_first() {
-        Some((&"__kimochi", [])) => None,
-        Some((&"__kimochi", rest)) => Some(Target::Host(format!("/spike/{}", rest.join("/")))),
-        _ => Some(Target::File(path.to_string())),
+    if let Some(rest) = path.strip_prefix("__kimochi/") {
+        Some(Target::Host(format!("/spike/{rest}")))
+    } else if path == "__kimochi" {
+        None
+    } else {
+        Some(Target::File(path))
     }
 }
 
@@ -330,29 +333,26 @@ pub fn isolation_headers(id: &str, supported: bool) -> Vec<(&'static str, &'stat
     }
 }
 
-/// Unchanged files can use the pin's digest directly, including most scripts.
-pub(crate) fn needs_transform(id: &str, rel: &str, bytes: &[u8]) -> bool {
-    rel.ends_with(".js")
-        && (patches().iter().any(|p| p.engine == id && p.file == rel) || json_imports().is_match(bytes))
-}
-
-pub(crate) fn transform_js(id: &str, rel: &str, bytes: Vec<u8>) -> Vec<u8> {
-    json_imports_as_fetch(patched(id, rel, bytes))
+/// Transforms `bytes` for a `.js` file when host patches or JSON module imports apply.
+/// Returns `(bytes, changed)` without copying unmodified bytes.
+pub(crate) fn maybe_transform_js(id: &str, rel: &str, bytes: Vec<u8>) -> (Vec<u8>, bool) {
+    if !rel.ends_with(".js") {
+        return (bytes, false);
+    }
+    let (bytes, patched_changed) = apply_patches(id, rel, bytes);
+    let (bytes, json_changed) = apply_json_imports_as_fetch(bytes);
+    (bytes, patched_changed || json_changed)
 }
 
 /// The `Content-Type` and bytes an extension origin answers for `uri_path`: the extension's own
 /// file or a host page (`/__kimochi/…`). Shared by the custom scheme and Hachidori's loopback
 /// origin (`loopback.rs`), so both serve exactly the same tree.
-pub fn lookup(
-    app: &tauri::AppHandle,
-    id: &str,
-    uri_path: &str,
-) -> Option<(&'static str, crate::extension_store::ServedAsset)> {
+pub fn lookup(app: &tauri::AppHandle, id: &str, uri_path: &str) -> Option<crate::extension_store::ServedAsset> {
     match target(uri_path) {
-        Some(Target::Host(key)) => exact_asset(app, &key).map(|bytes| {
-            (mime_for(&key), crate::extension_store::ServedAsset { bytes: bytes.into(), etag: String::new() })
-        }),
-        Some(Target::File(rel)) => crate::extension_store::read(id, &rel).map(|bytes| (mime_for(&rel), bytes)),
+        Some(Target::Host(key)) => {
+            exact_asset(app, &key).map(|bytes| crate::extension_store::ServedAsset::new(&key, bytes, None))
+        }
+        Some(Target::File(rel)) => crate::extension_store::read(id, &rel),
         None => None,
     }
 }
@@ -384,23 +384,30 @@ fn patches() -> &'static [Patch] {
 /// `bytes` of extension `id`'s file `rel` with Kimochi's patches applied (host/ext/patches.json).
 /// A patch whose `find` is not there exactly once leaves the file as it is: the host notices the
 /// missing hook and keeps to its older path.
-fn patched(id: &str, rel: &str, bytes: Vec<u8>) -> Vec<u8> {
+fn apply_patches(id: &str, rel: &str, bytes: Vec<u8>) -> (Vec<u8>, bool) {
     let mut wanted = patches().iter().filter(|patch| patch.engine == id && patch.file == rel).peekable();
     if wanted.peek().is_none() {
-        return bytes;
+        return (bytes, false);
     }
     let mut text = match String::from_utf8(bytes) {
         Ok(text) => text,
-        Err(error) => return error.into_bytes(),
+        Err(error) => return (error.into_bytes(), false),
     };
+    let mut changed = false;
     for patch in wanted {
         if text.matches(patch.find.as_str()).count() == 1 {
             text = text.replacen(patch.find.as_str(), &patch.replace, 1);
+            changed = true;
         } else {
             eprintln!("extension patch {} does not apply to {id}/{rel}; served unpatched", patch.id);
         }
     }
-    text.into_bytes()
+    (text.into_bytes(), changed)
+}
+
+#[cfg(test)]
+fn patched(id: &str, rel: &str, bytes: Vec<u8>) -> Vec<u8> {
+    apply_patches(id, rel, bytes).0
 }
 
 fn json_imports() -> &'static regex::bytes::Regex {
@@ -413,30 +420,49 @@ fn json_imports() -> &'static regex::bytes::Regex {
     })
 }
 
+/// Fast pre-check before running `json_imports()`: every match contains both `.json` and `import(`.
+fn may_have_json_import(bytes: &[u8]) -> bool {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.contains(".json") && text.contains("import("),
+        Err(_) => true,
+    }
+}
+
 /// `import("./x.json", { with: { type: "json" } })` as the equivalent fetch. WebKitGTK cannot
 /// import a JSON module inside a worker ("Importing a module script failed."), and Hachidori's
 /// engine runs in one: its furigana table is such an import, so every lookup whose results had
 /// an irregular reading (今日 → こんにちは, 大人, 明日) failed whole. Untouched without one.
-fn json_imports_as_fetch(bytes: Vec<u8>) -> Vec<u8> {
-    let pattern = json_imports();
-    if !pattern.is_match(&bytes) {
-        return bytes;
+fn apply_json_imports_as_fetch(bytes: Vec<u8>) -> (Vec<u8>, bool) {
+    if !may_have_json_import(&bytes) {
+        return (bytes, false);
     }
-    pattern
-        .replace_all(&bytes, &b"fetch(new URL($1, import.meta.url)).then((response) => response.json()).then((json) => ({ default: json }))"[..])
-        .into_owned()
+    match json_imports().replace_all(
+        &bytes,
+        &b"fetch(new URL($1, import.meta.url)).then((response) => response.json()).then((json) => ({ default: json }))"
+            [..],
+    ) {
+        Cow::Borrowed(_) => (bytes, false),
+        Cow::Owned(replaced) => (replaced, true),
+    }
+}
+
+#[cfg(test)]
+fn json_imports_as_fetch(bytes: Vec<u8>) -> Vec<u8> {
+    apply_json_imports_as_fetch(bytes).0
 }
 
 /// Release switches reuse URLs. A browser can retain the response, but must revalidate
 /// against the current representation (including any host patches) before using it.
-pub fn revalidate(response: &mut tauri::http::response::Builder, request: &tauri::http::HeaderMap, etag: &str) -> bool {
+pub fn revalidate(
+    response: &mut tauri::http::response::Builder,
+    request: &tauri::http::HeaderMap,
+    etag: Option<&tauri::http::HeaderValue>,
+) -> bool {
     use tauri::http::{header, HeaderValue};
-    if etag.is_empty() {
-        return false;
-    }
+    let Some(etag) = etag else { return false };
     let Some(headers) = response.headers_mut() else { return false };
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
-    headers.insert(header::ETAG, HeaderValue::from_str(etag).expect("quoted SHA-256"));
+    headers.insert(header::ETAG, etag.clone());
     request.get_all(header::IF_NONE_MATCH).iter().filter_map(|value| value.to_str().ok()).any(|value| {
         value.split(',').map(str::trim).any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag)
     })
@@ -448,10 +474,10 @@ fn validators_apply_only_to_pinned_representations() {
     let mut headers = HeaderMap::new();
     headers.insert(header::IF_NONE_MATCH, r#""old", W/"current""#.parse().unwrap());
     let mut response = Response::builder().header(header::CACHE_CONTROL, "no-store");
-    assert!(!revalidate(&mut response, &headers, ""));
+    assert!(!revalidate(&mut response, &headers, None));
     assert_eq!(response.headers_ref().unwrap()[header::CACHE_CONTROL], "no-store");
-    assert!(!revalidate(&mut response, &headers, r#""new""#));
-    assert!(revalidate(&mut response, &headers, r#""current""#));
+    assert!(!revalidate(&mut response, &headers, Some(&r#""new""#.parse().unwrap())));
+    assert!(revalidate(&mut response, &headers, Some(&r#""current""#.parse().unwrap())));
     assert_eq!(response.headers_ref().unwrap()[header::ETAG], r#""current""#);
     assert_eq!(response.headers_ref().unwrap()[header::CACHE_CONTROL], "private, no-cache");
 }
@@ -471,14 +497,14 @@ pub fn respond(
         .into_iter()
         .fold(response, |response, (name, value)| response.header(name, value));
     match lookup(app, id, request.uri().path()) {
-        Some((mime, asset)) => {
+        Some(asset) => {
             let head = request.method() == tauri::http::Method::HEAD;
             if (head || request.method() == tauri::http::Method::GET)
-                && revalidate(&mut response, request.headers(), &asset.etag)
+                && revalidate(&mut response, request.headers(), asset.etag.as_ref())
             {
                 response.status(304).body(Vec::new())
             } else {
-                response.header("Content-Type", mime).header("Content-Length", asset.bytes.len()).body(if head {
+                response.header("Content-Type", asset.mime).header("Content-Length", asset.length).body(if head {
                     Vec::new()
                 } else {
                     asset.bytes.to_vec()
@@ -861,6 +887,21 @@ mod tests {
     }
 
     #[test]
+    fn common_paths_and_unchanged_scripts_keep_their_original_storage() {
+        assert!(matches!(target("/lib/foo.js"), Some(Target::File(Cow::Borrowed("lib/foo.js")))));
+        let bytes = b"export const x = 'just.json';".to_vec();
+        let original = bytes.as_ptr();
+        let (result, changed) = maybe_transform_js("tenten", "lib/foo.js", bytes);
+        assert!(!changed);
+        assert_eq!(result.as_ptr(), original);
+        for keyword in ["assert", "with"] {
+            let script = format!("import( './a.json', {{ {keyword}: {{type:'json'}} }} )");
+            let (result, changed) = maybe_transform_js("tenten", "lib/foo.js", script.into_bytes());
+            assert!(changed && result.starts_with(b"fetch("));
+        }
+    }
+
+    #[test]
     fn json_module_imports_are_served_as_fetches() {
         let source = b"kanjiReadings ??= createKanjiReadings((await import(\"./vendor/kanjidic/kanji-readings.json\",\n    { with: { type: \"json\" } })).default.readings);".to_vec();
         let served = String::from_utf8(json_imports_as_fetch(source)).unwrap();
@@ -902,7 +943,7 @@ mod tests {
 
     #[test]
     fn request_paths_map_to_the_extension_or_host_tree_only() {
-        let file = |p: &str| Some(Target::File(p.into()));
+        let file = |p: &'static str| Some(Target::File(p.into()));
         let host = |p: &str| Some(Target::Host(p.into()));
         assert_eq!(target("/settings.html"), file("settings.html"));
         assert_eq!(target("/fonts/NotoSansJP.woff2"), file("fonts/NotoSansJP.woff2"));
