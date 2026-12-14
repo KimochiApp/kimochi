@@ -63,12 +63,15 @@ function bumpAndScheduleSave() {
   emit()
 }
 
+const ensuredParents = new Set<string>()
+
 async function ensureNotebookParent() {
   try {
     const path = currentNotebookPath()
     const parent = path.substring(0, path.lastIndexOf('/'))
-    if (parent && !(await exists(parent, { baseDir: DIR }))) {
+    if (parent && !ensuredParents.has(parent)) {
       await mkdir(parent, { baseDir: DIR, recursive: true })
+      ensuredParents.add(parent)
     }
   } catch {
     // best-effort
@@ -78,8 +81,9 @@ async function ensureNotebookParent() {
 async function ensureImagesDir() {
   try {
     const dir = currentImagesDir()
-    if (!(await exists(dir, { baseDir: DIR }))) {
+    if (!ensuredParents.has(dir)) {
       await mkdir(dir, { baseDir: DIR, recursive: true })
+      ensuredParents.add(dir)
     }
   } catch {
     // best-effort
@@ -108,11 +112,16 @@ function migrateNotebook(parsed: NotebookFile): NotebookFile {
 }
 
 export async function loadNotebook(): Promise<NotebookFile> {
-  await ensureNotebookParent()
   const file = currentNotebookPath()
+  let raw: string | null = null
   try {
-    if (await exists(file, { baseDir: DIR })) {
-      const raw = await readTextFile(file, { baseDir: DIR })
+    raw = await readTextFile(file, { baseDir: DIR })
+  } catch (error) {
+    if (await exists(file, { baseDir: DIR })) throw error
+    raw = null
+  }
+  try {
+    if (raw !== null) {
       const parsed = JSON.parse(raw) as NotebookFile
       if (
         parsed &&

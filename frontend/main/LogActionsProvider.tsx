@@ -2,9 +2,8 @@
  * The confirmations behind the session menu and the Log's ⋯ menu. Every action that destroys data
  * asks first, in the same words: what goes, how much of it, and that it cannot be undone.
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Button, ConfirmDialog, Dialog, DialogClose, DialogContent, Input, Textarea } from '@kit'
-import { SessionManagerModal } from '@texthooker/components/SessionManagerModal'
 import { clearLines, lineCount } from '@texthooker/lib/store'
 import { resetStats } from '@texthooker/lib/stats'
 import {
@@ -16,6 +15,10 @@ import {
   updateSessionDescription
 } from '@texthooker/lib/sessions'
 import { LogActionsContext, type LogActions } from './logActions'
+
+const LazySessionManagerModal = lazy(() =>
+  import('@texthooker/components/SessionManagerModal').then((m) => ({ default: m.SessionManagerModal }))
+)
 
 type Pending = 'clear' | 'stats' | 'delete' | null
 
@@ -115,12 +118,16 @@ export function LogActionsProvider({ children }: { children: ReactNode }): React
         onConfirm={() => void run(() => deleteSession(subject.id))}
       />
       <SessionDetailsDialog open={editing} onOpenChange={setEditing} />
-      <SessionManagerModal
-        activeId={manifest.activeId}
-        open={managing}
-        onOpenChange={setManaging}
-        sessions={manifest.sessions}
-      />
+      {managing && (
+        <Suspense fallback={null}>
+          <LazySessionManagerModal
+            activeId={manifest.activeId}
+            open={managing}
+            onOpenChange={setManaging}
+            sessions={manifest.sessions}
+          />
+        </Suspense>
+      )}
     </LogActionsContext.Provider>
   )
 }

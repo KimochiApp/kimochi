@@ -53,22 +53,22 @@ export function subscribeStats(fn: StatsListener): () => void {
   }
 }
 
+let dirEnsured = false
+
 async function ensureDir() {
+  if (dirEnsured) return
   try {
-    if (!(await exists(inProfile(''), { baseDir: DIR }))) {
-      await mkdir(inProfile(''), { baseDir: DIR, recursive: true })
-    }
+    await mkdir(inProfile(''), { baseDir: DIR, recursive: true })
+    dirEnsured = true
   } catch {
     /* best-effort */
   }
 }
 
 export async function loadStats(): Promise<Stats> {
-  await ensureDir()
   try {
-    const present = await exists(inProfile(FILE), { baseDir: DIR })
-    if (present) {
-      const raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
+    const raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
+    if (raw) {
       const parsed = JSON.parse(raw) as Partial<Stats>
       current = {
         ...STATS_DEFAULTS,
@@ -76,8 +76,8 @@ export async function loadStats(): Promise<Stats> {
         version: 1
       }
     }
-  } catch (err) {
-    console.warn('loadStats failed', err)
+  } catch (error) {
+    if (await exists(inProfile(FILE), { baseDir: DIR })) console.warn('loadStats failed', error)
     current = { ...STATS_DEFAULTS }
   }
   emit()
@@ -97,6 +97,7 @@ export async function flushStats(): Promise<void> {
   if (!dirty) return
   dirty = false
   try {
+    await ensureDir()
     await writeTextFile(inProfile(FILE), JSON.stringify(current), { baseDir: DIR })
   } catch (err) {
     console.error('flushStats failed', err)

@@ -50,12 +50,14 @@ export function useNativeHover(enabled = true): void {
       hovered = chain
     }
 
+    const paused = (): boolean => stopped || document.visibilityState !== 'visible' || document.hasFocus()
+
     const tick = async (): Promise<void> => {
-      if (pending || stopped) return
+      if (pending || paused()) return
       pending = true
       try {
         const point = await panelPointer()
-        if (stopped) return
+        if (paused()) return
         ownership.poll(point, performance.now())
         const target = point ? document.elementFromPoint(point[0], point[1]) : null
         apply(target)
@@ -67,7 +69,7 @@ export function useNativeHover(enabled = true): void {
             target instanceof HTMLIFrameElement
               ? await probeFrameCursor(target, point[0], point[1])
               : nativeCursorAt(document, point[0], point[1])
-          if (stopped) return
+          if (paused()) return
           // Sent every tick while the bridge owns the cursor: the native side re-checks pointer
           // ownership, so an unchanged keyword still has to be reasserted after focus or edge
           // changes.
@@ -82,9 +84,21 @@ export function useNativeHover(enabled = true): void {
       }
     }
 
-    const timer = setInterval(() => void tick(), POLL_MS)
+    let timer: ReturnType<typeof setInterval> | undefined
+    const sync = (): void => {
+      clearInterval(timer)
+      if (paused()) clear()
+      else timer = setInterval(() => void tick(), POLL_MS)
+    }
+    window.addEventListener('focus', sync)
+    window.addEventListener('blur', sync)
+    document.addEventListener('visibilitychange', sync)
+    sync()
     return () => {
       stopped = true
+      window.removeEventListener('focus', sync)
+      window.removeEventListener('blur', sync)
+      document.removeEventListener('visibilitychange', sync)
       clearInterval(timer)
       window.removeEventListener('mousemove', onRealMove, { capture: true })
       clear()

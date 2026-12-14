@@ -13,10 +13,12 @@ import Providers from './providers'
 import PanelShell from '../shell/PanelShell'
 import WelcomeApp from '../welcome/WelcomeApp'
 import { reportError, reportUncaughtErrors } from './reportErrors'
+import { ensureJapaneseFont } from './jpFont'
 import { WindowErrorBoundary } from '../shell/WindowErrorBoundary'
 
 // A blank guide is otherwise silent: its errors go to the diagnostics record, as the panels' do.
 reportUncaughtErrors('welcome')
+ensureJapaneseFont()
 
 createRoot(document.getElementById('root')!, {
   onUncaughtError: (error) => reportError('welcome', 'render', error)

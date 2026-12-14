@@ -57,18 +57,56 @@ export function preloadSettingsPage(tab: string): void {
 
 let preloadedAll = false
 
-/** Fetches every page once the window is idle; returns a cancel for an effect's cleanup. */
+/**
+ * Drip-feeds every settings page chunk one at a time after native deferred startup has settled
+ * (avoiding colliding with `boot.rs`'s T+300ms `finish_setup()`); returns a cancel for cleanup.
+ */
 export function preloadAllSettingsPagesWhenIdle(): () => void {
   if (preloadedAll) return () => undefined
-  const run = (): void => {
-    preloadedAll = true
-    for (const tab of Object.keys(LOADERS)) preloadSettingsPage(tab)
+  let cancelled = false
+  let timerId: ReturnType<typeof setTimeout> | null = null
+  let idleId = 0
+  const tabs = Object.keys(LOADERS) as SettingsTabName[]
+  let index = 0
+
+  const scheduleNext = (): void => {
+    if (cancelled) return
+    while (index < tabs.length && (loaded.has(tabs[index]) || pending.has(tabs[index]))) index++
+    if (index >= tabs.length) {
+      preloadedAll = true
+      return
+    }
+    const tab = tabs[index++]
+    preloadSettingsPage(tab)
+    if (index >= tabs.length) {
+      preloadedAll = true
+      return
+    }
+    timerId = setTimeout(runStep, 150)
   }
-  // WebKit (macOS, Linux) has no requestIdleCallback.
-  if (typeof requestIdleCallback === 'function') {
-    const id = requestIdleCallback(run, { timeout: 2000 })
-    return () => cancelIdleCallback(id)
+
+  const runStep = (): void => {
+    timerId = null
+    if (cancelled) return
+    // WebKit (macOS, Linux) has no requestIdleCallback.
+    if (typeof requestIdleCallback === 'function') {
+      idleId = requestIdleCallback(
+        () => {
+          idleId = 0
+          scheduleNext()
+        },
+        { timeout: 1000 }
+      )
+    } else {
+      scheduleNext()
+    }
   }
-  const id = setTimeout(run, 500)
-  return () => clearTimeout(id)
+
+  // Wait past native `finish_setup()` (~300ms + WebView creation) and initial user paint.
+  timerId = setTimeout(runStep, 2800)
+  return () => {
+    cancelled = true
+    if (timerId !== null) clearTimeout(timerId)
+    if (idleId && typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId)
+  }
 }

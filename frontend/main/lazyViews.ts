@@ -49,20 +49,36 @@ export function loadView<V extends LazyView>(view: V): ViewModule<V> {
 }
 
 /**
- * Runs `work` once the window is idle after its first content, with a deadline so a busy window
- * still gets it soon; returns a cancel for an effect's cleanup.
+ * Runs `work` once the window is idle after native deferred startup (`boot.rs` `finish_setup()`
+ * at T+300ms) has settled, avoiding WebKit/CPU contention during boot; returns a cancel for an
+ * effect's cleanup.
  */
-export function whenIdle(work: () => void, timeout = 1000): () => void {
-  // WebKit (macOS, Linux) has no requestIdleCallback.
-  if (typeof requestIdleCallback === 'function') {
-    const id = requestIdleCallback(work, { timeout })
-    return () => cancelIdleCallback(id)
+export function whenIdle(work: () => void, delayMs = 2500, timeout = 1500): () => void {
+  let idleId = 0
+  let cancelled = false
+  const timerId = setTimeout(() => {
+    if (cancelled) return
+    // WebKit (macOS, Linux) has no requestIdleCallback.
+    if (typeof requestIdleCallback === 'function') {
+      idleId = requestIdleCallback(work, { timeout })
+    } else {
+      work()
+    }
+  }, delayMs)
+  return () => {
+    cancelled = true
+    clearTimeout(timerId)
+    if (idleId && typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId)
   }
-  const id = setTimeout(work, 300)
-  return () => clearTimeout(id)
 }
 
-/** Fetches every lazy view's chunk. */
+/** Drip-feeds every lazy view's chunk one at a time so preloading never stalls the main thread. */
 export function preloadViews(): void {
-  for (const view of Object.keys(LOADERS) as LazyView[]) void loadView(view).catch(() => undefined)
+  const views = Object.keys(LOADERS) as LazyView[]
+  const step = (index: number): void => {
+    if (index >= views.length) return
+    void loadView(views[index]).catch(() => undefined)
+    if (index + 1 < views.length) setTimeout(() => step(index + 1), 200)
+  }
+  step(0)
 }

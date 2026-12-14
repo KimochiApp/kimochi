@@ -55,11 +55,13 @@ export function getPresetsState(): PresetsFile {
   return state
 }
 
+let dirEnsured = false
+
 async function ensureDir() {
+  if (dirEnsured) return
   try {
-    if (!(await exists(inProfile(''), { baseDir: DIR }))) {
-      await mkdir(inProfile(''), { baseDir: DIR, recursive: true })
-    }
+    await mkdir(inProfile(''), { baseDir: DIR, recursive: true })
+    dirEnsured = true
   } catch {
     /* best-effort */
   }
@@ -101,11 +103,15 @@ function sanitize(raw: unknown): PresetsFile {
 }
 
 export async function loadPresets(): Promise<PresetsFile> {
-  await ensureDir()
+  let raw: string | null = null
   try {
-    const present = await exists(inProfile(FILE), { baseDir: DIR })
-    if (present) {
-      const raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
+    raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
+  } catch (error) {
+    if (await exists(inProfile(FILE), { baseDir: DIR })) throw error
+    raw = null
+  }
+  try {
+    if (raw !== null) {
       state = sanitize(JSON.parse(raw))
     } else {
       // Seed the file with the user's current settings + replacements as

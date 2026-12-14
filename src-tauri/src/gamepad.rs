@@ -84,32 +84,32 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
     // only through `log`, then skips it: without this a pad that is listed but never presses
     // leaves nothing behind.
     install_gilrs_log();
-    // Windows reads an XInput controller (an Xbox pad, or anything presenting itself as one)
-    // through XInput whenever one is connected, and any other controller through gilrs:
-    // Windows.Gaming.Input, which gilrs reads with, can list a controller and then deliver none
-    // of its presses, and delivers nothing at all while another app (the game) is in front.
-    #[cfg(windows)]
-    let mut xinput = xinput::any_connected().then(xinput::Reader::default);
-    #[cfg(windows)]
-    let mut gilrs = if xinput.is_some() { None } else { new_gilrs() };
-    #[cfg(windows)]
-    let mut xinput_probed = Instant::now();
-    // A DualSense is read from its HID reports while no XInput controller is connected
-    // (gamepad_dualsense.rs): Windows.Gaming.Input sees none of its presses once Steam Input
-    // has switched it to its full Bluetooth report.
-    #[cfg(windows)]
-    let mut dualsense = dualsense::Reader::default();
-    // Without gilrs there is nothing to read. (On Windows the poll runs anyway: an XInput
-    // controller can still connect.)
-    #[cfg(not(windows))]
-    let Some(gilrs) = new_gilrs() else {
-        return;
-    };
-    #[cfg(not(windows))]
-    let mut gilrs = Some(gilrs);
     let app = app.clone();
     let service = service.clone();
     std::thread::spawn(move || {
+        // Windows reads an XInput controller (an Xbox pad, or anything presenting itself as one)
+        // through XInput whenever one is connected, and any other controller through gilrs:
+        // Windows.Gaming.Input, which gilrs reads with, can list a controller and then deliver none
+        // of its presses, and delivers nothing at all while another app (the game) is in front.
+        #[cfg(windows)]
+        let mut xinput = xinput::any_connected().then(xinput::Reader::default);
+        #[cfg(windows)]
+        let mut gilrs = if xinput.is_some() { None } else { new_gilrs() };
+        #[cfg(windows)]
+        let mut xinput_probed = Instant::now();
+        // A DualSense is read from its HID reports while no XInput controller is connected
+        // (gamepad_dualsense.rs): Windows.Gaming.Input sees none of its presses once Steam Input
+        // has switched it to its full Bluetooth report.
+        #[cfg(windows)]
+        let mut dualsense = dualsense::Reader::default();
+        // Without gilrs there is nothing to read. (On Windows the poll runs anyway: an XInput
+        // controller can still connect.)
+        #[cfg(not(windows))]
+        let Some(gilrs) = new_gilrs() else {
+            return;
+        };
+        #[cfg(not(windows))]
+        let mut gilrs = Some(gilrs);
         #[cfg(target_os = "linux")]
         let mut deck = crate::platform::deck_input::Reader::with_desktop();
         #[cfg(target_os = "linux")]

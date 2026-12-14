@@ -5,7 +5,8 @@ use crate::platform;
 use crate::settings::Settings;
 use kimochi_capture::Rect;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, WebviewWindow};
 
 /// One label-parameterised React page backs every ordinary panel, matching the
@@ -506,6 +507,21 @@ fn theme_background(theme: Option<tauri::Theme>) -> tauri::window::Color {
 /// Builds the panels marked `eager`. For `setup` only, which runs before the event loop and
 /// outside any command or callback.
 pub fn create_eager(app: &tauri::AppHandle, settings: &Arc<Settings>) -> Result<(), String> {
+    // Tray/menu exits need not send CloseRequested to any window.
+    let store = settings.clone();
+    app.plugin(
+        tauri::plugin::Builder::<tauri::Wry>::new("panel-bounds")
+            .on_event(move |_, event| {
+                if matches!(event, tauri::RunEvent::Exit) {
+                    let mut pending = PENDING_BOUNDS.lock().unwrap();
+                    for entry in pending.drain(..) {
+                        persist_bounds(&store, entry.label, entry.rect);
+                    }
+                }
+            })
+            .build(),
+    )
+    .map_err(|e| e.to_string())?;
     let turn = MainTurn(());
     for spec in PANELS.iter().filter(|spec| spec.eager) {
         ensure(&turn, app, settings, spec.label)?;
@@ -629,7 +645,9 @@ fn attach_events(app: &tauri::AppHandle, settings: &Arc<Settings>, window: &Webv
             platform::gamescope::control_focus(&owned, false);
         }
         tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-            save_bounds(&store, &owned, spec);
+            if let Some(rect) = restorable_bounds(&owned) {
+                defer_bounds(&store, spec.label, rect);
+            }
             if owned.is_minimized().unwrap_or(false) {
                 crate::gamepad::panel_focus(spec.label, false);
             }
@@ -664,19 +682,66 @@ fn attach_events(app: &tauri::AppHandle, settings: &Arc<Settings>, window: &Webv
     });
 }
 
-fn save_bounds(settings: &Arc<Settings>, window: &WebviewWindow, spec: &PanelSpec) {
+fn restorable_bounds(window: &WebviewWindow) -> Option<Rect> {
     if window.label() == MAIN && crate::compact::active() {
-        return;
+        return None;
     }
     // A maximized window keeps the bounds it had before: they are what restoring brings back.
     if window.is_minimized().unwrap_or(false) || window.is_maximized().unwrap_or(false) {
+        return None;
+    }
+    platform::desktop_bounds(window).ok()
+}
+
+struct PendingBounds {
+    label: &'static str,
+    rect: Rect,
+    deadline: Instant,
+}
+
+// One sleeper per moving window. Serialize its write with close/exit so an older
+// rectangle can never land after the final one. Never query a window under this lock.
+static PENDING_BOUNDS: Mutex<Vec<PendingBounds>> = Mutex::new(Vec::new());
+
+fn defer_bounds(settings: &Arc<Settings>, label: &'static str, rect: Rect) {
+    let mut pending = PENDING_BOUNDS.lock().unwrap();
+    let deadline = Instant::now() + Duration::from_millis(300);
+    if let Some(entry) = pending.iter_mut().find(|entry| entry.label == label) {
+        entry.rect = rect;
+        entry.deadline = deadline;
         return;
     }
-    if let Ok(rect) = platform::desktop_bounds(window) {
-        let _ = settings.set(
-            &format!("nativeWindowBounds.{}", spec.label),
-            json!({"x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height}),
-        );
+    pending.push(PendingBounds { label, rect, deadline });
+    let store = settings.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut wake = deadline;
+        loop {
+            tokio::time::sleep_until(wake.into()).await;
+            let mut pending = PENDING_BOUNDS.lock().unwrap();
+            let Some(index) = pending.iter().position(|entry| entry.label == label) else { return };
+            wake = pending[index].deadline;
+            if Instant::now() >= wake {
+                persist_bounds(&store, label, pending.swap_remove(index).rect);
+                return;
+            }
+        }
+    });
+}
+
+fn save_bounds(settings: &Arc<Settings>, window: &WebviewWindow, spec: &PanelSpec) {
+    let current = restorable_bounds(window);
+    let mut pending = PENDING_BOUNDS.lock().unwrap();
+    let last = pending.iter().position(|entry| entry.label == spec.label).map(|i| pending.swap_remove(i).rect);
+    if let Some(rect) = current.or(last) {
+        persist_bounds(settings, spec.label, rect);
+    }
+}
+
+fn persist_bounds(settings: &Settings, label: &str, rect: Rect) {
+    let path = ["nativeWindowBounds", label];
+    let value = json!({"x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height});
+    if settings.get_path(&path).ok().flatten().as_ref() != Some(&value) {
+        let _ = settings.set_path(&path, value);
     }
 }
 

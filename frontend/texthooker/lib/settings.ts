@@ -17,19 +17,14 @@ const subs = new Set<(s: Settings) => void>()
 const emit = (): void => {
   for (const fn of subs) fn(current)
 }
-const mergeDictionary = async (): Promise<void> => {
-  const dictionary = await getSetting<{
-    popupType: string
-    customApiUrl: string
-  }>('yomitanSettings', {
-    popupType: 'builtin',
-    customApiUrl: SETTINGS_DEFAULTS.yomitanApiUrl
-  })
+const applyDictionary = (dictionary: { popupType?: string; customApiUrl?: string } | null | undefined): void => {
+  const popupType = dictionary?.popupType ?? 'builtin'
+  const customApiUrl = dictionary?.customApiUrl ?? SETTINGS_DEFAULTS.yomitanApiUrl
   current = {
     ...current,
-    dictionaryMode: dictionary.popupType === 'custom-api' ? 'custom-api' : 'builtin',
+    dictionaryMode: popupType === 'custom-api' ? 'custom-api' : 'builtin',
     // Empty means the helper's default address (127.0.0.1:19633).
-    yomitanApiUrl: resolveYomitanApiUrl(dictionary.customApiUrl)
+    yomitanApiUrl: resolveYomitanApiUrl(customApiUrl)
   }
 }
 onNativeChange((key, value) => {
@@ -46,23 +41,32 @@ onNativeChange((key, value) => {
     }
     emit()
   }
-  if (key === 'yomitanSettings') void mergeDictionary().then(emit)
+  if (key === 'yomitanSettings') {
+    applyDictionary(value as { popupType?: string; customApiUrl?: string } | null | undefined)
+    emit()
+  }
 })
 export function loadSettings(): Promise<Settings> {
   // A reopened Settings view needs the live snapshot, not the initial load's resolved value.
   if (loaded) return Promise.resolve(current)
   if (!loading)
     loading = (async () => {
-      const saved = await getSetting<Partial<Settings>>('superTexthooker', {})
+      const [saved, pins, dictionary] = await Promise.all([
+        getSetting<Partial<Settings>>('superTexthooker', {}),
+        getSetting<Record<string, boolean>>('nativeWindowPinned', {}),
+        getSetting<{ popupType: string; customApiUrl: string }>('yomitanSettings', {
+          popupType: 'builtin',
+          customApiUrl: SETTINGS_DEFAULTS.yomitanApiUrl
+        })
+      ])
       current = {
         ...SETTINGS_DEFAULTS,
         ...saved,
         // A Text Hooker input is OCR where games can't be hooked (`usableInputSource`).
-        inputSource: usableInputSource(inputSourceOf(saved), systemOs())
+        inputSource: usableInputSource(inputSourceOf(saved), systemOs()),
+        alwaysOnTop: pins.log ?? true
       }
-      const pins = await getSetting<Record<string, boolean>>('nativeWindowPinned', {})
-      current.alwaysOnTop = pins.log ?? true
-      await mergeDictionary()
+      applyDictionary(dictionary)
       loaded = true
       emit()
       return current

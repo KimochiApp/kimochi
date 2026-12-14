@@ -102,6 +102,36 @@ fn parse_procargs(buffer: &[u8]) -> Vec<String> {
 fn others() -> Vec<i32> {
     let own = std::process::id() as i32;
     let uid = unsafe { libc::getuid() };
+    // sys/proc_info.h: the same real-uid filter as pgrep -U. Grow on a full
+    // buffer, since processes may start between sizing and filling the list.
+    const PROC_RUID_ONLY: u32 = 5;
+    let mut pids = vec![0i32; 1024];
+    loop {
+        let bytes = std::mem::size_of_val(pids.as_slice()) as i32;
+        // SAFETY: pids owns a writable buffer of exactly bytes bytes.
+        let used = unsafe { libc::proc_listpids(PROC_RUID_ONLY, uid, pids.as_mut_ptr().cast(), bytes) };
+        if used <= 0 {
+            return pgrep(uid, own);
+        }
+        if used < bytes {
+            pids.truncate(used as usize / size_of::<i32>());
+            break;
+        }
+        pids.resize(pids.len() * 2, 0);
+    }
+    pids.into_iter()
+        .filter(|&pid| pid > 0 && pid != own)
+        .filter(|&pid| {
+            let mut name = [0u8; 256];
+            // SAFETY: proc_name writes at most name.len() bytes.
+            let len = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+            len == EXECUTABLE.len() as i32 && &name[..EXECUTABLE.len()] == EXECUTABLE.as_bytes()
+        })
+        .filter(|&pid| !crate::cli::is_cli_args(&arguments(pid)))
+        .collect()
+}
+
+fn pgrep(uid: u32, own: i32) -> Vec<i32> {
     let Ok(output) = Command::new("/usr/bin/pgrep").args(["-x", "-U", &uid.to_string(), EXECUTABLE]).output() else {
         return Vec::new();
     };

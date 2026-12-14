@@ -2,7 +2,19 @@
  * The Log: Super Texthooker's transcript, and the host gate that starts its session owner. The
  * main window (`frontend/main/MainPanel.tsx`) composes these with its sidebar and the Notebook.
  */
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode
+} from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { AArrowDown, AArrowUp, ChevronUp, ScrollText, X } from 'lucide-react'
@@ -22,9 +34,8 @@ import {
 import './log.css'
 import { LineRow } from './components/LineRow'
 import { dayLabel, dayStarts } from './lib/logDays'
-import { ExplainModal } from './components/ExplainModal'
+import { getExplainState, subscribeExplainState } from './lib/explain'
 import { ScreenshotViewer } from './components/ScreenshotViewer'
-import { AddToNotebookModal } from './components/AddToNotebookModal'
 import { StatsFooter } from './components/StatsFooter'
 import { LogMoreMenu } from './components/LogMoreMenu'
 import { LineContextMenu } from './components/LineActionsMenu'
@@ -42,7 +53,7 @@ import { useViewState } from '../bridge/state'
 import { onEditModalRequest } from './lib/editModal'
 import { getSettings, onSettingsChange, updateSettings } from './lib/settings'
 import { getSnapshot, subscribe } from './bridge'
-import { startHost } from './host'
+import { isHostCoreReady, startHost, startHostForLog } from './host'
 import { bootMark } from '../entries/boot'
 import { useClipboardPoll } from './hooks/useClipboardPoll'
 import { useWebSocketInput } from './hooks/useWebSocketInput'
@@ -60,6 +71,11 @@ import { translationAvailable } from '../../ui/account'
 import { isEngineRejection } from '../../ui/engine-rejection.js'
 import { useTextLang } from '../bridge/useTextLang'
 
+const LazyExplainModal = lazy(() => import('./components/ExplainModal').then((m) => ({ default: m.ExplainModal })))
+const LazyAddToNotebookModal = lazy(() =>
+  import('./components/AddToNotebookModal').then((m) => ({ default: m.AddToNotebookModal }))
+)
+
 /** Lines the Log shows at a time ("Show earlier lines" adds as many again). */
 const PAGE_LINES = 100
 /** Lines in the Log's first frame, before the rest of the page is laid out. */
@@ -67,7 +83,7 @@ const FIRST_FRAME_LINES = 30
 
 /** Starts the session owner, then renders its children; shows progress or the failure meanwhile. */
 export function ReaderHost({ children }: { children: ReactNode }) {
-  const [ready, setReady] = useState(false)
+  const [ready, setReady] = useState(isHostCoreReady)
   const [error, setError] = useState('')
   useEffect(() => {
     const fail = (event: PromiseRejectionEvent) => {
@@ -81,13 +97,18 @@ export function ReaderHost({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true
     bootMark('log-start')
-    void startHost()
+    void startHostForLog()
       .then(() => {
         bootMark('log-loaded')
         if (active) setReady(true)
+        // A late notebook or listener failure must still reach the error screen.
+        return startHost()
       })
       .catch((e) => {
-        if (active) setError(String(e))
+        if (active) {
+          setError(String(e))
+          setReady(false)
+        }
       })
     return () => {
       active = false
@@ -116,7 +137,7 @@ interface TranscriptProps {
 
 export function Transcript({ onOpenNotebook, visible }: TranscriptProps) {
   const textLang = useTextLang()
-  const [snap, setSnap] = useState(getSnapshot)
+  const snap = useSyncExternalStore(subscribe, getSnapshot)
   const [settings, setSettings] = useState(getSettings)
   // Translate is offered when the chosen provider can be used: a DeepL key, or Kimochi Cloud.
   const { cloud } = useAccount()
@@ -132,6 +153,7 @@ export function Transcript({ onOpenNotebook, visible }: TranscriptProps) {
   }, [])
 
   const [addText, setAddText] = useState<string | null>(null)
+  const explainOpen = useSyncExternalStore(subscribeExplainState, () => getExplainState() !== null)
   const hasActivity = useActivity().length > 0
   // Auto OCR running: the ticker then just says so (and the Log keeps room for it).
   const autoOcr = Boolean(useViewState().state.autoOcrEnabled) && settings.inputSource === 'ocr'
@@ -157,7 +179,7 @@ export function Transcript({ onOpenNotebook, visible }: TranscriptProps) {
     followThreshold(settings.fontSizePx),
     selecting
   )
-  useEffect(() => subscribe(setSnap), [])
+
   useEffect(() => onSettingsChange(setSettings), [])
   const openNotebook = useRef(onOpenNotebook)
   useLayoutEffect(() => {
@@ -440,8 +462,16 @@ export function Transcript({ onOpenNotebook, visible }: TranscriptProps) {
           <LogMoreMenu />
         </div>
       </Bar>
-      <AddToNotebookModal text={addText} onClose={() => setAddText(null)} />
-      <ExplainModal />
+      {addText !== null && (
+        <Suspense fallback={null}>
+          <LazyAddToNotebookModal text={addText} onClose={() => setAddText(null)} />
+        </Suspense>
+      )}
+      {explainOpen && (
+        <Suspense fallback={null}>
+          <LazyExplainModal />
+        </Suspense>
+      )}
       <ScreenshotViewer />
     </div>
   )
