@@ -1,4 +1,5 @@
-import { lazy, memo, Suspense, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { onDemand } from '../../shell/onDemand'
 import { Checkbox, isComposing, Kbd, Tooltip } from '@kit'
 import { NotebookMatchChip } from './NotebookMatchChip'
 import { LineActionsMenu } from './LineActionsMenu'
@@ -16,7 +17,14 @@ import { useMentions } from '@texthooker/hooks/useMentions'
 import { useRowSelection } from '@texthooker/hooks/useLogSelection'
 import { lineKey } from '@texthooker/lib/logSelection'
 
-const LazyNoteMarkdown = lazy(() => import('./NoteMarkdown').then((m) => ({ default: m.NoteMarkdown })))
+const LazyNoteMarkdown = onDemand(
+  async () => ({ default: (await import('./NoteMarkdown')).NoteMarkdown }),
+  ({ ref, text, className, style }) => (
+    <div ref={ref} className={className} style={style}>
+      {text}
+    </div>
+  )
+)
 
 interface Props {
   line: Line
@@ -438,29 +446,17 @@ function NoteView({ line, translateEnabled }: Props) {
       <div className="note-card" data-tall={tall ? '' : undefined} data-open={open ? '' : undefined}>
         <NoteIcon />
         <div className="note-main">
-          <Suspense
-            fallback={
-              <div
-                ref={setBodyEl}
-                className="note-body explain-markdown"
-                style={tall && open ? { maxHeight: full } : undefined}
-              >
-                {line.text}
-              </div>
-            }
-          >
-            <LazyNoteMarkdown
-              ref={setBodyEl}
-              text={line.text}
-              sentence={line.text}
-              className="note-body explain-markdown"
-              style={tall && open ? { maxHeight: full } : undefined}
-              onClick={() => {
-                // A click (not the end of a selection) on a cut-short note opens it.
-                if (tall && !open && window.getSelection()?.isCollapsed) setOpen(true)
-              }}
-            />
-          </Suspense>
+          <LazyNoteMarkdown
+            ref={setBodyEl}
+            text={line.text}
+            sentence={line.text}
+            className="note-body explain-markdown"
+            style={tall && open ? { maxHeight: full } : undefined}
+            onClick={() => {
+              // A click (not the end of a selection) on a cut-short note opens it.
+              if (tall && !open && window.getSelection()?.isCollapsed) setOpen(true)
+            }}
+          />
           {tall ? (
             <button
               type="button"

@@ -52,7 +52,7 @@ test('a cold view shares an in-flight preload, ignores unmount and reopens synch
   }, Loading)
   View.preload()
   const first = mount(View)
-  assert.equal(first.rendered.type, Loading)
+  assert.deepEqual(first.rendered, { type: Loading, props: { id: 42 } })
   first.cleanup()
   const next = mount(View)
   request.resolve({ default: Page })

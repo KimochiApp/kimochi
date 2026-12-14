@@ -7,7 +7,7 @@ import { useEffect, useState, type ComponentType, type JSX } from 'react'
  */
 export function onDemand<P extends object>(
   load: () => Promise<{ default: ComponentType<P> }>,
-  Loading?: ComponentType,
+  Loading?: ComponentType<P>,
   preloaded?: () => ComponentType<P> | undefined
 ): ComponentType<P> & { preload: () => void } {
   let ready: ComponentType<P> | undefined
@@ -46,7 +46,7 @@ export function onDemand<P extends object>(
         live = false
       }
     }, [View])
-    return View ? <View {...props} /> : Loading ? <Loading /> : null
+    return View ? <View {...props} /> : Loading ? <Loading {...props} /> : null
   }
   return Object.assign(OnDemand, {
     preload: () => {
