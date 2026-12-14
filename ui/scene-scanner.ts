@@ -241,7 +241,6 @@ export class SceneScanner<Frame = unknown> {
    */
   private lookCostMs = 0
   private recentLooks: number[] = []
-  private sortedLooks: number[] = []
   private coldLook = true
   /** The last look's pixel fingerprint, read or not, for `readIfStill`. */
   private seenFingerprint: string | null = null
@@ -402,7 +401,6 @@ export class SceneScanner<Frame = unknown> {
     // The first look after starting loads the engine (Live Text took 650 ms cold against 8 ms
     // warm): it says nothing about what looking costs, and would hold the next looks back.
     this.recentLooks = []
-    this.sortedLooks = []
     this.coldLook = true
     this.seenFingerprint = null
     this.movingSince = null
@@ -624,17 +622,10 @@ export class SceneScanner<Frame = unknown> {
       cold = this.coldLook
       if (this.coldLook) this.coldLook = false
       else if (Number.isFinite(look) && look >= 0) {
-        // Keep the nine-sample median without copying and sorting every tick.
-        const expired = this.recentLooks.length === LOOK_COST_WINDOW ? this.recentLooks.shift() : undefined
         this.recentLooks.push(look)
-        if (expired !== look) {
-          const sorted = this.sortedLooks
-          if (expired !== undefined) sorted.splice(sorted.indexOf(expired), 1)
-          let index = sorted.length
-          while (index && sorted[index - 1] > look) index--
-          sorted.splice(index, 0, look)
-          this.lookCostMs = sorted[Math.floor(sorted.length / 2)]
-        }
+        if (this.recentLooks.length > LOOK_COST_WINDOW) this.recentLooks.shift()
+        const sorted = [...this.recentLooks].sort((a, b) => a - b)
+        this.lookCostMs = sorted[Math.floor(sorted.length / 2)]
       }
       this.counters.captures++
     } catch (error) {
@@ -756,12 +747,12 @@ export class SceneScanner<Frame = unknown> {
     if (!lines.length) this.counters.emptyObservations++
 
     const previous = this.latest
-    const busy = new Set<number>()
-    if (this.inFlight) for (const track of this.inFlight.snapshot.tracks) busy.add(track.version)
-    if (this.pending) for (const track of this.pending.snapshot.tracks) busy.add(track.version)
+    const busy = new Set([
+      ...SceneMemory.versions(this.inFlight?.snapshot ?? null),
+      ...SceneMemory.versions(this.pending?.snapshot ?? null)
+    ])
     const forced = this.forceNext
     this.forceNext = false
-    // Even identical pixels advance stability, expiry and pending rescues.
     const observed = this.scene.observe(lines, at, busy, forced)
     const snapshot = this.scene.snapshot(at)
     if (typeof sample.pinned === 'boolean') this.keeper.adoptPinned(sample.frame, sample.pinned)
@@ -793,7 +784,7 @@ export class SceneScanner<Frame = unknown> {
     if (observed.displayChanged) await this.redraw('observed', null)
     if (epoch !== this.epoch) return 'paused'
 
-    if (this.pending) for (const track of this.pending.snapshot.tracks) busy.add(track.version)
+    for (const version of SceneMemory.versions(this.pending?.snapshot ?? null)) busy.add(version)
     const ready = this.scene.readiness(at, this.settings.maxCandidateAgeMs, busy, forced)
     if (ready) {
       const reason = ready.reason
