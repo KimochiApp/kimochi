@@ -377,11 +377,39 @@ async fn on_popup_main<T: Send + 'static>(
     rx.await.map_err(|e| e.to_string())?
 }
 
-#[derive(Serialize, Clone, Default, PartialEq)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaItem {
     pub anki_filename: String,
     pub content_base64: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct EntryFieldPatch {
+    index: usize,
+    /// Only the fields on this entry that changed when media arrived (typically `audio`, and
+    /// `glossary` only when dictionary image `src` attributes were populated).
+    fields: serde_json::Map<String, Value>,
+}
+
+// Preserve the exact order and multiplicity of the new list. An integer
+// refers to an unchanged blob in the preceding snapshot for this lookup.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+enum MediaChange {
+    Reuse(usize),
+    Item(MediaItem),
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct MediaDeltaPayload {
+    lookup_id: u64,
+    audio_media: Vec<MediaChange>,
+    dictionary_media: Vec<MediaChange>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    entry_patches: Vec<EntryFieldPatch>,
 }
 
 #[derive(Serialize, Clone)]
@@ -392,6 +420,9 @@ pub enum ShowPayload {
         sentence: Option<String>,
     },
     Loaded {
+        /// Monotonic lookup generation used to correlate subsequent `popover:media` deltas.
+        #[serde(rename = "lookupId")]
+        lookup_id: u64,
         term: String,
         /// The lookup's first result (a new word), as opposed to the same lookup's media
         /// arriving later; the popup resets its navigation for a fresh one.
@@ -572,63 +603,76 @@ pub async fn show_popover(
     let preferred_height = height.clamp(120., 1000.).round();
     let width = preferred_width;
     let height = preferred_height;
-    let window = app.get_webview_window(&label(level)).ok_or_else(|| "popover window missing".to_string())?;
-
-    // cursor_x / cursor_y arrive in desktop points (event.screenX/Y on macOS, where they
-    // coincide; on Windows through ui/desktop-point.ts, since WebView2 may render at a scale
-    // above the display's). Find the monitor that contains the cursor so we put the popover
-    // on the same physical display the user is reading on.
-    // A Wayland layer-shell desktop lists no displays: the pop-up goes on the output the overlay
-    // is on (`desktop_panel_area`), in that output's coordinates, which are the overlay's.
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.run_on_main_thread(move || {
-        let _ = tx.send((crate::platform::desktop_display_infos(), crate::platform::desktop_panel_area()));
-    })
-    .map_err(|e| e.to_string())?;
-    let (displays, panel_area) = rx.await.map_err(|e| e.to_string())?;
-    // GNOME on Wayland lists no displays either; its Shell knows them.
+    // GNOME Wayland exposes its work areas through the Shell, off the GTK thread.
     #[cfg(target_os = "linux")]
-    let displays = if displays.is_empty() && crate::platform::gnome::reader_popups() {
+    let shell_displays = if crate::platform::gnome::reader_popups() {
         let monitors = tokio::task::spawn_blocking(crate::platform::gnome::monitors).await.unwrap_or_default();
-        monitors
-            .into_iter()
-            .enumerate()
-            .map(|(i, (bounds, work_area))| crate::platform::DisplayInfo {
-                id: i as u32,
-                source_id: String::new(),
-                bounds,
-                work_area,
-                scale_factor: 1.,
-            })
-            .collect()
+        Some(
+            monitors
+                .into_iter()
+                .enumerate()
+                .map(|(i, (bounds, work_area))| crate::platform::DisplayInfo {
+                    id: i as u32,
+                    source_id: String::new(),
+                    bounds,
+                    work_area,
+                    scale_factor: 1.,
+                })
+                .collect(),
+        )
     } else {
-        displays
+        None
     };
-    let target = displays
-        .iter()
-        .find(|m| {
-            let b = m.bounds;
-            cursor_x >= b.x && cursor_x < b.x + b.width && cursor_y >= b.y && cursor_y < b.y + b.height
-        })
-        .or_else(|| displays.first());
-    let (work, area) = match (target, panel_area) {
-        (Some(m), _) => (m.work_area, "display"),
-        (None, Some(panel)) => (panel, "panel"),
-        (None, None) => (kimochi_capture::Rect { x: 0., y: 0., width: 1920., height: 1080. }, "default"),
-    };
-    let (mon_x, mon_y, mon_w, mon_h) = (work.x, work.y, work.width, work.height);
+    #[cfg(not(target_os = "linux"))]
+    let shell_displays = None;
 
-    let (x, y, width, height) = place_card(anchor, (cursor_x, cursor_y), width, height, (mon_x, mon_y, mon_w, mon_h));
-    // Grow the window by SHADOW_PAD on sides/bottom and SHADOW_PAD_TOP on top so the visible
-    // card's drop-shadow lives inside transparent margin and doesn't get clipped by the OS window.
-    let win_w = width + 2.0 * SHADOW_PAD;
-    let win_h = height + SHADOW_PAD_TOP + SHADOW_PAD;
-    // Where Tauri's logical size and position are desktop points (macOS), they place the window;
-    // elsewhere the platform does, below, in one call (on a Wayland layer-shell desktop, Tauri's
-    // position is ignored and the pop-up opened in the output's top-left corner).
+    // Read current work areas and place the native window in one main-thread
+    // visit. No cached geometry can outlive an output switch or work-area change.
     let logical = crate::platform::tauri_places_in_desktop_points();
+    let (window, (x, y, width, height), rect, work, area) = on_popup_main(&app, level, move |window| {
+        let displays = shell_displays.unwrap_or_else(crate::platform::desktop_display_infos);
+        let panel_area = crate::platform::desktop_panel_area();
+        // cursor_x / cursor_y arrive in desktop points (event.screenX/Y on macOS, where they
+        // coincide; on Windows through ui/desktop-point.ts, since WebView2 may render at a scale
+        // above the display's). Find the monitor that contains the cursor so we put the popover
+        // on the same physical display the user is reading on.
+        // A Wayland layer-shell desktop lists no displays: the pop-up goes on the output the overlay
+        // is on (`desktop_panel_area`), in that output's coordinates, which are the overlay's.
+        let target = displays
+            .iter()
+            .find(|m| {
+                let b = m.bounds;
+                cursor_x >= b.x && cursor_x < b.x + b.width && cursor_y >= b.y && cursor_y < b.y + b.height
+            })
+            .or_else(|| displays.first());
+        let (work, area) = match (target, panel_area) {
+            (Some(m), _) => (m.work_area, "display"),
+            (None, Some(panel)) => (panel, "panel"),
+            (None, None) => (kimochi_capture::Rect { x: 0., y: 0., width: 1920., height: 1080. }, "default"),
+        };
+        let (mon_x, mon_y, mon_w, mon_h) = (work.x, work.y, work.width, work.height);
+
+        let card = place_card(anchor, (cursor_x, cursor_y), width, height, (mon_x, mon_y, mon_w, mon_h));
+        let (x, y, width, height) = card;
+        // The window includes transparent margins for the card's shadow.
+        let rect = kimochi_capture::Rect {
+            x: (x - SHADOW_PAD).round(),
+            y: (y - SHADOW_PAD_TOP).round(),
+            width: width + 2.0 * SHADOW_PAD,
+            height: height + SHADOW_PAD_TOP + SHADOW_PAD,
+        };
+        if !logical && LOOKUP_GEN[level].load(Ordering::Relaxed) == gen {
+            let _ = crate::platform::desktop_place(&window, rect);
+        }
+        Ok((window, card, rect, work, area))
+    })
+    .await?;
+    if LOOKUP_GEN[level].load(Ordering::Relaxed) != gen {
+        return Ok(());
+    }
     if logical {
-        let _ = window.set_size(LogicalSize::new(win_w, win_h));
+        let _ = window.set_size(LogicalSize::new(rect.width, rect.height));
+        let _ = window.set_position(LogicalPosition::new(rect.x, rect.y));
     }
 
     CARDS.lock().unwrap_or_else(|p| p.into_inner())[level] = Some((x, y, width, height));
@@ -641,26 +685,9 @@ pub async fn show_popover(
         "cursor": [cursor_x.round(), cursor_y.round()],
         "anchored": anchor.is_some(),
         "area": area,
-        "work": [mon_x, mon_y, mon_w, mon_h],
+        "work": [work.x, work.y, work.width, work.height],
         "by": if logical { "tauri" } else { "platform" },
     }));
-
-    // (x, y) above target the CARD's top-left. Subtract the shadow margins so the
-    // window's transparent margin sits behind the card. Tauri converts logical
-    // → physical using the destination monitor's scale factor.
-    if logical {
-        let _ = window.set_position(LogicalPosition::new((x - SHADOW_PAD).round(), (y - SHADOW_PAD_TOP).round()));
-    } else {
-        // Tauri's logical position is not desktop points under mixed DPI, so the
-        // platform places the window (on the main thread, which native placement needs).
-        let rect = kimochi_capture::Rect {
-            x: (x - SHADOW_PAD).round(),
-            y: (y - SHADOW_PAD_TOP).round(),
-            width: win_w,
-            height: win_h,
-        };
-        let _ = on_popup_main(&app, level, move |w| crate::platform::desktop_place(&w, rect)).await;
-    }
 
     let audio_autoplay_v = audio_autoplay.unwrap_or(true);
     let audio_volume_v = audio_volume.unwrap_or(0.9);
@@ -668,6 +695,7 @@ pub async fn show_popover(
         let (term, sentence, anki_config, base_url) =
             (term.clone(), sentence.clone(), anki_config.clone(), base_url.clone());
         move |fresh: bool, entries: Vec<Value>, audio_media, dictionary_media| ShowPayload::Loaded {
+            lookup_id: gen,
             term: term.clone(),
             fresh,
             entries,
@@ -790,13 +818,22 @@ pub async fn show_popover(
         let shown = Arc::new(Mutex::new(Shown { entries, ..Default::default() }));
         // Publish under the same lock as the update. A later step cannot overtake
         // this one and cause two copies of the same snapshot to be sent.
-        let emit = move |s: &Shown| {
-            if is_current() {
-                let _ = app2.emit_to(
-                    label(level),
-                    "popover:show",
-                    loaded(false, s.entries.clone(), s.audio.clone(), s.dictionary.clone()),
-                );
+        let emit = move |s: &Shown, update: MediaUpdate| {
+            if !is_current() {
+                return;
+            }
+            match update {
+                MediaUpdate::Unchanged => {}
+                MediaUpdate::Delta(delta) => {
+                    let _ = app2.emit_to(label(level), "popover:media", delta);
+                }
+                MediaUpdate::Full => {
+                    let _ = app2.emit_to(
+                        label(level),
+                        "popover:show",
+                        loaded(false, s.entries.clone(), s.audio.clone(), s.dictionary.clone()),
+                    );
+                }
             }
         };
 
@@ -814,13 +851,8 @@ pub async fn show_popover(
                 }
                 let audio = extract_media(&v, "audioMedia");
                 let dictionary = extract_media(&v, "dictionaryMedia");
-                if first == s.entries[0] && audio.is_empty() && dictionary.is_empty() {
-                    return;
-                }
-                s.entries[0] = first;
-                s.audio = audio;
-                s.dictionary = dictionary;
-                emit(&s);
+                let update = apply_first_media_update(gen, &mut s, first, audio, dictionary);
+                emit(&s, update);
             });
         }
 
@@ -844,7 +876,7 @@ pub async fn show_popover(
                         std::mem::swap(&mut s.entries[0], &mut all[0]);
                     }
                     s.entries = all;
-                    emit(&s);
+                    emit(&s, MediaUpdate::Full);
                 }
             }
         }
@@ -868,13 +900,10 @@ pub async fn show_popover(
             let entries = extract_entries(&v);
             let audio = extract_media(&v, "audioMedia");
             let dictionary = extract_media(&v, "dictionaryMedia");
-            // A single match often already has all its media from Step 3.
-            if entries != s.entries || audio != s.audio || dictionary != s.dictionary {
-                s.entries = entries;
-                s.audio = audio;
-                s.dictionary = dictionary;
-                emit(&s);
-            }
+            // A single match often already has all its media from Step 3; otherwise send only
+            // the new/changed media blobs and entry field diffs via `popover:media`.
+            let update = apply_all_media_update(gen, &mut s, entries, audio, dictionary);
+            emit(&s, update);
         }
     });
 
@@ -901,6 +930,100 @@ const MEDIA_SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
 /// Whether two lookups' entries are the same word, so one's media can go on the other.
 fn same_entry(a: &Value, b: &Value) -> bool {
     ["expression", "reading"].iter().all(|k| a.get(k) == b.get(k))
+}
+
+enum MediaUpdate {
+    Unchanged,
+    Delta(MediaDeltaPayload),
+    Full,
+}
+
+fn diff_media(existing: &[MediaItem], incoming: &[MediaItem]) -> Vec<MediaChange> {
+    incoming
+        .iter()
+        .map(|item| match existing.iter().position(|old| old == item) {
+            Some(i) => MediaChange::Reuse(i),
+            None => MediaChange::Item(item.clone()),
+        })
+        .collect()
+}
+
+// Step 3 updates one entry. Step 4 replaces the complete list. Patching is
+// lossless only for matching entries without field removals.
+fn media_update(
+    lookup_id: u64,
+    shown: &mut Shown,
+    entries: &[Value],
+    audio: Vec<MediaItem>,
+    dictionary: Vec<MediaItem>,
+) -> MediaUpdate {
+    let update = if entries.len() <= shown.entries.len() {
+        entry_patches(&shown.entries, entries).map(|entry_patches| {
+            if entry_patches.is_empty() && audio == shown.audio && dictionary == shown.dictionary {
+                return MediaUpdate::Unchanged;
+            }
+            MediaUpdate::Delta(MediaDeltaPayload {
+                lookup_id,
+                audio_media: diff_media(&shown.audio, &audio),
+                dictionary_media: diff_media(&shown.dictionary, &dictionary),
+                entry_patches,
+            })
+        })
+    } else {
+        None
+    };
+    shown.audio = audio;
+    shown.dictionary = dictionary;
+    update.unwrap_or(MediaUpdate::Full)
+}
+
+fn entry_patches(old: &[Value], new: &[Value]) -> Option<Vec<EntryFieldPatch>> {
+    let mut patches = Vec::new();
+    for (index, (before, after)) in old.iter().zip(new).enumerate() {
+        if !same_entry(before, after) {
+            return None;
+        }
+        let (before, after) = (before.as_object()?, after.as_object()?);
+        if before.keys().any(|key| !after.contains_key(key)) {
+            return None;
+        }
+        let fields: serde_json::Map<_, _> =
+            after.iter().filter(|(k, v)| before.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+        if !fields.is_empty() {
+            patches.push(EntryFieldPatch { index, fields });
+        }
+    }
+    Some(patches)
+}
+
+fn apply_first_media_update(
+    lookup_id: u64,
+    shown: &mut Shown,
+    first: Value,
+    audio: Vec<MediaItem>,
+    dictionary: Vec<MediaItem>,
+) -> MediaUpdate {
+    let update = media_update(lookup_id, shown, std::slice::from_ref(&first), audio, dictionary);
+    shown.entries[0] = first;
+    update
+}
+
+fn apply_all_media_update(
+    lookup_id: u64,
+    shown: &mut Shown,
+    entries: Vec<Value>,
+    audio: Vec<MediaItem>,
+    dictionary: Vec<MediaItem>,
+) -> MediaUpdate {
+    let update = if entries.len() == shown.entries.len() {
+        media_update(lookup_id, shown, &entries, audio, dictionary)
+    } else {
+        shown.audio = audio;
+        shown.dictionary = dictionary;
+        MediaUpdate::Full
+    };
+    shown.entries = entries;
+    update
 }
 
 fn extract_entries(v: &Value) -> Vec<Value> {
@@ -1154,5 +1277,83 @@ mod tests {
         assert_eq!(top_visible_level_in(&[true, false, false, false, false]), Some(0));
         assert_eq!(top_visible_level_in(&[true, true, true, false, false]), Some(2));
         assert_eq!(top_visible_level_in(&[true, true, true, true, true]), Some(4));
+    }
+
+    #[test]
+    fn media_deltas_carry_only_new_media_and_changed_fields() {
+        let glossary = "<style>.d{color:red}</style>".repeat(200);
+        let base_entries: Vec<Value> = (0..4)
+            .map(|i| {
+                serde_json::json!({
+                    "expression": format!("見る{i}"),
+                    "reading": format!("みる{i}"),
+                    "glossary": glossary,
+                    "audio": "",
+                })
+            })
+            .collect();
+        let mut shown = Shown { entries: base_entries.clone(), ..Default::default() };
+
+        // Step 3: first entry gets its audio without re-sending any glossary HTML.
+        let mut first_with_audio = base_entries[0].clone();
+        first_with_audio["audio"] = serde_json::json!("[sound:a0.mp3]");
+        let a0 = MediaItem { anki_filename: "a0.mp3".into(), content_base64: "AAAA".into() };
+        let MediaUpdate::Delta(step3) =
+            apply_first_media_update(42, &mut shown, first_with_audio, vec![a0.clone()], vec![])
+        else {
+            panic!("expected step 3 delta");
+        };
+        assert_eq!(step3.lookup_id, 42);
+        assert_eq!(step3.audio_media, vec![MediaChange::Item(a0.clone())]);
+        assert!(step3.dictionary_media.is_empty());
+        assert_eq!(step3.entry_patches.len(), 1);
+        assert_eq!(step3.entry_patches[0].index, 0);
+        assert_eq!(step3.entry_patches[0].fields.len(), 1);
+        assert_eq!(step3.entry_patches[0].fields["audio"], "[sound:a0.mp3]");
+
+        // Step 4: all entries arrive; entry 0 and a0.mp3 were already sent and are omitted from the delta.
+        let mut all_with_media = base_entries.clone();
+        all_with_media[0]["audio"] = serde_json::json!("[sound:a0.mp3]");
+        all_with_media[2]["audio"] = serde_json::json!("[sound:a2.mp3]");
+        let a2 = MediaItem { anki_filename: "a2.mp3".into(), content_base64: "BBBB".into() };
+        let MediaUpdate::Delta(step4) =
+            apply_all_media_update(42, &mut shown, all_with_media.clone(), vec![a0.clone(), a2.clone()], vec![])
+        else {
+            panic!("expected step 4 delta");
+        };
+        assert_eq!(step4.lookup_id, 42);
+        assert_eq!(step4.audio_media, vec![MediaChange::Reuse(0), MediaChange::Item(a2.clone())]);
+        assert_eq!(step4.entry_patches.len(), 1);
+        assert_eq!(step4.entry_patches[0].index, 2);
+        assert_eq!(step4.entry_patches[0].fields["audio"], "[sound:a2.mp3]");
+
+        // Re-applying identical state emits nothing.
+        assert!(matches!(
+            apply_all_media_update(42, &mut shown, all_with_media, vec![a0, a2], vec![]),
+            MediaUpdate::Unchanged
+        ));
+    }
+
+    #[test]
+    fn media_delta_preserves_order_removals_and_updated_blobs() {
+        let item = |file: &str, body: &str| MediaItem { anki_filename: file.into(), content_base64: body.into() };
+        let old = vec![item("a", "1"), item("b", "2"), item("c", "3")];
+        let changed = item("a", "4");
+        let delta = diff_media(&old, &[old[1].clone(), changed.clone(), old[1].clone()]);
+        assert_eq!(serde_json::to_value(&delta).unwrap(), serde_json::json!([1, changed, 1]));
+        assert!(diff_media(&old, &[]).is_empty());
+    }
+
+    #[test]
+    fn media_falls_back_to_snapshot_for_removed_fields_or_changed_entry_identity() {
+        let mut shown =
+            Shown { entries: vec![serde_json::json!({"expression":"猫","audio":"old"})], ..Default::default() };
+        for entry in [serde_json::json!({"expression":"猫"}), serde_json::json!({"expression":"犬"})] {
+            assert!(matches!(
+                apply_all_media_update(2, &mut shown, vec![entry.clone()], vec![], vec![]),
+                MediaUpdate::Full
+            ));
+            assert_eq!(shown.entries, vec![entry]);
+        }
     }
 }
