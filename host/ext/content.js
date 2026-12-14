@@ -6,7 +6,7 @@
 
 import { createPopupFocus, HACHIDORI_FOCUS } from '../../ui/popup-focus.js'
 
-/** `contentCss` as links and `contentScripts` as classic scripts, in manifest order, one at a time. */
+/** `contentCss` as links and `contentScripts` as classic scripts, fetched in parallel and executed in manifest order (`async = false`). */
 export async function injectContentScripts(win, { origin, descriptor, report }) {
   const doc = win.document
   // An http(s) page (`tauri dev`'s server) may not load a custom scheme's script or stylesheet
@@ -22,18 +22,24 @@ export async function injectContentScripts(win, { origin, descriptor, report }) 
     link.dataset.kimochiExtension = descriptor.id
     doc.head.append(link)
   }
-  for (const file of descriptor.contentScripts) {
-    await new Promise((resolve, reject) => {
-      const script = doc.createElement('script')
-      if (cors) script.crossOrigin = 'anonymous'
-      script.src = `${origin}/${file}`
-      script.async = false
-      script.dataset.kimochiExtension = descriptor.id
-      script.onload = () => resolve()
-      script.onerror = () => reject(Error(`Content script ${file} failed to load from ${origin}`))
-      ;(doc.head ?? doc.documentElement).append(script)
-    })
-  }
+  // Per HTML spec, dynamically inserted classic scripts with `async = false` fetch in parallel
+  // while preserving exact insertion-order execution.
+  const parent = doc.head ?? doc.documentElement
+  await Promise.all(
+    descriptor.contentScripts.map(
+      (file) =>
+        new Promise((resolve, reject) => {
+          const script = doc.createElement('script')
+          if (cors) script.crossOrigin = 'anonymous'
+          script.src = `${origin}/${file}`
+          script.async = false
+          script.dataset.kimochiExtension = descriptor.id
+          script.onload = () => resolve()
+          script.onerror = () => reject(Error(`Content script ${file} failed to load from ${origin}`))
+          parent.append(script)
+        })
+    )
+  )
   report({ check: 'ext-host-content-injected', scripts: descriptor.contentScripts.length })
 }
 
@@ -111,24 +117,43 @@ export function installScope(win, { origin, popupSelector, state }) {
     const stack = new Error().stack
     return !stack || stack.includes(origin)
   }
-  const allowed = (x, y) => {
-    if (!state.enabled) return false
-    const element = native.elementFromPoint.call(doc, x, y)
-    // Kimochi's own controls over scannable text (`data-no-scan`) are never looked up.
+  const allowed = (element) => {
     if (element?.closest?.('[data-no-scan]')) return false
     if (!state.scope) return true
-    if (!element) return false
-    const inScope = element.closest?.(state.scope)
-    // The line being read, for a mining screenshot of the frame it came from (capture.js).
-    if (inScope) state.lastTarget = inScope
-    return Boolean(inScope || element.closest?.(popupSelector))
+    const line = element?.closest?.(state.scope)
+    // Only an extension scan can change the transcript line used for mining screenshots.
+    if (line && line !== state.lastTarget && fromExtension()) state.lastTarget = line
+    return Boolean(line || element?.closest?.(popupSelector))
+  }
+  // Share one hit from elementFromPoint with the immediately following caret probe.
+  // Always hit-test elementFromPoint itself afresh: callers can change the DOM synchronously.
+  let pending = null
+  const clear = () => {
+    pending = null
   }
   const wrap = (name, empty) => {
     const original = native[name]
     if (typeof original !== 'function') return
+    const single = name === 'elementFromPoint'
     doc[name] = function (x, y, ...rest) {
-      if (fromExtension() && !allowed(x, y)) return empty()
-      return original.call(this === undefined ? doc : this, x, y, ...rest)
+      const target = this === undefined ? doc : this
+      if (target !== doc) return original.call(target, x, y, ...rest)
+      if (!state.enabled) {
+        pending = null
+        return fromExtension() ? empty() : original.call(doc, x, y, ...rest)
+      }
+      const reuse = !single && pending && pending.x === x && pending.y === y
+      const element = reuse ? pending.element : native.elementFromPoint.call(doc, x, y)
+      if (single) {
+        if (!pending) queueMicrotask(clear)
+        pending = { x, y, element }
+      } else {
+        pending = null
+      }
+
+      // App and extension callers agree on allowed hits.
+      if (!allowed(element) && fromExtension()) return empty()
+      return single ? element : original.call(doc, x, y, ...rest)
     }
   }
   wrap('caretRangeFromPoint', () => null)
@@ -143,11 +168,15 @@ export function popupRect(win, descriptor) {
   const host = win.document.querySelector(descriptor.popupSelector)
   if (!host) return null
   const root = host.shadowRoot ?? host
+  return partsRect(win, root.querySelectorAll(descriptor.popupParts))
+}
+
+function partsRect(win, parts) {
   let left = Infinity
   let top = Infinity
   let right = -Infinity
   let bottom = -Infinity
-  for (const element of root.querySelectorAll(descriptor.popupParts)) {
+  for (const element of parts) {
     const style = win.getComputedStyle(element)
     if (style.display === 'none' || style.visibility === 'hidden') continue
     const rect = element.getBoundingClientRect()
@@ -170,11 +199,17 @@ export function observePopup(win, descriptor, callback) {
   const doc = win.document
   let last = null
   let scheduled = false
+  let observedHost = null
   let observedRoot = null
   let stopped = false
   const observedParts = new Set()
   const resize = typeof win.ResizeObserver === 'function' ? new win.ResizeObserver(() => schedule()) : null
-  const inner = new win.MutationObserver(() => schedule())
+  const inner = new win.MutationObserver((records) => {
+    // ResizeObserver covers content reflow. Ignore changes strictly inside a visible
+    // part, but keep watching its ancestors and hidden siblings for the next show.
+    if (!resize || !records || records.some(({ target }) => !target.parentElement?.closest(descriptor.popupParts)))
+      schedule()
+  })
   const sameRect = (a, b) =>
     (a === null && b === null) || (a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
   const measure = () => {
@@ -185,12 +220,16 @@ export function observePopup(win, descriptor, callback) {
     if (root !== observedRoot) {
       inner.disconnect()
       observedRoot = root
-      if (root) inner.observe(root, { subtree: true, childList: true, attributes: true })
+      observedHost = host
+      if (root) {
+        const attributes = { attributes: true, attributeFilter: ['hidden', 'class', 'style'] }
+        inner.observe(root, { ...attributes, subtree: true, childList: true })
+        if (host !== root) inner.observe(host, attributes)
+      }
     }
+    const parts = root ? new Set(root.querySelectorAll(descriptor.popupParts)) : new Set()
     if (resize && root) {
-      // Observing an element delivers an initial resize notification, even if
-      // its size has not changed. Re-observing every measurement loops forever.
-      const parts = new Set(root.querySelectorAll(descriptor.popupParts))
+      // Re-observing unchanged elements would cause an endless resize loop.
       for (const element of observedParts) {
         if (!parts.has(element)) {
           resize.unobserve(element)
@@ -207,7 +246,7 @@ export function observePopup(win, descriptor, callback) {
       resize.disconnect()
       observedParts.clear()
     }
-    const rect = popupRect(win, descriptor)
+    const rect = partsRect(win, parts)
     if (sameRect(rect, last)) return
     last = rect
     try {
@@ -221,13 +260,18 @@ export function observePopup(win, descriptor, callback) {
     scheduled = true
     ;(win.requestAnimationFrame ?? ((f) => setTimeout(f, 16)))(measure)
   }
+  // Scrolling *inside* the popup shadow root does not move its outer bounding rect.
+  const onScroll = (event) => {
+    if (observedHost && event.composedPath().includes(observedHost)) return
+    schedule()
+  }
   const outer = new win.MutationObserver(() => schedule())
   // Popup hosts (`hachidori-host`, `#tenten-ja-window`) mount as direct children of
   // `documentElement` or `body`; avoiding `subtree: true` stops overlay word redraws and Log
   // updates from firing `observePopup` on every DOM node change.
   outer.observe(doc.documentElement, { childList: true })
   if (doc.body) outer.observe(doc.body, { childList: true })
-  win.addEventListener('scroll', schedule, true)
+  win.addEventListener('scroll', onScroll, true)
   win.addEventListener('resize', schedule)
   schedule()
   return () => {
@@ -235,7 +279,7 @@ export function observePopup(win, descriptor, callback) {
     outer.disconnect()
     inner.disconnect()
     resize?.disconnect()
-    win.removeEventListener('scroll', schedule, true)
+    win.removeEventListener('scroll', onScroll, true)
     win.removeEventListener('resize', schedule)
   }
 }
@@ -353,6 +397,19 @@ function lookupPoint(range) {
 }
 
 const cachedScrollers = new WeakMap()
+const SCROLLER_CANDIDATES =
+  '.gsm-hoshidicts-content-scroll, .gsm-hoshidicts-result-chrome, .gsm-hoshidicts-note-form, [class*="scroll"]'
+
+function pickScrollerIn(win, elements) {
+  let best = null
+  for (const element of elements) {
+    if (element.scrollHeight <= element.clientHeight + 1) continue
+    const overflow = win.getComputedStyle(element).overflowY
+    if (overflow !== 'auto' && overflow !== 'scroll') continue
+    if (!best || element.clientHeight > best.clientHeight) best = element
+  }
+  return best
+}
 
 function scroller(win, descriptor) {
   const host = win.document.querySelector(descriptor.popupSelector)
@@ -370,18 +427,18 @@ function scroller(win, descriptor) {
   ) {
     return cached
   }
-  let best = null
-  for (const part of parts) {
-    for (const element of [part, ...part.querySelectorAll('*')]) {
-      if (element.scrollHeight <= element.clientHeight + 1) continue
-      const overflow = win.getComputedStyle(element).overflowY
-      if (overflow !== 'auto' && overflow !== 'scroll') continue
-      // The deepest popup level is the last part; within it, the largest scroller.
-      if (!best || part !== best.part || element.clientHeight > best.element.clientHeight) best = { part, element }
+  // Search from the deepest popup level backwards, trying targeted scroll containers before
+  // ever falling back to `part.querySelectorAll('*')`.
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i]
+    const targeted = [part, ...part.querySelectorAll(SCROLLER_CANDIDATES)]
+    const found = pickScrollerIn(win, targeted) ?? pickScrollerIn(win, part.querySelectorAll('*'))
+    if (found) {
+      if (part === activePart) cachedScrollers.set(activePart, found)
+      return found
     }
   }
-  if (best?.element && best.part === activePart) cachedScrollers.set(activePart, best.element)
-  return best?.element ?? null
+  return null
 }
 
 /** The deepest open popup level: the last visible part (`descriptor.popupParts`). */

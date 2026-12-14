@@ -562,7 +562,8 @@ fn current_crop(service: &Service) -> Option<Crop> {
 
 // ---------------------------------------------------------------- view state
 
-#[tauri::command]
+// Dispatch IPC on Tauri's worker pool while keeping direct Rust callers synchronous.
+#[tauri::command(async)]
 fn report(app: tauri::AppHandle, state: State<Shared>, mut value: Value) {
     boot::complete(&mut value);
     record(&app, &state, value);
@@ -598,7 +599,7 @@ const EVIDENCE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// does not parse is set aside and its previous good copy loaded; it is never answered with `{}`
 /// (`chrome_storage`).
 #[tauri::command]
-fn storage_load(app: tauri::AppHandle, state: State<Shared>, extension: Option<String>) -> Reply<Value> {
+async fn storage_load(app: tauri::AppHandle, state: State<'_, Shared>, extension: Option<String>) -> Reply<Value> {
     let file = extensions::storage_file(extension.as_deref())?;
     let dir = data_dir(&app)?;
     // A dev build with a store of its own starts from the installed app's settings once; what
@@ -1750,10 +1751,10 @@ fn ext_relay_ws_info() -> Reply<relay_ws::WsRelayInfo> {
 
 /// A JSON body stays serialized across native; only the receiving JS context decodes it.
 #[tauri::command]
-fn ext_relay_bytes(
+async fn ext_relay_bytes(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
-    state: State<Shared>,
+    state: State<'_, Shared>,
     request: tauri::ipc::Request<'_>,
 ) -> Reply<()> {
     let target = request
@@ -1769,7 +1770,7 @@ fn ext_relay_bytes(
     let channel = state.relay_channels.lock().unwrap().get(&target).cloned();
     let Some(channel) = channel else {
         let payload = serde_json::from_slice(bytes).map_err(|e| format!("invalid: {e}"))?;
-        return ext_relay(app, window, state, Some(target), payload);
+        return ext_relay(app, window, state, Some(target), payload).await;
     };
     let seq = {
         let mut counters = state.relay_seq.lock().unwrap();
@@ -1796,10 +1797,10 @@ fn relay_envelope(from: &str, to: &str, seq: u64, bytes: &[u8]) -> Reply<String>
 }
 
 #[tauri::command]
-fn ext_relay(
+async fn ext_relay(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
-    state: State<Shared>,
+    state: State<'_, Shared>,
     target: Option<String>,
     payload: Value,
 ) -> Reply<()> {
@@ -3365,11 +3366,11 @@ async fn yomitan_request(window: tauri::WebviewWindow, url: String, body: Value)
     }
     let url = validate_configured_api_url(&url)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let client = reqwest::blocking::Client::builder()
-            .user_agent("Kimochi/0.1")
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|_| "native: could not initialize HTTP client")?;
+        let loopback = url.host_str().is_some_and(|host| {
+            host == "localhost"
+                || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        });
+        let client = dictionary_client(loopback)?;
         let response = client.post(url).json(&body).send().map_err(|e| format!("native: request failed ({e})"))?;
         let status = response.status();
         if !status.is_success() {
@@ -3379,6 +3380,22 @@ async fn yomitan_request(window: tauri::WebviewWindow, url: String, body: Value)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// Created on a blocking worker. Only a local dictionary endpoint bypasses the user's proxy.
+fn dictionary_client(loopback: bool) -> Reply<&'static reqwest::blocking::Client> {
+    use std::sync::OnceLock;
+    static LOCAL: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    static DEFAULT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    let slot = if loopback { &LOCAL } else { &DEFAULT };
+    if let Some(client) = slot.get() {
+        return Ok(client);
+    }
+    let builder = reqwest::blocking::Client::builder().user_agent("Kimochi/0.1").timeout(Duration::from_secs(15));
+    let client = if loopback { builder.no_proxy() } else { builder }
+        .build()
+        .map_err(|_| "native: could not initialize HTTP client")?;
+    Ok(slot.get_or_init(|| client))
 }
 
 /// Largest response `extension_fetch` will hand back: well above any word's audio.
@@ -3394,7 +3411,11 @@ const EXTENSION_FETCH_LIMIT: u64 = 32 * 1024 * 1024;
 /// an audio source is whatever URL the reader configured in Yomitan, and its query string is
 /// the term being looked up.
 #[tauri::command]
-async fn extension_fetch(window: tauri::WebviewWindow, url: String, method: Option<String>) -> Reply<Value> {
+async fn extension_fetch(
+    window: tauri::WebviewWindow,
+    url: String,
+    method: Option<String>,
+) -> Reply<tauri::ipc::Response> {
     if window.label() != OVERLAY {
         return Err("invalid: extension_fetch belongs to the extension host".into());
     }
@@ -3411,13 +3432,8 @@ async fn extension_fetch(window: tauri::WebviewWindow, url: String, method: Opti
         other => return Err(format!("invalid: {other} is not a read")),
     };
     tauri::async_runtime::spawn_blocking(move || {
-        use base64::Engine as _;
         use std::io::Read as _;
-        let client = reqwest::blocking::Client::builder()
-            .user_agent("Kimochi/0.1")
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|_| "native: could not initialize HTTP client")?;
+        let client = dictionary_client(false)?;
         let request = if head { client.head(url) } else { client.get(url) };
         let response = request.send().map_err(|e| format!("native: request failed ({e})"))?;
         let status = response.status();
@@ -3432,22 +3448,26 @@ async fn extension_fetch(window: tauri::WebviewWindow, url: String, method: Opti
                 Some((name.to_string(), value.to_str().ok()?.to_string()))
             })
             .collect();
-        let mut body = Vec::new();
+        // One binary frame: JSON metadata terminated by LF, then the unmodified body.
+        // JSON strings escape line breaks, including those in header values.
+        let mut body = serde_json::to_vec(&json!({
+            "status": status.as_u16(),
+            "statusText": status.canonical_reason().unwrap_or(""),
+            "headers": headers,
+        }))
+        .map_err(|e| e.to_string())?;
+        body.push(b'\n');
+        let start = body.len();
         if !head {
             response
                 .take(EXTENSION_FETCH_LIMIT + 1)
                 .read_to_end(&mut body)
                 .map_err(|e| format!("native: could not read the response ({e})"))?;
-            if body.len() as u64 > EXTENSION_FETCH_LIMIT {
+            if (body.len() - start) as u64 > EXTENSION_FETCH_LIMIT {
                 return Err("native: the response is too large".into());
             }
         }
-        Ok(json!({
-            "status": status.as_u16(),
-            "statusText": status.canonical_reason().unwrap_or(""),
-            "headers": headers,
-            "body": base64::engine::general_purpose::STANDARD.encode(&body),
-        }))
+        Ok(tauri::ipc::Response::new(body))
     })
     .await
     .map_err(|e| e.to_string())?

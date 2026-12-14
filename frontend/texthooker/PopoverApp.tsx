@@ -550,18 +550,20 @@ function EntryList({
     const id = requestAnimationFrame(() => setExpanded({ key: listKey, limit: nextLimit }))
     return () => cancelAnimationFrame(id)
   }, [entries.length, renderedLimit, listKey])
-  const visibleEntries = entries.length > renderedLimit ? entries.slice(0, renderedLimit) : entries
-
   // The dictionaries' stylesheets once for the whole list, not once per entry they appear in
   // (lib/glossaryStyles.ts); Add to Anki still gets each entry's glossary as Yomitan gave it.
-  const shared = useMemo(() => shareGlossaryStyles(visibleEntries.map((f) => f.glossary ?? '')), [visibleEntries])
-  const sheet = useMemo(() => displayCss(shared.css), [shared.css])
+  const shared = useMemo(() => shareGlossaryStyles(entries.map((f) => f.glossary ?? '')), [entries])
+  // Reusing the style node also avoids reparsing its HTML on expansion frames.
+  const styleNode = useMemo(() => {
+    const sheet = displayCss(shared.css)
+    return sheet ? <div hidden dangerouslySetInnerHTML={{ __html: sheet }} /> : null
+  }, [shared.css])
   const needsDictionaryImages = useMemo(
     () =>
       Boolean(baseUrl && term && state === 'loaded') &&
       stableDictMedia.length === 0 &&
-      visibleEntries.some((f) => hasGlossaryImages(f.glossary)),
-    [baseUrl, term, state, stableDictMedia.length, visibleEntries]
+      entries.some((f) => hasGlossaryImages(f.glossary)),
+    [baseUrl, term, state, stableDictMedia.length, entries]
   )
   const [fetchedMedia, setFetchedMedia] = useState<{ key: string; items: DictionaryMediaItem[][] } | null>(null)
   const [dictInfoState, setDictInfoState] = useState<{
@@ -600,9 +602,70 @@ function EntryList({
   }, [needsDictionaryImages, baseUrl, term, mediaKey])
   const entryImages = fetchedMedia?.key === mediaKey ? fetchedMedia.items : null
   const displayEntries = useMemo(
-    () => visibleEntries.map((f, i) => (f.glossary ? { ...f, glossary: shared.glossaries[i] } : f)),
-    [visibleEntries, shared.glossaries]
+    () => entries.map((f, i) => (f.glossary ? { ...f, glossary: shared.glossaries[i] } : f)),
+    [entries, shared.glossaries]
   )
+  // Reuse the JSX (including actions) across expansion frames. Only the visible
+  // slice mounts components, so sanitizing definitions stays spread across frames.
+  const list = useMemo(() => {
+    // Autoplay belongs to the first entry that actually has audio — the most
+    // exact match wins; shorter sub-term matches stay silent unless clicked.
+    const firstAudioIdx = entries.findIndex((f) => audioItemForEntry(f, stableAudioMedia) !== null)
+    return entries.map((f, i) => (
+      <div key={`${keyPrefix}:${term}:${i}`} className="popover-entry">
+        <TermDefinitionView
+          term={term}
+          state="loaded"
+          fields={displayEntries[i]}
+          dictionaryMedia={stableDictMedia}
+          entryImages={entryImages?.[i]}
+          dictionaryInfo={dictionaryInfo}
+          showPitchAccents={showPitchAccents}
+          onCrossRef={onCrossRef}
+          languageCode={language.code}
+          textLang={textLang}
+          actions={
+            <>
+              <PopoverAudio
+                item={audioItemForEntry(f, stableAudioMedia)}
+                autoplay={autoplay && i === firstAudioIdx}
+                volume={audioVolume}
+              />
+              {ankiConfig ? (
+                <PopoverAddToAnki
+                  term={f.expression || term}
+                  fields={f}
+                  audioMedia={stableAudioMedia}
+                  dictionaryMedia={stableDictMedia}
+                  sentence={sentence}
+                  config={ankiConfig}
+                  triggerNonce={i === 0 ? ankiTriggerNonce : undefined}
+                />
+              ) : null}
+            </>
+          }
+        />
+      </div>
+    ))
+  }, [
+    entries,
+    stableAudioMedia,
+    keyPrefix,
+    term,
+    displayEntries,
+    stableDictMedia,
+    entryImages,
+    dictionaryInfo,
+    showPitchAccents,
+    onCrossRef,
+    language.code,
+    textLang,
+    autoplay,
+    audioVolume,
+    ankiConfig,
+    sentence,
+    ankiTriggerNonce
+  ])
   if (state !== 'loaded') {
     return (
       <TermDefinitionView
@@ -614,49 +677,10 @@ function EntryList({
       />
     )
   }
-  // Autoplay belongs to the first entry that actually has audio — the most
-  // exact match wins; shorter sub-term matches stay silent unless clicked.
-  const firstAudioIdx = visibleEntries.findIndex((f) => audioItemForEntry(f, stableAudioMedia) !== null)
-  const list = visibleEntries.map((f, i) => (
-    <div key={`${keyPrefix}:${term}:${i}`} className="popover-entry">
-      <TermDefinitionView
-        term={term}
-        state="loaded"
-        fields={displayEntries[i]}
-        dictionaryMedia={stableDictMedia}
-        entryImages={entryImages?.[i]}
-        dictionaryInfo={dictionaryInfo}
-        showPitchAccents={showPitchAccents}
-        onCrossRef={onCrossRef}
-        languageCode={language.code}
-        textLang={textLang}
-        actions={
-          <>
-            <PopoverAudio
-              item={audioItemForEntry(f, stableAudioMedia)}
-              autoplay={autoplay && i === firstAudioIdx}
-              volume={audioVolume}
-            />
-            {ankiConfig ? (
-              <PopoverAddToAnki
-                term={f.expression || term}
-                fields={f}
-                audioMedia={stableAudioMedia}
-                dictionaryMedia={stableDictMedia}
-                sentence={sentence}
-                config={ankiConfig}
-                triggerNonce={i === 0 ? ankiTriggerNonce : undefined}
-              />
-            ) : null}
-          </>
-        }
-      />
-    </div>
-  ))
   return (
     <>
-      {sheet ? <div hidden dangerouslySetInnerHTML={{ __html: sheet }} /> : null}
-      {list}
+      {styleNode}
+      {list.slice(0, renderedLimit)}
     </>
   )
 }

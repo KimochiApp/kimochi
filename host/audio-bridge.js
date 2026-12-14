@@ -29,11 +29,18 @@ const INSTALLED = Symbol.for('kimochi.audioBridge.installed')
 /** The "not available" clip, about 5.65–5.69 s depending on the decoder. */
 const UNAVAILABLE_CLIP = { min: 5.6, max: 5.75 }
 
-function base64ToBytes(base64) {
-  const binary = atob(base64)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return bytes
+function unpackResponse(frame) {
+  // Native sends JSON up to the first LF and raw bytes thereafter. Some IPC
+  // transports deliver byte arrays instead of ArrayBuffers.
+  if (frame instanceof ArrayBuffer || Array.isArray(frame)) {
+    const bytes = new Uint8Array(frame)
+    const end = bytes.indexOf(10)
+    if (end < 0) throw new Error('Missing extension response metadata')
+    const meta = JSON.parse(new TextDecoder().decode(bytes.subarray(0, end)))
+    return { ...meta, body: bytes.length > end + 1 ? bytes.subarray(end + 1) : null }
+  }
+  // Older native builds can still serve the page during development.
+  return { ...frame, body: frame.body ? Uint8Array.from(atob(frame.body), (c) => c.charCodeAt(0)) : null }
 }
 
 /**
@@ -63,9 +70,9 @@ export function installBackendFetch(invoke, log) {
     if (init.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError')
 
     try {
-      const result = await invoke('extension_fetch', { url: url.href, method })
+      const result = unpackResponse(await invoke('extension_fetch', { url: url.href, method }))
       if (init.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError')
-      const body = method === 'HEAD' || !result.body ? null : base64ToBytes(result.body)
+      const body = method === 'HEAD' ? null : result.body
       // A Response cannot carry a 1xx/204/304 status with a body; the status alone is enough.
       const nullBody = [101, 204, 205, 304].includes(result.status)
       return new Response(nullBody ? null : body, {

@@ -28,7 +28,7 @@
 // the same answer.
 
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
 /// How many renamed files are remembered, newest kept. A card has a handful.
@@ -85,9 +85,10 @@ impl StoredNames {
     /// `(stored, sent)` for every file `server` renamed. Two sent names can share a stored file
     /// (the same content sent twice): the newest is the one read back.
     fn stored_to_sent(&self, server: &str) -> Vec<(&str, &str)> {
-        let mut pairs: Vec<(&str, &str)> = Vec::new();
+        let mut pairs = Vec::new();
+        let mut seen = HashSet::new();
         for r in self.renamed.iter().rev().filter(|r| r.server == server) {
-            if !pairs.iter().any(|(stored, _)| *stored == r.stored) {
+            if seen.insert(r.stored.as_str()) {
                 pairs.push((r.stored.as_str(), r.sent.as_str()));
             }
         }
@@ -97,11 +98,22 @@ impl StoredNames {
     /// `request` as it goes to `server`: with the stored names where it names files this server
     /// renamed. None when it names none, and goes out as it came.
     pub(crate) fn outgoing(&self, server: &str, request: &Value) -> Option<Value> {
+        // In particular, storeMediaFile carries a large base64 blob and never needs rewriting.
+        let action = request.get("action")?.as_str()?;
+        if action != "multi"
+            && action != "getMediaFilesNames"
+            && !FILE_ACTIONS.contains(&action)
+            && !NOTE_ACTIONS.contains(&action)
+            && !NOTES_ACTIONS.contains(&action)
+        {
+            return None;
+        }
         let pairs = self.sent_to_stored(server);
         if pairs.is_empty() {
             return None;
         }
         let mut out = request.clone();
+        let names = FieldNames::new(&pairs);
         let mut changed = false;
         each_call_mut(&mut out, |action, params| {
             if FILE_ACTIONS.contains(&action) {
@@ -109,10 +121,10 @@ impl StoredNames {
             } else if action == "getMediaFilesNames" {
                 changed |= rename_exact(params.get_mut("pattern"), &pairs);
             } else if NOTE_ACTIONS.contains(&action) {
-                changed |= rename_in_fields(params.get_mut("note"), &pairs);
+                changed |= rename_in_fields(params.get_mut("note"), &names);
             } else if NOTES_ACTIONS.contains(&action) {
                 for note in params.get_mut("notes").and_then(Value::as_array_mut).into_iter().flatten() {
-                    changed |= rename_in_fields(Some(note), &pairs);
+                    changed |= rename_in_fields(Some(note), &names);
                 }
             }
         });
@@ -189,6 +201,7 @@ impl StoredNames {
             }
             "notesInfo" => {
                 let pairs = self.stored_to_sent(server);
+                let names = FieldNames::new(&pairs);
                 if pairs.is_empty() {
                     return false;
                 }
@@ -197,7 +210,7 @@ impl StoredNames {
                 for note in result.as_array_mut().into_iter().flatten() {
                     for field in note.get_mut("fields").and_then(Value::as_object_mut).into_iter().flatten() {
                         if let Some(value) = field.1.get_mut("value") {
-                            changed |= rename_within(value, &pairs);
+                            changed |= rename_within(value, &names);
                         }
                     }
                 }
@@ -239,30 +252,84 @@ fn rename_exact(value: Option<&mut Value>, pairs: &[(&str, &str)]) -> bool {
 }
 
 /// Replaces the names inside each of a note's field values (`note.fields`: field → text).
-fn rename_in_fields(note: Option<&mut Value>, pairs: &[(&str, &str)]) -> bool {
+fn rename_in_fields(note: Option<&mut Value>, names: &FieldNames) -> bool {
     let fields = note.and_then(|note| note.get_mut("fields")).and_then(Value::as_object_mut);
     let mut changed = false;
     for (_, value) in fields.into_iter().flatten() {
-        changed |= rename_within(value, pairs);
+        changed |= rename_within(value, names);
     }
     changed
 }
 
-/// Replaces the names inside a text value.
-fn rename_within(value: &mut Value, pairs: &[(&str, &str)]) -> bool {
-    let Some(text) = value.as_str() else { return false };
-    let mut text = text.to_string();
-    let mut changed = false;
-    for (from, to) in pairs {
-        if let Some(next) = replace_name(&text, from, to) {
-            text = next;
-            changed = true;
+/// Build at most one index per reply/request, only if there are fields to rewrite.
+/// For names containing separators (spaces, slashes, etc.) retain the general matcher.
+struct FieldNames<'a> {
+    pairs: &'a [(&'a str, &'a str)],
+    index: std::cell::OnceCell<Option<HashMap<&'a str, (usize, &'a str)>>>,
+}
+
+impl<'a> FieldNames<'a> {
+    fn new(pairs: &'a [(&'a str, &'a str)]) -> Self {
+        Self { pairs, index: Default::default() }
+    }
+
+    fn replace(&self, text: &str) -> Option<String> {
+        let index = self.index.get_or_init(|| {
+            if self.pairs.len() < 16 {
+                return None;
+            }
+            self.pairs
+                .iter()
+                .enumerate()
+                .map(|(i, &(from, to))| {
+                    (from.chars().all(name_char) && to.chars().all(name_char)).then_some((from, (i, to)))
+                })
+                .collect()
+        });
+        let Some(index) = index else {
+            let mut out = None;
+            for &(from, to) in self.pairs {
+                if let Some(next) = replace_name(out.as_deref().unwrap_or(text), from, to) {
+                    out = Some(next);
+                }
+            }
+            return out;
+        };
+        let mut out = String::new();
+        let mut copied = 0;
+        let mut start = 0;
+        for (end, separator) in text.match_indices(|c| !name_char(c)).chain(std::iter::once((text.len(), ""))) {
+            let token = &text[start..end];
+            let offset = start;
+            start = end + separator.len();
+            if token.is_empty() {
+                continue;
+            }
+            let Some(&(mut order, mut replacement)) = index.get(token) else { continue };
+            // The original ordered passes also rewrite a replacement if a later pair names it.
+            while let Some(&(next, name)) = index.get(replacement) {
+                if next <= order {
+                    break;
+                }
+                order = next;
+                replacement = name;
+            }
+            out.push_str(&text[copied..offset]);
+            out.push_str(replacement);
+            copied = end;
         }
+        if copied == 0 {
+            return None;
+        }
+        out.push_str(&text[copied..]);
+        Some(out)
     }
-    if changed {
-        *value = json!(text);
-    }
-    changed
+}
+
+fn rename_within(value: &mut Value, names: &FieldNames) -> bool {
+    let Some(next) = value.as_str().and_then(|text| names.replace(text)) else { return false };
+    *value = Value::String(next);
+    true
 }
 
 /// A character a file name is made of, for telling `a.png` from the end of `data.png`.
@@ -301,6 +368,21 @@ mod tests {
     const SERVER: &str = "http://127.0.0.1:8765/";
     const SENT: &str = "hachidori_aa11.png";
     const STORED: &str = "mtn_5bc2.avif";
+
+    #[test]
+    fn indexed_names_preserve_boundaries_order_and_unusual_filenames() {
+        let mut pairs = vec![("a.png", "b.png"), ("b.png", "c.png"), ("c.png", "a.png")];
+        let filler: Vec<_> = (0..20).map(|n| format!("{n}.png")).collect();
+        pairs.extend(filler.iter().map(|s| (s.as_str(), "d.png")));
+        let fields = FieldNames::new(&pairs);
+        assert_eq!(
+            fields.replace("語a.png [sound:b.png] 1.png /1.pngx").unwrap(),
+            "語a.png [sound:a.png] d.png /1.pngx"
+        );
+        assert_eq!(fields.replace("語a.png"), None);
+        pairs.push(("one two.png", "two.png"));
+        assert_eq!(FieldNames::new(&pairs).replace("one two.png").unwrap(), "two.png");
+    }
 
     fn store(filename: &str) -> Value {
         json!({ "action": "storeMediaFile", "version": 6, "params": { "filename": filename, "data": "AAAA", "deleteExisting": false } })

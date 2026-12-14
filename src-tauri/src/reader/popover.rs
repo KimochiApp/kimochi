@@ -69,6 +69,7 @@ pub fn build_window(app: &AppHandle, level: usize) -> tauri::Result<tauri::Webvi
 pub fn mark_panel_ready(level: usize) {
     if level < LEVELS {
         PANEL_READY[level].store(true, Ordering::SeqCst);
+        READY_CHANGED[level].notify_waiters();
     }
 }
 
@@ -91,13 +92,13 @@ fn prepare_level(app: &AppHandle, level: usize) {
                     if let Err(error) = crate::platform::make_panel(&window) {
                         eprintln!("kimochi: nested dictionary pop-up is not a panel: {error}");
                     }
-                    PANEL_READY[level].store(true, Ordering::SeqCst);
+                    mark_panel_ready(level);
                     let _ = tx.send(());
                 });
                 if scheduled.is_ok() {
                     let _ = rx.await;
                 } else {
-                    PANEL_READY[level].store(true, Ordering::SeqCst);
+                    mark_panel_ready(level);
                 }
             }
             Err(error) => eprintln!("kimochi: nested dictionary pop-up: {error}"),
@@ -280,6 +281,19 @@ pub fn pointer(app: &AppHandle, x: f64, y: f64, shift: bool) {
 /// Each level's window has registered its listeners; `show_popover` waits for it.
 static READY: [AtomicBool; LEVELS] = [const { AtomicBool::new(false) }; LEVELS];
 
+static READY_CHANGED: [tokio::sync::Notify; LEVELS] = [const { tokio::sync::Notify::const_new() }; LEVELS];
+
+async fn wait_until_ready(level: usize) {
+    loop {
+        // Subscribe before checking both flags so neither transition can be missed.
+        let changed = READY_CHANGED[level].notified();
+        if READY[level].load(Ordering::SeqCst) && PANEL_READY[level].load(Ordering::SeqCst) {
+            return;
+        }
+        changed.await;
+    }
+}
+
 #[tauri::command]
 pub async fn reader_popup_ready(window: tauri::WebviewWindow) {
     // The card and its shadow are drawn by CSS inside a transparent window.
@@ -291,6 +305,7 @@ pub async fn reader_popup_ready(window: tauri::WebviewWindow) {
     let _ = window.set_shadow(false);
     if let Some(level) = level_of(window.label()) {
         READY[level].store(true, Ordering::SeqCst);
+        READY_CHANGED[level].notify_waiters();
     }
 }
 
@@ -362,7 +377,7 @@ async fn on_popup_main<T: Send + 'static>(
     rx.await.map_err(|e| e.to_string())?
 }
 
-#[derive(Serialize, Clone, Default)]
+#[derive(Serialize, Clone, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaItem {
     pub anki_filename: String,
@@ -525,21 +540,9 @@ pub async fn show_popover(
             yomitan::entries(&base_url, &term, yomitan::Stage::First, &current).await
         })
     });
-    // And the first entry's media alone, which is what autoplay plays: cached so re-hovering
-    // skips the HTTP call completely, and skipped if full media is already cached above.
-    let first_media = (!is_notebook && fetch_media && cached_all_media.is_none()).then(|| {
-        let (base_url, term) = (base_url.clone(), term.clone());
-        tokio::spawn(async move { yomitan::ankifields_media_cached(&base_url, &term, 1).await })
-    });
 
     prepare_level(&app, level);
-    for _ in 0..100 {
-        if READY[level].load(Ordering::SeqCst) && PANEL_READY[level].load(Ordering::SeqCst) {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    if !READY[level].load(Ordering::SeqCst) || !PANEL_READY[level].load(Ordering::SeqCst) {
+    if tokio::time::timeout(std::time::Duration::from_secs(5), wait_until_ready(level)).await.is_err() {
         return Err("Dictionary popup is still loading; retry shortly".into());
     }
     // Wait for the lookup before moving the window, so the popup showing now stays put with its
@@ -747,7 +750,7 @@ pub async fn show_popover(
     // Four steps:
     //   1. the first entries, no media (tens of ms), usually already shown above
     //   2. every entry, no media, when the first answer may not have had them all
-    //   3. the first entry's media (started with 1), put on that entry as soon as it lands, so
+    //   3. the first entry's media (after 1), put on that entry as soon as it lands, so
     //      its audio plays at once
     //   4. every entry's fields + media (audio downloads can take seconds) → re-emit with
     //      audio/dictionary media attached; the frontend reconciles in place.
@@ -785,14 +788,11 @@ pub async fn show_popover(
             return;
         }
         let shown = Arc::new(Mutex::new(Shown { entries, ..Default::default() }));
-        let emit = {
-            let (app, shown, loaded) = (app2.clone(), shown.clone(), loaded.clone());
-            move || {
-                if !is_current() {
-                    return;
-                }
-                let s = shown.lock().unwrap_or_else(|p| p.into_inner());
-                let _ = app.emit_to(
+        // Publish under the same lock as the update. A later step cannot overtake
+        // this one and cause two copies of the same snapshot to be sent.
+        let emit = move |s: &Shown| {
+            if is_current() {
+                let _ = app2.emit_to(
                     label(level),
                     "popover:show",
                     loaded(false, s.entries.clone(), s.audio.clone(), s.dictionary.clone()),
@@ -800,25 +800,28 @@ pub async fn show_popover(
             }
         };
 
-        // Step 3, started at once for autoplay.
-        if fetch_media {
-            if let Some(first_media) = first_media {
-                let (shown, emit) = (shown.clone(), emit.clone());
-                tauri::async_runtime::spawn(async move {
-                    let Ok(Ok(v)) = first_media.await else { return };
-                    let Some(first) = extract_entries(&v).into_iter().next() else { return };
-                    {
-                        let mut s = shown.lock().unwrap_or_else(|p| p.into_inner());
-                        if s.all_media || !s.entries.first().is_some_and(|e| same_entry(&first, e)) {
-                            return;
-                        }
-                        s.entries[0] = first;
-                        s.audio = extract_media(&v, "audioMedia");
-                        s.dictionary = extract_media(&v, "dictionaryMedia");
-                    }
-                    emit();
-                });
-            }
+        // Start autoplay only once the first fields are delivered. A single-threaded
+        // helper must never put an audio download ahead of the first definition.
+        if fetch_media && is_current() {
+            let (shown, emit) = (shown.clone(), emit.clone());
+            let (base_url, term) = (base_url.clone(), term2.clone());
+            tauri::async_runtime::spawn(async move {
+                let Ok(v) = yomitan::ankifields_media_cached(&base_url, &term, 1).await else { return };
+                let Some(first) = extract_entries(&v).into_iter().next() else { return };
+                let mut s = shown.lock().unwrap_or_else(|p| p.into_inner());
+                if s.all_media || !s.entries.first().is_some_and(|e| same_entry(&first, e)) {
+                    return;
+                }
+                let audio = extract_media(&v, "audioMedia");
+                let dictionary = extract_media(&v, "dictionaryMedia");
+                if first == s.entries[0] && audio.is_empty() && dictionary.is_empty() {
+                    return;
+                }
+                s.entries[0] = first;
+                s.audio = audio;
+                s.dictionary = dictionary;
+                emit(&s);
+            });
         }
 
         // Step 2: skip if Step 1 already served Stage::All from cache.
@@ -833,26 +836,15 @@ pub async fn show_popover(
             }
             let current = is_current;
             if let Ok(v) = yomitan::entries(&base_url, &term2, yomitan::Stage::All, &current).await {
-                let all = extract_entries(&v);
-                let grew = {
-                    let mut s = shown.lock().unwrap_or_else(|p| p.into_inner());
-                    let grew = !s.all_media && all.len() > s.entries.len();
-                    if grew {
-                        // The first entry may already carry its media (step 3): it stays.
-                        let kept = std::mem::take(&mut s.entries);
-                        s.entries = all
-                            .into_iter()
-                            .enumerate()
-                            .map(|(i, e)| match kept.get(i) {
-                                Some(k) if i == 0 && same_entry(k, &e) => k.clone(),
-                                _ => e,
-                            })
-                            .collect();
+                let mut all = extract_entries(&v);
+                let mut s = shown.lock().unwrap_or_else(|p| p.into_inner());
+                if all.len() > s.entries.len() {
+                    // The first entry may already carry its media (step 3): it stays.
+                    if same_entry(&s.entries[0], &all[0]) {
+                        std::mem::swap(&mut s.entries[0], &mut all[0]);
                     }
-                    grew
-                };
-                if grew {
-                    emit();
+                    s.entries = all;
+                    emit(&s);
                 }
             }
         }
@@ -871,14 +863,18 @@ pub async fn show_popover(
         // On error, stay silent — the fields-only payload is already
         // showing and is strictly better than replacing it with an error.
         if let Ok(v) = yomitan::ankifields_media(&base_url, &term2).await {
-            {
-                let mut s = shown.lock().unwrap_or_else(|p| p.into_inner());
-                s.all_media = true;
-                s.entries = extract_entries(&v);
-                s.audio = extract_media(&v, "audioMedia");
-                s.dictionary = extract_media(&v, "dictionaryMedia");
+            let mut s = shown.lock().unwrap_or_else(|p| p.into_inner());
+            s.all_media = true;
+            let entries = extract_entries(&v);
+            let audio = extract_media(&v, "audioMedia");
+            let dictionary = extract_media(&v, "dictionaryMedia");
+            // A single match often already has all its media from Step 3.
+            if entries != s.entries || audio != s.audio || dictionary != s.dictionary {
+                s.entries = entries;
+                s.audio = audio;
+                s.dictionary = dictionary;
+                emit(&s);
             }
-            emit();
         }
     });
 
