@@ -623,14 +623,15 @@ pub async fn show_popover(
     } else {
         None
     };
-    #[cfg(not(target_os = "linux"))]
-    let shell_displays = None;
 
     // Read current work areas and place the native window in one main-thread
     // visit. No cached geometry can outlive an output switch or work-area change.
     let logical = crate::platform::tauri_places_in_desktop_points();
     let (window, (x, y, width, height), rect, work, area) = on_popup_main(&app, level, move |window| {
+        #[cfg(target_os = "linux")]
         let displays = shell_displays.unwrap_or_else(crate::platform::desktop_display_infos);
+        #[cfg(not(target_os = "linux"))]
+        let displays = crate::platform::desktop_display_infos();
         let panel_area = crate::platform::desktop_panel_area();
         // cursor_x / cursor_y arrive in desktop points (event.screenX/Y on macOS, where they
         // coincide; on Windows through ui/desktop-point.ts, since WebView2 may render at a scale
