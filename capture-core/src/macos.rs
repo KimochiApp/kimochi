@@ -12,7 +12,7 @@
 //! The one-shot path remains for thumbnails, which are scaled on the GPU rather than
 //! captured at full size, and as the fallback when a stream cannot produce a frame.
 use super::*;
-use crate::pixels::{bgra_crop_to_rgba, crop_pixels, unpremultiply};
+use crate::pixels::{bgra_crop_to_rgba_straight, crop_pixels, unpremultiply};
 use screencapturekit::{
     cm::{CMSampleBufferSCExt, SCFrameStatus},
     cv::CVPixelBufferLockFlags,
@@ -416,8 +416,7 @@ fn frame_from_stream(
         Ok([x, y, w, h]) => [x, y, w, h],
         Err(error) => return Ok(Err(error)),
     };
-    let mut pixels = bgra_crop_to_rgba(bytes, stride, [crop[0] + fx, crop[1] + fy, crop[2], crop[3]]);
-    unpremultiply(&mut pixels);
+    let pixels = bgra_crop_to_rgba_straight(bytes, stride, [crop[0] + fx, crop[1] + fy, crop[2], crop[3]]);
     let [_, _, w, h] = crop;
     Ok(Ok(Frame {
         info: FrameInfo {

@@ -37,13 +37,9 @@ pub fn content_key(frame: &crate::Frame) -> u64 {
     frame.info.width.hash(&mut hash);
     frame.info.height.hash(&mut hash);
     frame.info.crop_pixels.hash(&mut hash);
-    frame.pixels.hash(&mut hash);
+    // Keep structured metadata hashing, but stream the large pixel buffer only once.
+    xxhash_rust::xxh3::xxh3_64(&frame.pixels).hash(&mut hash);
     hash.finish()
-}
-
-/// Rec. 601 luminance, matching `ui/dhash.ts` so the two describe the same thing.
-fn luma(r: f64, g: f64, b: f64) -> f64 {
-    r * 0.299 + g * 0.587 + b * 0.114
 }
 
 /// 64-bit difference hash of an RGBA buffer, as 16 lowercase hex characters.
@@ -77,17 +73,21 @@ pub fn dhash_rgba(pixels: &[u8], width: u32, height: u32) -> Option<String> {
             let x1 = (((u64::from(cx) + 1) * u64::from(width)).div_ceil(u64::from(HASH_WIDTH)) as u32)
                 .max(x0 + 1)
                 .min(width);
-            let mut total = 0.0f64;
-            let mut count = 0u32;
+            // Sum channels before weighting so even sub-level differences survive.
+            // Integer Rec. 601 avoids per-pixel floating point and rounding.
+            let mut sums = [0u64; 3];
             for y in y0..y1 {
                 let row = y as usize * width as usize * 4;
-                for x in x0..x1 {
-                    let i = row + x as usize * 4;
-                    total += luma(f64::from(pixels[i]), f64::from(pixels[i + 1]), f64::from(pixels[i + 2]));
-                    count += 1;
+                let span = &pixels[row + x0 as usize * 4..row + x1 as usize * 4];
+                for p in span.as_chunks::<4>().0 {
+                    sums[0] += u64::from(p[0]);
+                    sums[1] += u64::from(p[1]);
+                    sums[2] += u64::from(p[2]);
                 }
             }
-            cells[(cy * HASH_WIDTH + cx) as usize] = if count == 0 { 0.0 } else { total / f64::from(count) };
+            let [r, g, b] = sums;
+            let count = u64::from(x1 - x0) * u64::from(y1 - y0);
+            cells[(cy * HASH_WIDTH + cx) as usize] = (299 * r + 587 * g + 114 * b) as f64 / count as f64;
         }
     }
 
@@ -164,6 +164,14 @@ mod tests {
     }
 
     #[test]
+    fn sub_level_luma_changes_survive_averaging() {
+        // A single blue level in the first cell is less than one grey level.
+        let mut pixels = solid(18, 8, 0);
+        pixels[2] = 1;
+        assert_eq!(dhash_rgba(&pixels, 18, 8).unwrap(), "8000000000000000");
+    }
+
+    #[test]
     fn a_flat_image_has_no_set_bits() {
         assert_eq!(dhash_rgba(&solid(64, 64, 128), 64, 64).unwrap(), format!("{:016x}", 0u64));
     }
@@ -174,8 +182,8 @@ mod tests {
         assert_eq!(hash, format!("{:016x}", 0u64));
 
         let mut mirrored = ramp(64, 64);
-        for row in mirrored.chunks_exact_mut(64 * 4) {
-            let flipped: Vec<u8> = row.chunks_exact(4).rev().flatten().copied().collect();
+        for row in mirrored.as_chunks_mut::<256>().0 {
+            let flipped: Vec<u8> = row.as_chunks::<4>().0.iter().rev().flatten().copied().collect();
             row.copy_from_slice(&flipped);
         }
         assert_eq!(dhash_rgba(&mirrored, 64, 64).unwrap(), format!("{:016x}", u64::MAX));

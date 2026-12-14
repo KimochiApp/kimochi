@@ -563,6 +563,17 @@ pub(crate) mod backend {
         }
         /// The newest frame, waiting up to `limit` for the first one.
         pub(crate) fn frame(&self, limit: Duration, after: Option<Instant>) -> Option<Arc<LatestFrame>> {
+            self.frame_region(limit, after, None).map(|(frame, _)| frame)
+        }
+
+        /// Only whole frames enter the shared cache. A fresh cropped read converts
+        /// directly from the plane, relative to PipeWire's own visible region.
+        fn frame_region(
+            &self,
+            limit: Duration,
+            after: Option<Instant>,
+            crop: Option<Crop>,
+        ) -> Option<(Arc<LatestFrame>, (u32, u32))> {
             let raw = self.raw.lock().unwrap();
             let (raw, _) = self
                 .arrived
@@ -576,20 +587,24 @@ pub(crate) mod backend {
             let generation = self.generation.load(Ordering::SeqCst);
             let mut converted = self.converted.lock().unwrap();
             if let Some((_, latest)) = converted.as_ref().filter(|(made, _)| *made == generation) {
-                return Some(latest.clone());
+                return Some((latest.clone(), (latest.width, latest.height)));
             }
+            let [left, top, fw, fh] = frame.region;
+            let [x, y, w, h] = crop_rect(crop, fw, fh).ok()?;
             let pixels = plane_to_rgba(
                 &frame.bytes,
                 frame.offset,
                 frame.stride,
                 frame.width,
                 frame.height,
-                frame.region,
+                [left.checked_add(x)?, top.checked_add(y)?, w, h],
                 frame.order,
             )?;
-            let latest = Arc::new(LatestFrame { pixels, width: frame.region[2], height: frame.region[3] });
-            *converted = Some((generation, latest.clone()));
-            Some(latest)
+            let latest = Arc::new(LatestFrame { pixels, width: w, height: h });
+            if (w, h) == (fw, fh) {
+                *converted = Some((generation, latest.clone()));
+            }
+            Some((latest, (fw, fh)))
         }
     }
 
@@ -1684,7 +1699,9 @@ pub(crate) mod backend {
             let after = if stream.kind == StreamKind::Window { None } else { after };
             let resolve_ms = elapsed_ms(start);
             let acquisition = Instant::now();
-            let frame = slot.frame(FIRST_FRAME_WAIT, after).ok_or_else(|| {
+            // Validate the reference rectangle before waiting for the actual plane size.
+            crop_rect(crop, 1, 1)?;
+            let (frame, (fw, fh)) = slot.frame_region(FIRST_FRAME_WAIT, after, crop).ok_or_else(|| {
                 if slot.ended.load(Ordering::SeqCst) {
                     stale_source()
                 } else {
@@ -1693,14 +1710,19 @@ pub(crate) mod backend {
             })?;
             let acquisition_ms = elapsed_ms(acquisition);
 
-            let (fw, fh) = (frame.width, frame.height);
             if fw == 0 || fh == 0 || u64::from(fw) * u64::from(fh) > MAX_PIXELS {
                 return Err(CaptureError::new("dimensions", "Invalid or larger than 64 megapixel source"));
             }
             let copying = Instant::now();
             let crop = crop_rect(crop, fw, fh)?;
-            let mut pixels =
-                if crop == [0, 0, fw, fh] { frame.pixels.clone() } else { crop_pixels(&frame.pixels, fw, crop) };
+            let mut pixels = if (frame.width, frame.height) == (crop[2], crop[3]) {
+                match Arc::try_unwrap(frame) {
+                    Ok(owned) => owned.pixels,
+                    Err(shared) => shared.pixels.clone(),
+                }
+            } else {
+                crop_pixels(&frame.pixels, fw, crop)
+            };
             let base_scale = frame_scale(fw, stream.size);
             let (mut info_crop, mut full, mut scale) = (crop, (fw, fh), base_scale);
             if let Some(edge) = edge {
@@ -1993,6 +2015,20 @@ pub(crate) mod backend {
             shared.stop.store(true, Ordering::SeqCst);
             // Disconnecting on the backend's stop reports Paused → Unconnected.
             shared.note_end(|| panic!("a stop asked for is not why the share ended"));
+        }
+
+        #[test]
+        fn a_crop_is_relative_to_the_plane_region_and_does_not_replace_the_full_frame() {
+            let slot = Slot::default();
+            let data: Vec<_> = (0..80).collect();
+            slot.publish_raw(&data, 0, 20, 5, 4, [1, 1, 4, 3], PixelOrder::Rgba);
+            let crop = Crop { x: 1, y: 1, width: 2, height: 1, reference_width: 4, reference_height: 3 };
+            let (part, size) = slot.frame_region(Duration::ZERO, None, Some(crop)).unwrap();
+            assert_eq!(size, (4, 3));
+            assert_eq!(part.pixels, data[48..56]);
+            let full = slot.frame(Duration::ZERO, None).unwrap();
+            assert_eq!((full.width, full.height), (4, 3));
+            assert_eq!(crop_pixels(&full.pixels, 4, [1, 1, 2, 1]), part.pixels);
         }
 
         #[test]

@@ -11,11 +11,28 @@ pub fn bgra_crop_to_rgba(source: &[u8], stride: usize, crop: [u32; 4]) -> Vec<u8
     let mut out = vec![0u8; row_bytes * h as usize];
     for (row, target) in (y..y + h).zip(out.chunks_exact_mut(row_bytes)) {
         let from = row as usize * stride + x as usize * 4;
-        for (p, q) in source[from..from + row_bytes].chunks_exact(4).zip(target.chunks_exact_mut(4)) {
+        for (p, q) in source[from..from + row_bytes].as_chunks::<4>().0.iter().zip(target.as_chunks_mut::<4>().0) {
             // One word per pixel: swap the red and blue bytes, keep green and alpha.
             let v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
             let swapped = (v & 0xFF00_FF00) | ((v >> 16) & 0xFF) | ((v & 0xFF) << 16);
             q.copy_from_slice(&swapped.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Convert a premultiplied BGRA crop directly to straight RGBA.
+/// Downscaling still needs premultiplied pixels until after the averaging.
+pub fn bgra_crop_to_rgba_straight(source: &[u8], stride: usize, [x, y, w, h]: [u32; 4]) -> Vec<u8> {
+    let bytes = w as usize * 4;
+    let mut out = vec![0; bytes * h as usize];
+    for (row, target) in (y..y + h).zip(out.chunks_exact_mut(bytes)) {
+        let start = row as usize * stride + x as usize * 4;
+        for (src, dst) in source[start..start + bytes].chunks(64).zip(target.chunks_mut(64)) {
+            for (p, q) in src.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<4>().0) {
+                *q = [p[2], p[1], p[0], p[3]];
+            }
+            straighten_block(dst);
         }
     }
     out
@@ -27,7 +44,21 @@ pub fn bgra_crop_to_rgba(source: &[u8], stride: usize, crop: [u32; 4]) -> Vec<u8
 /// representations, which is every pixel of an ordinary screen capture, so the
 /// division is only paid where there is real translucency.
 pub fn unpremultiply(pixels: &mut [u8]) {
-    for p in pixels.chunks_exact_mut(4) {
+    for block in pixels.chunks_mut(64) {
+        straighten_block(block);
+    }
+}
+
+#[inline]
+fn straighten_block(block: &mut [u8]) {
+    // Most screen pixels are opaque. Test sixteen alphas together before
+    // taking the per-pixel branch for blocks containing translucency.
+    if let Ok(bytes) = <&[u8; 64]>::try_from(&*block) {
+        if bytes.as_chunks::<4>().0.iter().fold(255, |alpha, p| alpha & p[3]) == 255 {
+            return;
+        }
+    }
+    for p in block.as_chunks_mut::<4>().0 {
         let a = u32::from(p[3]);
         if a > 0 && a < 255 {
             for v in &mut p[..3] {
@@ -42,9 +73,14 @@ pub fn unpremultiply(pixels: &mut [u8]) {
 /// development builds too (`[profile.dev.package.kimochi-capture]`), where it runs on every
 /// Auto OCR look.
 pub fn rgba_rows_to_rgb(source: &[u8], width: usize, height: usize, stride: usize) -> Vec<u8> {
-    let mut rgb = vec![0u8; width * height * 3];
+    let mut rgb = vec![0; width * height * 3];
     for (row, target) in source.chunks(stride).take(height).zip(rgb.chunks_exact_mut(width * 3)) {
-        for (p, q) in row[..width * 4].chunks_exact(4).zip(target.chunks_exact_mut(3)) {
+        let (groups, tail) = row[..width * 4].as_chunks::<16>();
+        let (packed, rest) = target.as_chunks_mut::<12>();
+        for (p, q) in groups.iter().zip(packed) {
+            q.copy_from_slice(&[p[0], p[1], p[2], p[4], p[5], p[6], p[8], p[9], p[10], p[12], p[13], p[14]]);
+        }
+        for (p, q) in tail.as_chunks::<4>().0.iter().zip(rest.as_chunks_mut::<3>().0) {
             q.copy_from_slice(&p[..3]);
         }
     }
@@ -105,7 +141,7 @@ pub fn box_downscale(source: &[u8], width: u32, height: u32, to_width: u32, to_h
             let mut sum = [0u64; 4];
             for row in top..bottom {
                 let line = &source[row * row_bytes..(row + 1) * row_bytes];
-                for p in line[left * 4..right * 4].chunks_exact(4) {
+                for p in line[left * 4..right * 4].as_chunks::<4>().0 {
                     for (s, v) in sum.iter_mut().zip(p) {
                         *s += u64::from(*v);
                     }
@@ -141,6 +177,31 @@ mod tests {
             out.extend_from_slice(&[r, g, b, a]);
         }
         out
+    }
+
+    #[test]
+    fn fused_crops_match_separate_conversion_across_block_boundaries() {
+        let mut source = buffer(53, 7);
+        source[0..128].fill(255);
+        for rect in [[0, 0, 53, 7], [3, 1, 32, 5], [1, 2, 17, 4], [52, 6, 1, 1]] {
+            let mut expected = bgra_crop_to_rgba(&source, 53 * 4, rect);
+            unpremultiply(&mut expected);
+            assert_eq!(bgra_crop_to_rgba_straight(&source, 53 * 4, rect), expected);
+        }
+    }
+
+    #[test]
+    fn packed_rgb_handles_padding_and_every_tail_length() {
+        let source = buffer(19, 3);
+        for width in 1..=19 {
+            let expected: Vec<_> = source
+                .as_chunks::<76>()
+                .0
+                .iter()
+                .flat_map(|row| row[..width * 4].as_chunks::<4>().0.iter().flat_map(|p| p[..3].iter().copied()))
+                .collect();
+            assert_eq!(rgba_rows_to_rgb(&source[..152 + width * 4], width, 3, 76), expected);
+        }
     }
 
     /// The property the reordering rests on.
@@ -267,7 +328,7 @@ mod tests {
         let solid: Vec<u8> = [9u8, 8, 7, 255].repeat(97 * 61);
         let out = box_downscale(&solid, 97, 61, 32, 20);
         assert_eq!(out.len(), 32 * 20 * 4);
-        assert!(out.chunks_exact(4).all(|p| p == [9, 8, 7, 255]));
+        assert!(out.as_chunks::<4>().0.iter().all(|p| *p == [9, 8, 7, 255]));
         // Never enlarges.
         assert_eq!(box_downscale(&source, 7, 5, 100, 100).len(), 7 * 5 * 4);
     }

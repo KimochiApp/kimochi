@@ -299,6 +299,20 @@ pub fn zpixmap_to_rgba(data: &[u8], width: u32, height: u32, layout: PixelLayout
     if data.len() < stride * height as usize {
         return None;
     }
+    if bytes_pp == 4
+        && layout.lsb_first
+        && (layout.red_mask, layout.green_mask, layout.blue_mask) == (0xff0000, 0xff00, 0xff)
+        && width != 0
+    {
+        let row_bytes = width as usize * 4;
+        let mut out = vec![0; row_bytes * height as usize];
+        for (row, target) in data.chunks_exact(stride).zip(out.chunks_exact_mut(row_bytes)) {
+            for (p, q) in row[..row_bytes].as_chunks::<4>().0.iter().zip(target.as_chunks_mut::<4>().0) {
+                *q = [p[2], p[1], p[0], 255];
+            }
+        }
+        return Some(out);
+    }
     let shift = |mask: u32| if mask == 0 { 0 } else { mask.trailing_zeros() };
     let (rs, gs, bs) = (shift(layout.red_mask), shift(layout.green_mask), shift(layout.blue_mask));
     let channel = |pixel: u32, mask: u32, s: u32| -> u8 {
@@ -765,7 +779,7 @@ pub mod desktop {
 mod backend {
     use super::desktop::{Desktop, Monitor};
     use super::{paste_rgba, zpixmap_to_rgba, PixelLayout, PxRect};
-    use crate::pixels::{box_downscale, crop_pixels, fit_within};
+    use crate::pixels::{box_downscale, fit_within};
     use crate::{
         crop_rect, elapsed_ms, Capabilities, CaptureBackend, CaptureError, CaptureRequest, Frame, FrameInfo, Platform,
         Rect, Result, Source, SourceId,
@@ -855,21 +869,14 @@ mod backend {
             }
         }
 
-        /// Read `rect` (root pixels) of a located source. Off-screen parts stay black.
-        fn read(desktop: &Desktop, located: &Located) -> Result<Vec<u8>> {
-            let PxRect { width, height, .. } = located.rect;
-            if width <= 0 || height <= 0 || (width as u64) * (height as u64) > MAX_PIXELS {
-                return Err(CaptureError::new("dimensions", "Invalid or larger than 64 megapixel source"));
-            }
-            let visible = located.rect.intersect(&desktop.root_rect());
-            let mut canvas = vec![0u8; width as usize * height as usize * 4];
-            for i in 0..canvas.len() / 4 {
-                canvas[i * 4 + 3] = 255;
-            }
+        /// Read only the requested rectangle. Off-screen pixels stay opaque black.
+        fn read(desktop: &Desktop, located: &Located, [x, y, w, h]: [u32; 4]) -> Result<Vec<u8>> {
+            let target = PxRect::new(located.rect.x + x as i32, located.rect.y + y as i32, w as i32, h as i32);
+            let visible = target.intersect(&desktop.root_rect());
+            let black = || [0, 0, 0, 255].repeat(w as usize * h as usize);
             if visible.is_empty() {
-                return Ok(canvas);
+                return Ok(black());
             }
-            // The on-screen part, in the drawable's own coordinates.
             let dx = visible.x - located.rect.x;
             let dy = visible.y - located.rect.y;
             let tile = Self::get_image(
@@ -877,12 +884,19 @@ mod backend {
                 located.drawable,
                 PxRect::new(located.origin.0 + dx, located.origin.1 + dy, visible.width, visible.height),
             )
-            .or_else(|_| {
-                // Not readable as a window (unviewable mid-flight, or an X server that
-                // refuses): fall back to what the screen shows there.
-                Self::get_image(desktop, desktop.root, visible)
-            })?;
-            paste_rgba(&mut canvas, width as u32, &tile, visible.width as u32, dx as u32, dy as u32);
+            .or_else(|_| Self::get_image(desktop, desktop.root, visible))?;
+            if visible == target {
+                return Ok(tile);
+            }
+            let mut canvas = black();
+            paste_rgba(
+                &mut canvas,
+                w,
+                &tile,
+                visible.width as u32,
+                (visible.x - target.x) as u32,
+                (visible.y - target.y) as u32,
+            );
             Ok(canvas)
         }
 
@@ -946,7 +960,12 @@ mod backend {
                 let located = Self::locate(desktop, &target)?;
                 let resolve_ms = elapsed_ms(start);
                 let acquisition = Instant::now();
-                let pixels = Self::read(desktop, &located)?;
+                let PxRect { width, height, .. } = located.rect;
+                if width <= 0 || height <= 0 || (width as u64) * (height as u64) > MAX_PIXELS {
+                    return Err(CaptureError::new("dimensions", "Invalid or larger than 64 megapixel source"));
+                }
+                let region = crop_rect(crop, width as u32, height as u32)?;
+                let pixels = Self::read(desktop, &located, region)?;
                 Ok((scale, located.rect, pixels, resolve_ms, elapsed_ms(acquisition)))
             })();
             let (scale, rect, pixels, resolve_ms, acquisition_ms) = match result {
@@ -962,7 +981,7 @@ mod backend {
             let copying = Instant::now();
             let (fw, fh) = (rect.width as u32, rect.height as u32);
             let crop = crop_rect(crop, fw, fh)?;
-            let mut out = if crop == [0, 0, fw, fh] { pixels } else { crop_pixels(&pixels, fw, crop) };
+            let mut out = pixels;
             let (mut info_crop, mut full, mut frame_scale) = (crop, (fw, fh), scale);
             if let Some(edge) = edge {
                 let (w, h) = fit_within(crop[2], crop[3], edge.max(1));
