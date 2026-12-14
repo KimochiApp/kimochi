@@ -238,7 +238,10 @@ popupInput.watchWindow(window)
 /** Say what just happened on the Log's activity ticker; see scan-activity.ts for the words. */
 const activity = (post) => native.postActivity(post)
 
-const scanTrace = new ScanTrace((records) => native.writeScanTrace(records))
+const scanTraceEnabled = () =>
+  pointerTracing() || Boolean(state?.flags?.debugOverlayVisible) || window.__KIMOCHI_SCAN_TRACE__ === true
+
+const scanTrace = new ScanTrace((records) => native.writeScanTrace(records), Date.now, undefined, scanTraceEnabled)
 const trace = (kind, data) => {
   try {
     scanTrace.record(kind, data)
@@ -246,7 +249,6 @@ const trace = (kind, data) => {
     /* diagnostic only */
   }
 }
-trace('session', { instrumentation: 'first-pass-v1' })
 
 const wordsContainer = document.querySelector('#words')
 const hoverContainer = document.querySelector('#hover')
@@ -1553,7 +1555,9 @@ function draw() {
   if (!visible || !state.geometry) {
     // Clearing takes the click targets with it: `hitRects` reads the rendered
     // elements, so text that is not on screen cannot still be catching the mouse.
+    const hadBoxes = renderer.words.length > 0 || renderer.regions.length > 0
     renderer.clear()
+    if (hadBoxes) void publishRegions()
     return
   }
   let readerBounds = null
@@ -1586,7 +1590,10 @@ function draw() {
     opacity: setting('overlayOpacity'),
     scanning: state.scanning
   })
-  if (renderChange && (renderChange.created || renderChange.removed)) trace('overlay-dom-change', renderChange)
+  if (renderChange && (renderChange.created || renderChange.removed)) {
+    trace('overlay-dom-change', renderChange)
+    void publishRegions()
+  }
   if (state.appliedScanId !== controllerScanId) {
     controllerScanId = state.appliedScanId
     controller.scanChanged()
@@ -2885,6 +2892,19 @@ const generation = new Generation()
 const pipeline = new PipelineLock()
 
 /**
+ * Cached `{ sourceId, source, crop }` kept warm by `state` broadcasts and cleared on crop/source
+ * setting changes, eliminating 2 sequential IPCs (`selected_source` + `preferences`) per Auto-OCR
+ * tick. Falls back to IPC whenever uninitialized or invalidated.
+ */
+let selectionVersion = 0
+let cachedSelection = null
+
+function invalidateSelectionCache() {
+  selectionVersion++
+  cachedSelection = null
+}
+
+/**
  * Snapshot everything a scan depends on, once, before any await.
  *
  * The source descriptor and crop are captured here rather than read back after
@@ -2892,16 +2912,58 @@ const pipeline = new PipelineLock()
  * produced it even if the user picks a different window mid-request.
  */
 async function beginJob() {
-  const sourceId = await native.selectedSource()
-  if (!sourceId) return null
-  const prefs = await native.preferences().catch(() => null)
+  if (!cachedSelection) {
+    const version = selectionVersion
+    const sourceId = await native.selectedSource()
+    if (!sourceId) return null
+    const prefs = await native.preferences()
+    if (version !== selectionVersion) return beginJob()
+    cachedSelection = {
+      sourceId,
+      source: prefs?.source ?? null,
+      crop: prefs?.crop ?? null
+    }
+  }
   return {
     generation: generation.current,
-    sourceId,
-    source: prefs?.source ?? null,
-    request: { source_id: sourceId, crop: prefs?.crop ?? null }
+    sourceId: cachedSelection.sourceId,
+    source: cachedSelection.source,
+    request: { source_id: cachedSelection.sourceId, crop: cachedSelection.crop }
   }
 }
+
+/**
+ * Cached `native.desktop()` display rectangles, refreshed on `display-layout`, `resize`, or when
+ * a source moves outside known displays — making `positionFor()` synchronous in the common
+ * same-display case.
+ */
+let desktopVersion = 0
+let cachedDesktopRects = null
+
+async function desktopRects(refresh = false) {
+  if (!refresh && cachedDesktopRects?.length) return cachedDesktopRects
+  const version = ++desktopVersion
+  const rects = await native.desktop()
+  if (version === desktopVersion && Array.isArray(rects) && rects.length > 0) cachedDesktopRects = rects
+  return rects
+}
+
+function invalidateDesktopRects() {
+  desktopVersion++
+  cachedDesktopRects = null
+}
+
+function pointInAnyRect(bounds, rects) {
+  if (!bounds || !rects?.length) return false
+  const cx = bounds.x + bounds.width / 2
+  const cy = bounds.y + bounds.height / 2
+  return rects.some((r) => cx >= r.x && cx <= r.x + r.width && cy >= r.y && cy <= r.y + r.height)
+}
+
+window.addEventListener('resize', () => {
+  invalidateDesktopRects()
+  void publishRegions()
+})
 
 /**
  * Keep native tracking whichever source is selected.
@@ -2926,6 +2988,16 @@ async function followSource(source) {
   await native.watchSource(id ?? null)
 }
 
+/** Fast synchronous display lookup when desktop rects are cached and the overlay has not moved. */
+function syncPositionFor(info) {
+  if (waylandDisabled) return state.origin
+  if (waylandLayer) return { x: 0, y: 0, width: innerWidth, height: innerHeight }
+  if (!info?.source_bounds || !cachedDesktopRects?.length) return null
+  if (!pointInAnyRect(info.source_bounds, cachedDesktopRects)) return null
+  const origin = sourceDisplay(info.source_bounds, cachedDesktopRects)
+  return sameRect(state.origin, origin) ? origin : null
+}
+
 /** Place the overlay over the display that holds the captured source. */
 async function positionFor(info) {
   // Unsupported Wayland desktops still publish capture/OCR to the reader.
@@ -2933,7 +3005,8 @@ async function positionFor(info) {
   if (waylandDisabled) return state.origin
   if (waylandLayer) return { x: 0, y: 0, width: innerWidth, height: innerHeight }
   if (!info?.source_bounds) return state.origin
-  const origin = sourceDisplay(info.source_bounds, await native.desktop())
+  const needRefresh = !cachedDesktopRects?.length || !pointInAnyRect(info.source_bounds, cachedDesktopRects)
+  const origin = sourceDisplay(info.source_bounds, await desktopRects(needRefresh))
   const moved =
     !state.origin ||
     state.origin.x !== origin.x ||
@@ -2984,10 +3057,17 @@ async function applyResult(result, frame, job, outcome = { publish: true }) {
   // does not treat its revision as new work and publish the same text twice.
   state.appliedScanId = result.nativeScanId ?? frame?.id ?? null
 
-  // The native published owner must exist before AutoScanner releases its pin.
-  await publishAccepted(frame, result)
-
-  if (state.geometry && info) state.origin = await positionFor(info)
+  // A refused publication must never be drawn. Overlap placement with the
+  // acknowledgement, keeping the frame pinned even if placement fails.
+  const origin = state.geometry && info ? syncPositionFor(info) : null
+  if (state.geometry && info && !origin) {
+    const [published, placed] = await Promise.allSettled([publishAccepted(frame, result), positionFor(info)])
+    if (published.status === 'rejected') throw published.reason
+    if (placed.status === 'rejected') throw placed.reason
+    if (!generation.isStale(job)) state.origin = placed.value
+  } else await publishAccepted(frame, result)
+  if (generation.isStale(job)) return ''
+  if (origin) state.origin = origin
   draw()
 
   const grouping = setting('textOverlayGrouping')
@@ -3157,73 +3237,87 @@ const scanDeps = {
   tryAcquire: () => pipeline.acquire(),
   releaseLock: () => pipeline.release(),
   captureFrame: async (options) => {
-    const selectionStarted = performance.now()
-    autoJob = await beginJob()
-    const selectionMs = performance.now() - selectionStarted
-    if (!autoJob) throw new Error('No source selected')
-    const started = performance.now()
-    trace('capture-start', { generation: autoJob.generation })
+    const tracing = scanTraceEnabled()
+    const selectionStarted = tracing ? performance.now() : 0
+    const job = await beginJob()
+    autoJob = job
+    const selectionMs = tracing ? performance.now() - selectionStarted : 0
+    if (!job) throw new Error('No source selected')
+    const started = tracing ? performance.now() : 0
+    if (tracing) trace('capture-start', { generation: job.generation })
     let captured
     try {
-      captured = await native.captureFrame(autoJob.request, true, ...observerArgs(), options?.readIfStill ?? null)
+      captured = await native.captureFrame(job.request, true, ...observerArgs(), options?.readIfStill ?? null, {
+        pin: options?.pin === true,
+        releasePrev: options?.releasePrev?.id ?? null
+      })
     } catch (error) {
-      trace('capture-failed', { durationMs: performance.now() - started })
+      if (tracing) trace('capture-failed', { durationMs: performance.now() - started })
       throw error
     }
     autoSourceHidden = false
-    try {
-      scanTrace.observation({
-        frameId: captured.id,
-        generation: autoJob.generation,
-        fingerprint: captured.contentFingerprint ?? null,
-        observation: observationFrom(captured),
-        captureMs: captured.info?.total_ms,
-        resolveMs: captured.info?.resolve_ms,
-        acquisitionMs: captured.info?.acquisition_ms,
-        pixelsMs: captured.info?.pixels_ms,
-        observerMs: captured.observation?.duration_ms,
-        roundTripMs: performance.now() - started,
-        selectionMs,
-        width: captured.info?.width,
-        height: captured.info?.height
-      })
-    } catch {
-      /* diagnostic only */
+    const obs = observationFrom(captured)
+    if (tracing) {
+      try {
+        scanTrace.observation({
+          frameId: captured.id,
+          generation: job.generation,
+          fingerprint: captured.contentFingerprint ?? null,
+          observation: obs,
+          captureMs: captured.info?.total_ms,
+          resolveMs: captured.info?.resolve_ms,
+          acquisitionMs: captured.info?.acquisition_ms,
+          pixelsMs: captured.info?.pixels_ms,
+          observerMs: captured.observation?.duration_ms,
+          roundTripMs: performance.now() - started,
+          selectionMs,
+          width: captured.info?.width,
+          height: captured.info?.height
+        })
+      } catch {
+        /* diagnostic only */
+      }
     }
     // The job travels with the frame. `applyResult` needs the source and the
     // generation *this* capture was made under, and a slow request can easily
     // outlive several later captures.
-    const frame = { ...captured, job: autoJob }
+    const frame = { ...captured, job }
     return {
       frame,
-      generation: autoJob.generation,
+      generation: job.generation,
       hash: captured?.hash ?? null,
       contentFingerprint: captured?.contentFingerprint ?? null,
-      observation: observationFrom(captured),
+      observation: obs,
       observerError: captured?.observerError ?? null,
       observerUnsupported: !!captured?.observerUnsupported,
       observerBusy: !!captured?.observerBusy,
-      observerSkipped: !!captured?.observerSkipped
+      observerSkipped: !!captured?.observerSkipped,
+      ...(options?.pin && typeof captured?.pinned === 'boolean' ? { pinned: captured.pinned } : {}),
+      ...(options?.releasePrev != null ? { releasedPrev: captured?.releasedPrev === true } : {})
     }
   },
   recognize: async (frame) => {
-    const started = performance.now()
-    trace('second-pass-start', { frameId: frame.id, mode: ocrModeNow() })
+    const tracing = scanTraceEnabled()
+    const started = tracing ? performance.now() : 0
+    if (tracing) trace('second-pass-start', { frameId: frame.id, mode: ocrModeNow() })
     try {
       const result = await recognize(frame, { ocrMode: ocrModeNow() })
-      try {
-        scanTrace.result(frame.id, result?.fullText ?? '', performance.now() - started)
-      } catch {
-        /* diagnostic only */
+      if (tracing) {
+        try {
+          scanTrace.result(frame.id, result?.fullText ?? '', performance.now() - started)
+        } catch {
+          /* diagnostic only */
+        }
       }
       return result
     } catch (error) {
-      trace('second-pass-failed', { frameId: frame.id, durationMs: performance.now() - started })
+      if (tracing) trace('second-pass-failed', { frameId: frame.id, durationMs: performance.now() - started })
       throw error
     }
   },
   retainFrame: (frame) => native.retainFrame(frame?.id, true),
   releaseFrame: (frame) => native.retainFrame(frame?.id, false),
+  diagnosticsEnabled: scanTraceEnabled,
   onDiagnostic: (event, frame, counters, context) => {
     // Free-form messages/details may carry service content. Keep only structured
     // decision fields; the existing operational error log remains separate.
@@ -4475,7 +4569,10 @@ const REGIONS = {
     alternateLabel: 'Save',
     whole: false,
     saved: () => state.crop,
-    commit: (sourceId, crop) => native.commitSource(sourceId, crop)
+    commit: (sourceId, crop) => {
+      invalidateSelectionCache()
+      return native.commitSource(sourceId, crop)
+    }
   },
   anki: {
     name: 'anki',
@@ -5649,10 +5746,10 @@ function hitRects(readWordRects = null) {
     // place and size under `visibility: hidden`: taken as a frame, it took every click there over
     // every window until Kimochi quit (#324).
     if (frame.classList?.contains('yomitan-popup')) continue
+    if (frame.id === 'extension-page' && !state.dictionaryOpen) continue
     // The extension host's background and offscreen frames are never meant to be seen, and a frame
     // under `visibility: hidden` is not seen either (`checkVisibility()` alone says it is).
     if (frame.checkVisibility?.({ visibilityProperty: true, checkVisibilityCSS: true }) === false) continue
-    if (frame.id === 'extension-page' && !state.dictionaryOpen) continue
     add(frame.getBoundingClientRect(), true)
   }
   if (state.dictionaryOpen) add(pagesSection.getBoundingClientRect(), true)
@@ -6010,6 +6107,10 @@ async function processView(view) {
     state.crop = view.crop ?? null
     state.ankiCrop = view.ankiCrop ?? null
     state.viewSource = view.source ?? null
+    selectionVersion++
+    cachedSelection = selection.sourceId
+      ? { sourceId: selection.sourceId, source: view.source ?? null, crop: view.crop ?? null }
+      : null
     syncReliableChannel()
     const kind = view.source?.kind ?? view.source?.type
     state.hover.isWindow = kind === 'window'
@@ -6021,7 +6122,7 @@ async function processView(view) {
       pagesSection.hidden = !state.dictionaryOpen
       if (state.dictionaryOpen) {
         if (!state.origin) {
-          state.origin = (await native.desktop())[0]
+          state.origin = (await desktopRects())[0]
           await native.placeOverlay(state.origin)
         }
         if (!document.querySelector('#extension-page').getAttribute('src')) {
@@ -6298,6 +6399,15 @@ applyOverlayStyle()
 systemDark.addEventListener('change', applyOverlayStyle)
 
 await native.watchSettings((key) => {
+  if (
+    key === 'lastSelectedSource' ||
+    key === 'cropRegions' ||
+    key === 'cropScanEnabled' ||
+    key.startsWith('cropRegions.') ||
+    key.startsWith('cropScanEnabled.')
+  ) {
+    invalidateSelectionCache()
+  }
   if (key === 'language') applyTextStyle(languageNow())
   if (key === 'hotkeys' || key.startsWith('hotkeys.')) void syncGamingHints()
   // The selected engine decides the watcher too (`autoWatcher`).
@@ -6342,22 +6452,32 @@ await native.watchSettings((key) => {
   syncOverlayText()
 })
 
-await native.listen('texthook-line', ({ payload }) => onHookLine(payload))
-await native.listen('external-line', ({ payload }) => onExternalLine(payload))
-await native.listen('browser-scan', ({ payload }) => void onBrowserScan(payload))
-await native.listen('texthook-status', ({ payload }) => onHookStatus(payload))
+// Batch all independent top-level native event registrations concurrently so startup
+// doesn't pay ~18 sequential IPC round-trips before `startYomitan()` / `startExtensionEngine()`.
+const startupListeners = []
+function listenAtStartup(event, handler) {
+  startupListeners.push(native.listen(event, handler))
+}
+startupListeners.push(
+  native.listen('texthook-line', ({ payload }) => onHookLine(payload)),
+  native.listen('external-line', ({ payload }) => onExternalLine(payload)),
+  native.listen('browser-scan', ({ payload }) => void onBrowserScan(payload)),
+  native.listen('texthook-status', ({ payload }) => onHookStatus(payload))
+)
 void native.optional('texthook_status').then((status) => status && onHookStatus(status))
 
 // The raw name, ours included: "Kimochi is frontmost" and "no signal yet" are
 // different states, and only the tracker may collapse them.
-await native.listen('frontmost-app', ({ payload }) =>
-  typeof payload === 'string'
-    ? foreground.note(payload)
-    : foreground.note(payload?.appName, typeof payload?.pid === 'number' ? payload.pid : null)
+startupListeners.push(
+  native.listen('frontmost-app', ({ payload }) =>
+    typeof payload === 'string'
+      ? foreground.note(payload)
+      : foreground.note(payload?.appName, typeof payload?.pid === 'number' ? payload.pid : null)
+  )
 )
 // Which pids and app names are ours, so our own windows are recognised by process
 // where the platform can tell; the default names stand until it says.
-await native.watchCapabilities(async (caps) => {
+const capabilitiesReady = native.watchCapabilities(async (caps) => {
   // An engine downloaded or verified can change which one watches.
   ocrEngines = caps.ocrEngines ?? {}
   lookupButtonSupport = caps.keys?.lookupButtons ?? 'unsupported'
@@ -6405,21 +6525,23 @@ await native.watchCapabilities(async (caps) => {
         }
       })
       layerPointerExit = pointerExit
-      await native.listen('wayland-layer-pointer', ({ payload }) => {
-        if (payload === true) pointerExit.enter()
-        else if (payload === false) pointerExit.leave()
-      })
-      await native.listen('wayland-layer-popup-pointer', ({ payload }) => {
-        if (typeof payload !== 'boolean') return
-        layerPopupPointerInside = payload
-        pointerExit.popup(payload)
-        // Re-check immediately on leaving a layer pop-up so a stale overlay mousemove from before
-        // the pointer crossed onto the card does not keep hoverPopupLeave thinking it is on a word.
-        // With `waylandFeedHover()`, `popupLeavePointer` is already the live compositor cursor.
-        checkPopupLeave(
-          payload || waylandFeedHover() ? popupLeavePointer : pointerExit.outside() ? null : popupLeavePointer
-        )
-      })
+      await Promise.all([
+        native.listen('wayland-layer-pointer', ({ payload }) => {
+          if (payload === true) pointerExit.enter()
+          else if (payload === false) pointerExit.leave()
+        }),
+        native.listen('wayland-layer-popup-pointer', ({ payload }) => {
+          if (typeof payload !== 'boolean') return
+          layerPopupPointerInside = payload
+          pointerExit.popup(payload)
+          // Re-check immediately on leaving a layer pop-up so a stale overlay mousemove from before
+          // the pointer crossed onto the card does not keep hoverPopupLeave thinking it is on a word.
+          // With `waylandFeedHover()`, `popupLeavePointer` is already the live compositor cursor.
+          checkPopupLeave(
+            payload || waylandFeedHover() ? popupLeavePointer : pointerExit.outside() ? null : popupLeavePointer
+          )
+        })
+      ])
     }
     const { installLinuxScanInput } = await import('/spike/linux-scan-input.js')
     // Where nothing can report Shift to the overlay (KDE Plasma without Legacy X11 App Support),
@@ -6488,7 +6610,7 @@ await native.watchCapabilities(async (caps) => {
     )
   foreground.configure({ pids: caps.ownPids, names: caps.ownAppNames })
 })
-await native.listen('hotkey', ({ payload }) => {
+listenAtStartup('hotkey', ({ payload }) => {
   if (payload?.name && !payload.name.startsWith('hover')) log({ check: 'overlay-action', name: payload.name })
   if (payload?.name) void onAction(payload.name)
 })
@@ -6504,7 +6626,7 @@ await native.listen('hotkey', ({ payload }) => {
  * Getting only the first right is what left text stranded: the window stayed put
  * — correctly — and nothing redrew.
  */
-await native.listen('source-bounds', async ({ payload }) => {
+listenAtStartup('source-bounds', async ({ payload }) => {
   if (!payload?.bounds) return
   // Bounds for a source we are no longer watching are stale by definition: a
   // late event from the previous window must not drag the current one's text.
@@ -6539,7 +6661,8 @@ await native.listen('source-bounds', async ({ payload }) => {
   // GNOME draws in Shell, so neither needs a desktop lookup or another move.
   if (!waylandLayer && !waylandDisabled) {
     try {
-      const origin = sourceDisplay(bounds, await native.desktop())
+      const needRefresh = !cachedDesktopRects?.length || !pointInAnyRect(bounds, cachedDesktopRects)
+      const origin = sourceDisplay(bounds, await desktopRects(needRefresh))
       if (!sameRect(state.origin, origin)) {
         state.origin = origin
         await native.placeOverlay(origin)
@@ -6562,20 +6685,16 @@ await native.listen('source-bounds', async ({ payload }) => {
     })
   }
 })
-// The source was watched before this listener was there (`followSource` runs as the overlay
-// starts), and native reports a window once, then only as it changes: a Gaming Mode game never
-// moves, so a report that came too early would leave the overlay not knowing where the game is
-// (the Text Hooker's card hidden, Read along with nothing to read). Ask for it again now.
-if (watchedSourceId) void native.watchSource(watchedSourceId)
 
 // A display changed (resolution, scaling, a monitor added or rearranged): the overlay covers
 // the display it is on as it is now, as when the source window moves, rather than keeping the
 // old size until the next scan places it (#42).
-await native.listen('display-layout', async () => {
+listenAtStartup('display-layout', async () => {
+  invalidateDesktopRects()
   if (!state.origin || waylandDisabled || waylandLayer) return
   try {
     const source = state.sourceBounds && !state.detached ? state.sourceBounds : null
-    const next = displayAfterLayout(state.origin, await native.desktop(), source)
+    const next = displayAfterLayout(state.origin, await desktopRects(true), source)
     if (next) await placeOverlayOn(next)
     log({ check: 'overlay-display-layout', origin: state.origin })
   } catch (error) {
@@ -6597,7 +6716,7 @@ const receiveExtensionRelay = ({ payload }) => {
   if (typeof payload.to === 'string' && payload.to !== 'overlay') return
   void handleRelay(payload.from, payload.payload)
 }
-await Promise.all(['ext-relay', 'ext-relay:overlay'].map((event) => native.listen(event, receiveExtensionRelay)))
+startupListeners.push(...['ext-relay', 'ext-relay:overlay'].map((event) => native.listen(event, receiveExtensionRelay)))
 // Built-in Yomitan's requests from the other windows, over the fast lane where they are on it.
 appLane.listen((payload, from) => void handleRelay(from, payload, true))
 
@@ -6703,7 +6822,7 @@ document.querySelector('#close').onclick = () => native.setDictionaryOpen(false)
 // The captured window's focus, answered immediately rather than at the next view
 // broadcast: text that belongs to a window the reader just left should go at once,
 // and its click targets with it.
-await native.listen('source-focus', ({ payload }) => {
+listenAtStartup('source-focus', ({ payload }) => {
   trace('source-focus', {
     focused: payload?.focused,
     present: payload?.present,
@@ -6881,7 +7000,7 @@ installPointerDiagnostics('overlay', { label: 'overlay', active: () => state.reg
 
 // GNOME: where the Shell put the shared surface, sent with each of its pointer samples. The
 // pointer itself comes from the cursor poll below, like everywhere else, with the Shift gate.
-await native.listen('gnome-surface', ({ payload }) => gnomeOverlay?.pointer(payload))
+startupListeners.push(native.listen('gnome-surface', ({ payload }) => gnomeOverlay?.pointer(payload)))
 /**
  * Gaming Mode: the pointer the overlay hears while Read along reads (#326), at most every two
  * seconds, so a cursor that does not move the free cursor can be told from one never heard.
@@ -6899,7 +7018,7 @@ function noteReadAlongPointer(payload) {
     mode: controller.mode
   })
 }
-await native.listen('pointer', ({ payload }) => {
+listenAtStartup('pointer', ({ payload }) => {
   // Wayland: the compositor feed has no buttons over a Wayland window; a press on this surface does.
   if (waylandLayer && surfaceButtonDown && !payload?.down) payload = { ...payload, down: true }
   noteReadAlongPointer(payload)
@@ -7022,16 +7141,18 @@ await native.listen('pointer', ({ payload }) => {
   noteScanFeed(payload, init !== null)
 })
 
-await native.listen('overlay-reading-popup-alive', () => {
-  remotePopupAliveAt = performance.now()
-})
-await native.listen('overlay-reading-popup', ({ payload }) => {
-  remoteReadingPopup = payload?.visible === true
-  if (remoteReadingPopup) remotePopupAliveAt = performance.now()
-  remoteReadingRects = remoteReadingPopup && Array.isArray(payload.rects) ? payload.rects : []
-  syncReadingHold()
-  void publishRegions()
-})
+startupListeners.push(
+  native.listen('overlay-reading-popup-alive', () => {
+    remotePopupAliveAt = performance.now()
+  }),
+  native.listen('overlay-reading-popup', ({ payload }) => {
+    remoteReadingPopup = payload?.visible === true
+    if (remoteReadingPopup) remotePopupAliveAt = performance.now()
+    remoteReadingRects = remoteReadingPopup && Array.isArray(payload.rects) ? payload.rects : []
+    syncReadingHold()
+    void publishRegions()
+  })
+)
 let mouseMoveHoldFrame = null
 let lastMouseMove = null
 window.addEventListener('mousemove', (event) => {
@@ -7052,19 +7173,27 @@ window.addEventListener('mousemove', (event) => {
   })
 })
 
-await native.listen('gnome-popup-dismiss', () => {
-  if (window.__KIMOCHI_PLATFORM__?.os === 'linux' && gnomeOverlay?.shared) {
-    dismissPopup()
-    window.getSelection()?.removeAllRanges()
-  }
-})
-await native.listen('state', ({ payload }) => void processView(payload))
-// The reader cleared its log. Both loops forget what they published, so a line read again
-// reaches the log again; native's history merge forgets it on the same signal.
-await native.listen('history:merge-reset', () => {
-  imageScanner.forgetPublished()
-  sceneScanner.forgetPublished()
-})
+startupListeners.push(
+  native.listen('gnome-popup-dismiss', () => {
+    if (window.__KIMOCHI_PLATFORM__?.os === 'linux' && gnomeOverlay?.shared) {
+      dismissPopup()
+      window.getSelection()?.removeAllRanges()
+    }
+  }),
+  native.listen('state', ({ payload }) => void processView(payload)),
+  // The reader cleared its log. Both loops forget what they published, so a line read again
+  // reaches the log again; native's history merge forgets it on the same signal.
+  native.listen('history:merge-reset', () => {
+    imageScanner.forgetPublished()
+    sceneScanner.forgetPublished()
+  })
+)
+
+await Promise.all([capabilitiesReady, ...startupListeners])
+// The source was watched before `source-bounds` was listening (`followSource` runs as the overlay
+// starts), and native reports a window once, then only as it changes: ask for it again now.
+if (watchedSourceId) void native.watchSource(watchedSourceId)
+if (scanTraceEnabled()) trace('session', { instrumentation: 'first-pass-v1' })
 
 syncAutoScanner()
 void reportObserver()

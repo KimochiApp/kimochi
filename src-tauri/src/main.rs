@@ -2194,21 +2194,26 @@ fn blank_own_windows(app: &tauri::AppHandle, source_id: &str, frame: &mut kimoch
     cover::blank_own_windows(&mut frame.pixels, width, height, &bounds, full, crop, &own);
 }
 
+#[allow(clippy::too_many_arguments)] // Preserve the existing flat IPC arguments.
 #[tauri::command]
 async fn capture_frame(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     state: State<'_, Shared>,
     request: CaptureRequest,
     observe: Option<bool>,
     observer_mode: Option<String>,
     observer_engine: Option<String>,
     read_if_still: Option<String>,
+    pin: Option<bool>,
+    release_prev: Option<u64>,
 ) -> Reply<Value> {
     if state.scanning.swap(true, Ordering::SeqCst) {
         return Err("busy: a capture is already running; retry shortly".into());
     }
     let _guard = ScanGuard(state.inner().clone());
     let service = state.inner().clone();
+    let owner = webview.label().to_string();
     tauri::async_runtime::spawn_blocking(move || {
         let mut backend = service.backend.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // When the frame was taken: sentence audio dates a line's first appearance by it.
@@ -2322,8 +2327,16 @@ async fn capture_frame(
         }
         .or(own_scan);
         // One id space shared with `scan`, so `ocr_frame` can pick this exact frame up.
-        let id =
-            service.images.lock().unwrap().put_latest(Image::captured(frame, info.clone()).with_observed(observed));
+        // When Auto OCR asks to `pin` the new frame and/or `release_prev`, apply both under the
+        // same lock so capturing, pinning and releasing the prior candidate cost one IPC instead
+        // of three.
+        let (id, pinned, released_prev) = {
+            let mut images = service.images.lock().unwrap();
+            let id = images.put_latest(Image::captured(frame, info.clone()).with_observed(observed));
+            let released_prev = release_prev.is_some_and(|prev| images.release_candidate(prev, &owner));
+            let pinned = pin.unwrap_or(false) && images.pin_candidate(id, &owner);
+            (id, pinned, released_prev)
+        };
         if std::env::var_os("KIMOCHI_CAPTURE_AUDIT").is_some() {
             record(
                 &app,
@@ -2348,6 +2361,8 @@ async fn capture_frame(
             "observerUnsupported": observer_unsupported,
             "observerBusy": observer_busy,
             "observerSkipped": observer_skipped,
+            "pinned": pinned,
+            "releasedPrev": released_prev,
         }))
     })
     .await
@@ -2428,9 +2443,18 @@ fn capture_preview(app: tauri::AppHandle, state: State<'_, Shared>) -> Reply<Val
 /// afresh or its window goes (`release_frame_pins`): a page that reloads mid-scan never
 /// releases what it pinned.
 #[tauri::command]
-async fn retain_frame(webview: tauri::Webview, state: State<'_, Shared>, id: u64, retain: bool) -> Reply<bool> {
+async fn retain_frame(
+    webview: tauri::Webview,
+    state: State<'_, Shared>,
+    id: u64,
+    retain: bool,
+    release_id: Option<u64>,
+) -> Reply<bool> {
     let mut images = state.images.lock().map_err(|_| "busy: the image store is poisoned".to_string())?;
     let owner = webview.label();
+    if let Some(prev) = release_id {
+        images.release_candidate(prev, owner);
+    }
     Ok(if retain { images.pin_candidate(id, owner) } else { images.release_candidate(id, owner) })
 }
 

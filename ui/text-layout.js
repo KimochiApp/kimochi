@@ -243,25 +243,28 @@ function wordBreaks(pieces, lengths, measure) {
       lengths.map(() => 1)
     )
   const average = total / Math.max(1e-6, advance(0, n) - (lines - 1) * 0.25)
+  // Reuse the tables for every pitch. Only reachable cells need a predecessor.
+  const stride = n + 1
+  const cost = new Float64Array((lines + 1) * stride)
+  const from = new Int32Array(cost.length)
   const at = (scale) => {
-    const cost = Array.from({ length: lines + 1 }, () => new Array(n + 1).fill(Infinity))
-    const from = Array.from({ length: lines + 1 }, () => new Array(n + 1).fill(-1))
-    cost[0][0] = 0
+    cost.fill(Infinity)
+    cost[0] = 0
     for (let i = 1; i <= lines; i++)
       for (let c = i; c <= n - (lines - i); c++) {
         if (i === lines && c !== n) continue
-        for (let b = c - 1; b >= i - 1; b--) {
-          if (cost[i - 1][b] === Infinity) continue
+        for (let b = i === 1 ? 0 : c - 1; b >= i - 1; b--) {
+          if (cost[(i - 1) * stride + b] === Infinity) continue
           const miss = lengths[i - 1] - advance(b, c) * scale
-          const value = cost[i - 1][b] + miss * miss
-          if (value < cost[i][c]) {
-            cost[i][c] = value
-            from[i][c] = b
+          const value = cost[(i - 1) * stride + b] + miss * miss
+          if (value < cost[i * stride + c]) {
+            cost[i * stride + c] = value
+            from[i * stride + c] = b
           }
         }
       }
     const counts = new Array(lines)
-    for (let i = lines, c = n; i > 0; c = from[i][c], i--) counts[i - 1] = c - from[i][c]
+    for (let i = lines, c = n; i > 0; c = from[i * stride + c], i--) counts[i - 1] = c - from[i * stride + c]
     return counts
   }
   const score = (counts) => {
@@ -388,32 +391,40 @@ function breaks(all, lengths, weights = lengths.map(() => 1)) {
   const cells = (count, end) => count - (SHORT_END.has(all[end - 1]) ? SHORT_END_CELLS : 0)
   const allowed = (cut) => cut === n || (!OPENING.has(all[cut - 1]) && !NO_START.has(all[cut]))
   const pause = (cut) => BREAK_AFTER.has(all[cut - 1]) && !BREAK_AFTER.has(all[cut])
+  // These depend on the cut alone, not on the pitch or the start of a line.
+  const cuts = Array.from({ length: n + 1 }, (_, c) => ({
+    allowed: allowed(c),
+    pause: pause(c),
+    short: SHORT_END.has(all[c - 1]) ? SHORT_END_CELLS : 0
+  }))
   // The best counts at one pitch, by dynamic programming over the breaks.
+  // Reuse the tables for every pitch. Only reachable cells need a predecessor.
+  const stride = n + 1
+  const cost = new Float64Array((lines + 1) * stride)
+  const from = new Int32Array(cost.length)
   const at = (pitch) => {
-    // cost[i][c]: the best cost of setting the first c characters as the first i lines.
-    const cost = Array.from({ length: lines + 1 }, () => new Array(n + 1).fill(Infinity))
-    const from = Array.from({ length: lines + 1 }, () => new Array(n + 1).fill(-1))
-    cost[0][0] = 0
+    cost.fill(Infinity)
+    cost[0] = 0
     for (let i = 1; i <= lines; i++)
       for (let c = i; c <= n - (lines - i); c++) {
-        if (i < lines ? !allowed(c) : c !== n) continue
-        const bonus = i < lines && pause(c) ? PAUSE_PREFERENCE * pitch * pitch : 0
+        if (i < lines ? !cuts[c].allowed : c !== n) continue
+        const bonus = i < lines && cuts[c].pause ? PAUSE_PREFERENCE * pitch * pitch : 0
         // Latest break first, so of two equally good the earlier lines are the fuller, as they fill.
-        for (let b = c - 1; b >= i - 1; b--) {
-          const miss = lengths[i - 1] - cells(c - b, c) * pitch
+        for (let b = i === 1 ? 0 : c - 1; b >= i - 1; b--) {
+          const miss = lengths[i - 1] - (c - b - cuts[c].short) * pitch
           // Longer lines only miss by more from here: a measured line twice overfilled is done.
           if (weights[i - 1] > 0 && miss < -(lengths[i - 1] + 2 * pitch)) break
-          if (cost[i - 1][b] === Infinity) continue
-          const value = cost[i - 1][b] + weights[i - 1] * miss * miss - bonus
-          if (value < cost[i][c]) {
-            cost[i][c] = value
-            from[i][c] = b
+          if (cost[(i - 1) * stride + b] === Infinity) continue
+          const value = cost[(i - 1) * stride + b] + weights[i - 1] * miss * miss - bonus
+          if (value < cost[i * stride + c]) {
+            cost[i * stride + c] = value
+            from[i * stride + c] = b
           }
         }
       }
-    if (cost[lines][n] === Infinity) return null
+    if (cost[lines * stride + n] === Infinity) return null
     const counts = new Array(lines)
-    for (let i = lines, c = n; i > 0; c = from[i][c], i--) counts[i - 1] = c - from[i][c]
+    for (let i = lines, c = n; i > 0; c = from[i * stride + c], i--) counts[i - 1] = c - from[i * stride + c]
     return counts
   }
   const average = total / n
