@@ -746,7 +746,9 @@ function useLiveFrames(
             lastFrames.set(sourceId, { url, size: shape })
             return shape
           })
-          setFrames((current) => [...current.slice(-1), { id: next.current++, url, ready: false }])
+          setFrames((current) =>
+            current.at(-1)?.url === url ? current : [...current.slice(-1), { id: next.current++, url, ready: false }]
+          )
         }
         schedule(REFRESH_MS)
       } catch (error) {
@@ -1194,7 +1196,7 @@ export function SourcePanel({
     const wanted = new Set(autoGames.split('|'))
     let live = true
     const look = async (): Promise<void> => {
-      const catalog = await invoke<{ id: string; kind: string }[]>('source_catalog')
+      const catalog = await invoke<{ id: string; kind: string }[]>('source_catalog', { quiet: true })
       if (!live) return
       const open = catalog.filter((s) => s.kind !== 'display' && s.kind !== 'screen')
       const seen = seenWindows.current

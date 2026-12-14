@@ -1836,7 +1836,12 @@ fn ext_relay(
 // ---------------------------------------------------------------- source picker
 
 #[tauri::command]
-async fn source_catalog(app: tauri::AppHandle, state: State<'_, Shared>) -> Reply<Vec<Value>> {
+async fn source_catalog(app: tauri::AppHandle, state: State<'_, Shared>, quiet: Option<bool>) -> Reply<Vec<Value>> {
+    if quiet.unwrap_or(false) {
+        return tauri::async_runtime::spawn_blocking(|| sources::catalog_entries(true))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     let started = Instant::now();
     let result = tauri::async_runtime::spawn_blocking(sources::catalog).await.map_err(|e| e.to_string())??;
     report(
@@ -3619,7 +3624,7 @@ fn main() {
         // ran on the main thread (a region drag stuttered each time the picture refreshed).
         .register_asynchronous_uri_scheme_protocol("capture", move |ctx, request, responder| {
             let app = ctx.app_handle().clone();
-            std::thread::spawn(move || {
+            tauri::async_runtime::spawn_blocking(move || {
                 let not_found = || tauri::http::Response::builder().status(404).body(Vec::new()).unwrap();
                 let Some(service) = app.try_state::<Shared>() else {
                     responder.respond(tauri::http::Response::builder().status(503).body(Vec::new()).unwrap());
@@ -4739,36 +4744,37 @@ fn make_panel(app: &tauri::AppHandle, service: &Shared, window: &tauri::WebviewW
 /// payload is only built and sent when it would actually differ.
 fn spawn_state_broadcast(handle: tauri::AppHandle, service: Shared) {
     std::thread::spawn(move || {
-        let mut previous = String::new();
+        let mut previous = None;
+        let mut status = String::new();
+        let mut frontmost = None;
         loop {
             std::thread::sleep(Duration::from_millis(100));
             // Saving an Anki crop changes nothing in the view, only this settings entry.
-            let anki_crop =
-                sources::current_crop_key(&service).and_then(|key| sources::anki_crop_for_key(&service, &key));
-            let fingerprint = {
+            let crop = sources::current_crop_key(&service)
+                .and_then(|key| sources::anki_crop_for_key(&service, &key))
+                .map(|c| (c.x, c.y, c.width, c.height, c.reference_width, c.reference_height));
+            {
                 let v = service.view.lock().unwrap();
-                format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}",
+                let fingerprint = (
                     v.revision,
                     v.action_seq,
                     v.scanning,
                     v.auto_ocr,
-                    v.overlay_visible,
-                    v.text_overlay_visible,
-                    v.debug_overlay_visible,
+                    (v.overlay_visible, v.text_overlay_visible, v.debug_overlay_visible),
                     v.dictionary,
                     v.dismiss,
                     v.logs.len(),
-                    (&v.status, &v.frontmost_app),
                     v.source_focus,
                     v.overlay_throttled,
-                    anki_crop,
-                )
-            };
-            if fingerprint == previous {
-                continue;
+                    crop,
+                );
+                if previous == Some(fingerprint) && status == v.status && frontmost == v.frontmost_app {
+                    continue;
+                }
+                previous = Some(fingerprint);
+                status.clone_from(&v.status);
+                frontmost.clone_from(&v.frontmost_app);
             }
-            previous = fingerprint;
             let _ = handle.emit("state", snapshot_value(&service));
         }
     });
@@ -5056,6 +5062,21 @@ fn sync_capture_protection(handle: &tauri::AppHandle, service: &Shared, applied:
 
 fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
     std::thread::spawn(move || {
+        // The reader popover publishes no regions. Wake as soon as its card appears.
+        #[cfg(target_os = "macos")]
+        let cards = {
+            use tauri::Listener;
+            let visible = Arc::new(AtomicBool::new(false));
+            let listener = visible.clone();
+            let worker = std::thread::current();
+            handle.listen("popover:cards", move |event| {
+                listener.store(event.payload() != "[]", Ordering::Relaxed);
+                worker.unpark();
+            });
+            visible
+        };
+        let mut filtered = Vec::new();
+        let mut settings_read = None;
         let mut history: HashMap<String, PointerHistory> = HashMap::new();
         let mut was_down = false;
         let mut was_over_popup_host = false;
@@ -5106,14 +5127,29 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
         // the view has no origin; its bounds stand in, re-read about once a second.
         let mut surface_origin: Option<(Rect, Instant)> = None;
         loop {
-            std::thread::sleep(Duration::from_millis(if scanning { 8 } else { 16 }));
+            let interval = if scanning { 8 } else { 16 };
+            // Keep the region check short: new words have no notification. Other
+            // platforms also drive mouse guards and Wayland feeds from this loop.
+            #[cfg(target_os = "macos")]
+            let interval = if !scanning && !was_down && history.is_empty() && !cards.load(Ordering::Relaxed) {
+                let v = service.view.lock().unwrap();
+                if v.regions.is_empty() && !v.dictionary {
+                    48
+                } else {
+                    interval
+                }
+            } else {
+                interval
+            };
+            std::thread::park_timeout(Duration::from_millis(interval));
             ticks = ticks.wrapping_add(1);
             if handle.get_webview_window(OVERLAY).is_none() {
                 break;
             }
             // Read first: Shift opens the gate on the overlay's words and the hook card, and
             // the mouse guard and native shapes below must already follow it this tick.
-            if ticks % 16 == 1 {
+            if settings_read.is_none_or(|at: Instant| at.elapsed() >= Duration::from_millis(250)) {
+                settings_read = Some(Instant::now());
                 lookup_key = service.settings.get_or("overlayLookupKey", String::from("shift"));
                 // Hyprland's portal relays Shift alone: a key chosen elsewhere (and synced) is Shift there.
                 #[cfg(target_os = "linux")]
@@ -5266,22 +5302,33 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                     let mut v = service.view.lock().unwrap();
                     // The overlay is the one window whose regions survive being
                     // hidden, because hiding it is a view flag rather than a close.
-                    let hidden: Vec<&str> = if v.overlay_visible { vec![] } else { vec![OVERLAY] };
+                    let hidden: &[&str] = if v.overlay_visible { &[] } else { &[OVERLAY] };
                     // The Yomitan API pop-up is a window of its own that publishes no regions:
                     // a press on its card is reading it, not a click away from the dictionary.
                     // A press in one of Kimochi's own windows (the Log, Settings…) is not a
                     // click away from the app either: counting it closed the dictionary and,
                     // through the pop-ups' outside-click relay, stopped the shortcut recorder.
-                    let live = v.live_regions();
-                    if dismissed(&live, &hidden, x, y, down, was_down)
+                    if down
+                        && !was_down
+                        && dismissed(&v.live_regions(), hidden, x, y, down, was_down)
                         && !reader::popover::covers(x, y)
                         && !cover::contains_point(&cover::own_rects(), x, y)
                     {
                         v.dismiss += 1;
                     }
                     let mut interactive_anywhere = false;
-                    for (label, rects) in &live {
-                        let was = *history.get(label).unwrap_or(&PointerHistory::default());
+                    for (label, rects) in &v.regions {
+                        let rects = if v.shift_gate {
+                            rects
+                        } else {
+                            filtered.clear();
+                            filtered.extend(rects.iter().copied().filter(|r| !r.shift));
+                            &filtered
+                        };
+                        if rects.is_empty() {
+                            continue;
+                        }
+                        let was = history.get(label).copied().unwrap_or_default();
                         let verdict =
                             classify_pointer(rects, !hidden.contains(&label.as_str()), x, y, down, moved, was);
                         interactive_anywhere |= verdict.interactive;
@@ -5291,22 +5338,23 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                         if verdict.take_focus {
                             focus.push(label.clone());
                         }
-                        history.insert(
-                            label.clone(),
-                            PointerHistory { interactive: verdict.interactive, down, over_target: verdict.over_target },
-                        );
-                    }
-                    // A window that stopped publishing rectangles has no claim left —
-                    // and has to be told, or it keeps the mouse it was last granted.
-                    // The dictionary's window does exactly this between two lookups:
-                    // it stays on screen with nothing in it, and an empty window that
-                    // still swallows clicks is worse than one that is merely there.
-                    for (label, was) in history.iter() {
-                        if was.interactive && !live.contains_key(label) {
-                            changed.push((label.clone(), false));
+                        let next =
+                            PointerHistory { interactive: verdict.interactive, down, over_target: verdict.over_target };
+                        if let Some(entry) = history.get_mut(label) {
+                            *entry = next;
+                        } else {
+                            history.insert(label.clone(), next);
                         }
                     }
-                    history.retain(|label, _| live.contains_key(label));
+                    // A window left with no live rectangles must give the mouse back.
+                    history.retain(|label, was| {
+                        let live =
+                            v.regions.get(label).is_some_and(|rects| rects.iter().any(|r| v.shift_gate || !r.shift));
+                        if was.interactive && !live {
+                            changed.push((label.clone(), false));
+                        }
+                        live
+                    });
                     v.interactive = interactive_anywhere;
                 }
                 was_down = down;
@@ -5528,10 +5576,19 @@ fn spawn_focus_watch(handle: tauri::AppHandle, service: Shared) {
         loop {
             let watching = service.watching.lock().unwrap().clone();
             let watched = watching.as_deref().and_then(SourceId::parse).filter(|id| id.is_window() && id.is_local());
+            // macOS front_window resolves the workspace pid before walking the
+            // window list. Without a watched source only the pid is needed.
+            #[cfg(target_os = "macos")]
+            let front = watching.as_ref().and_then(|_| platform::front_window());
+            #[cfg(target_os = "macos")]
+            let pid = front.as_ref().map(|f| f.pid).or_else(platform::frontmost_pid);
             let desktop = || {
                 let bounds = watched.as_ref().and_then(platform::window_bounds);
                 source_focus(
                     watching.as_deref(),
+                    #[cfg(target_os = "macos")]
+                    front,
+                    #[cfg(not(target_os = "macos"))]
                     platform::front_window(),
                     own_pid,
                     gamepad::panel_focused(),
@@ -5553,13 +5610,15 @@ fn spawn_focus_watch(handle: tauri::AppHandle, service: Shared) {
             }
             // Controller mode's keys are global; switching to any other app ends it.
             let source_pid = watched.as_ref().and_then(SourceId::pid);
-            gamepad::release_if_elsewhere(&handle, platform::frontmost_pid(), source_pid);
+            #[cfg(not(target_os = "macos"))]
+            let pid = platform::frontmost_pid();
+            gamepad::release_if_elsewhere(&handle, pid, source_pid);
             #[cfg(target_os = "linux")]
             let elsewhere_counts = !platform::gamescope::active();
             #[cfg(not(target_os = "linux"))]
             let elsewhere_counts = true;
             if elsewhere_counts {
-                game_pause::app::frontmost_changed(platform::frontmost_pid().filter(|pid| Some(*pid) != source_pid));
+                game_pause::app::frontmost_changed(pid.filter(|pid| Some(*pid) != source_pid));
             }
             // Woken early when one of Kimochi's windows moves, resizes, hides or takes
             // focus, or the overlay's text moves, so covering and uncovering the text

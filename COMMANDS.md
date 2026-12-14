@@ -266,7 +266,7 @@ rather than showing the previous session's selection.
 
 | Command | Signature |
 | --- | --- |
-| `source_catalog` | `() -> [{id, kind, name, app, bounds, on_screen, icon?}]` |
+| `source_catalog` | `({quiet?: boolean}?) -> [{id, kind, name?, app?, bounds?, on_screen?, icon?}]` |
 | `source_icon` | `({appName}) -> {icon: string|null}` |
 | `source_thumbnail` | `({sourceId}) -> {url}` |
 | `source_preview` | `({sourceId}) -> {url, width, height}` |
@@ -304,6 +304,8 @@ capture-core's `macos:window:{id}:{pid}` rather than on an application name. Sel
 the picker or the overlay would capture our own interface and feed OCR its own output.
 
 `source_catalog` reads display/window-server metadata only; its `icon` field is null.
+With `quiet: true`, auto-hook receives only `id` and `kind` in picker order. The poll writes
+no evidence or view log.
 It excludes Kimochi, offscreen/minimized windows, nonzero window layers, empty titles,
 and surfaces smaller than 80 × 60 desktop points. Capture still resolves a fresh
 ScreenCaptureKit source by ID. Icons and thumbnails never block the catalog.

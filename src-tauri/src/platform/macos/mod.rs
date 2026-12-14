@@ -526,8 +526,15 @@ fn overlay_behavior(current: NSWindowCollectionBehavior) -> NSWindowCollectionBe
 ///
 /// Windows on another Space are listed too, as off screen: a game in full screen has a
 /// Space of its own and is never on the one Kimochi's window is on, so the picker would
-/// otherwise never offer it. `source_spaces` names where they are.
+/// otherwise never offer it.
 pub fn picker_sources() -> Result<Vec<kimochi_capture::Source>, String> {
+    picker_sources_with_spaces(&mut Default::default())
+}
+
+/// Collect labels while checking off-screen eligibility, using the same Space snapshot.
+pub fn picker_sources_with_spaces(
+    labels: &mut std::collections::HashMap<String, String>,
+) -> Result<Vec<kimochi_capture::Source>, String> {
     objc2::rc::autoreleasepool(|_| unsafe {
         if !CGPreflightScreenCaptureAccess() {
             return Err("permission: Allow Screen Recording for Kimochi in System Settings.".into());
@@ -590,11 +597,13 @@ pub fn picker_sources() -> Result<Vec<kimochi_capture::Source>, String> {
                 .objectForKey(ns_string!("kCGWindowIsOnscreen"))
                 .is_some_and(|value| msg_send![&*value, boolValue]);
             // Off screen and on no other Space: hidden, minimised or merely retained.
-            if !on_screen && !spaces.as_ref().is_some_and(|s| s.elsewhere(id).is_some()) {
-                continue;
+            let source_id = SourceId::window(Platform::MacOs, id, pid).to_string();
+            if !on_screen {
+                let Some(label) = spaces.as_ref().and_then(|s| s.elsewhere(id)) else { continue };
+                labels.insert(source_id.clone(), label);
             }
             sources.push(kimochi_capture::Source {
-                id: SourceId::window(Platform::MacOs, id, pid).to_string(),
+                id: source_id,
                 kind: "window",
                 name,
                 app: string(ns_string!("kCGWindowOwnerName")),
@@ -604,22 +613,6 @@ pub fn picker_sources() -> Result<Vec<kimochi_capture::Source>, String> {
         }
         Ok(sources)
     })
-}
-
-/// Mission Control's name for the Space each off-screen window source is on ("Full screen",
-/// "Desktop 2"), keyed by source id. Windows on the Space that is showing are left out.
-pub fn source_spaces(sources: &[kimochi_capture::Source]) -> std::collections::HashMap<String, String> {
-    let Some(spaces) = spaces::Spaces::current() else {
-        return Default::default();
-    };
-    sources
-        .iter()
-        .filter(|source| source.kind == "window" && source.on_screen == Some(false))
-        .filter_map(|source| {
-            let number = SourceId::parse(&source.id)?.handle_u32()?;
-            Some((source.id.clone(), spaces.elsewhere(number)?))
-        })
-        .collect()
 }
 
 fn picker_window_eligible(layer: u32, pid: u32, own: u32, width: f64, height: f64, title: &str) -> bool {
