@@ -4742,6 +4742,26 @@ fn make_panel(app: &tauri::AppHandle, service: &Shared, window: &tauri::WebviewW
     record(app, service, value);
 }
 
+// Window and CLI writes announce dotted keys and their parent. Sync and
+// profile changes announce top-level keys only. Accept either independently.
+fn affects_source_state(payload: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Change {
+        key: String,
+    }
+    serde_json::from_str::<Change>(payload)
+        .is_ok_and(|change| matches!(change.key.split('.').next(), Some("ankiCropRegions" | "lastSelectedSource")))
+}
+
+#[test]
+fn source_state_settings_include_nested_keys() {
+    for key in ["ankiCropRegions", "ankiCropRegions.game.exe", "lastSelectedSource", "lastSelectedSource.sourceId"] {
+        assert!(affects_source_state(&json!({"key":key,"value":null}).to_string()));
+    }
+    assert!(!affects_source_state(r#"{"key":"lastSelectedSourceExtra"}"#));
+    assert!(!affects_source_state(r#"{"key":"scannedTextHistory"}"#));
+}
+
 /// Emits `state` (the full snapshot) whenever anything a panel renders has changed.
 ///
 /// Panels would otherwise poll `snapshot()` on a timer; a cheap fingerprint means the
@@ -4751,22 +4771,21 @@ fn spawn_state_broadcast(handle: tauri::AppHandle, service: Shared) {
 
     let changes = service.view.subscribe();
     let weak = Arc::downgrade(&service);
+    let settings_changed = Arc::new(AtomicBool::new(true));
+    let dirty = settings_changed.clone();
     handle.listen("settings:changed", move |event| {
-        #[derive(serde::Deserialize)]
-        struct Change<'a> {
-            key: &'a str,
-        }
-        if let Ok(Change { key: "ankiCropRegions" | "lastSelectedSource" }) = serde_json::from_str(event.payload()) {
+        if affects_source_state(event.payload()) {
             if let Some(service) = weak.upgrade() {
+                // A new source descriptor can have the same Anki crop.
+                dirty.store(true, Ordering::Release);
                 service.view.notify_state();
             }
         }
     });
     service.view.notify_state();
     std::thread::spawn(move || {
-        let mut previous = None;
-        let mut status = String::new();
-        let mut frontmost = None;
+        let mut previous = state::BroadcastState::new(&service.view.lock().unwrap());
+        let mut previous_crop = None;
         let mut checked: Option<Instant> = None;
         loop {
             // Backstop for settings writes that bypass settings:changed. No
@@ -4781,31 +4800,15 @@ fn spawn_state_broadcast(handle: tauri::AppHandle, service: Shared) {
             let _ = changes.try_recv();
             checked = Some(Instant::now());
             // Saving an Anki crop changes nothing in the view, only this settings entry.
+            let dirty = settings_changed.swap(false, Ordering::AcqRel);
             let crop = sources::current_crop_key(&service)
                 .and_then(|key| sources::anki_crop_for_key(&service, &key))
                 .map(|c| (c.x, c.y, c.width, c.height, c.reference_width, c.reference_height));
-            {
-                let v = service.view.lock().unwrap();
-                let fingerprint = (
-                    v.revision,
-                    v.action_seq,
-                    v.scanning,
-                    v.auto_ocr,
-                    (v.overlay_visible, v.text_overlay_visible, v.debug_overlay_visible),
-                    v.dictionary,
-                    v.dismiss,
-                    v.logs.len(),
-                    v.source_focus,
-                    v.overlay_throttled,
-                    crop,
-                );
-                if previous == Some(fingerprint) && status == v.status && frontmost == v.frontmost_app {
-                    continue;
-                }
-                previous = Some(fingerprint);
-                status.clone_from(&v.status);
-                frontmost.clone_from(&v.frontmost_app);
+            let changed = previous.update(&service.view.lock().unwrap());
+            if !dirty && !changed && previous_crop == crop {
+                continue;
             }
+            previous_crop = crop;
             let _ = handle.emit("state", snapshot_value(&service));
         }
     });
