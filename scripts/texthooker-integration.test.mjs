@@ -109,6 +109,7 @@ async function harness(initial = {}, persistedFiles = new Map(), options = {}) {
       files.set(path, 'directory')
     },
     async readTextFile(path) {
+      if (options.beforeRead) await options.beforeRead(path)
       if (!files.has(path)) throw Error('missing')
       return files.get(path)
     },
@@ -149,6 +150,7 @@ async function harness(initial = {}, persistedFiles = new Map(), options = {}) {
   const api = await import(
     `data:text/javascript;base64,${Buffer.from(`${built}\n//${crypto.randomUUID()}`).toString('base64')}`
   )
+  if (options.duringBoot) await options.duringBoot(api, env)
   await api.startHost()
   await api.bridge.initializeClient()
   cleanupHosts.push(() => api.bridge.call('stats', 'resetStats', []))
@@ -301,6 +303,43 @@ test("a refresh's readings, arriving in one change, are logged together: one wri
   assert.equal(linesWrites.length, 1, 'the session is written once for the whole refresh')
   assert.equal(acknowledgments, 1, 'and its readings acknowledged once')
   assert.deepEqual(h.settings.texthookerIngestedHistory.slice(-4), ['1', '2', '3', '4'])
+})
+
+test('the Log can paint while the notebook loads, without losing a scan or an early edit', async () => {
+  const first = entry('1', 'Game', '一行目')
+  const second = entry('2', 'Game', '二行目')
+  const original = await harness({ scannedTextHistory: [first], superTexthooker: { dedupeDepth: 0 } })
+  const sid = original.snapshot().sessions.activeId
+  const person = await original.call('notebook', 'createPerson', [{ family: '田中' }])
+  const notebook = Promise.withResolvers()
+  const restarted = await harness(structuredClone(original.settings), original.files, {
+    beforeRead(path) {
+      if (path === `sessions/${sid}/notebook.json`) return notebook.promise
+    },
+    async duringBoot(api, env) {
+      await api.startHostForLog()
+      const early = api.bridge.getSnapshot()
+      assert.deepEqual(
+        early.lines.map((line) => line.text),
+        ['一行目']
+      )
+      assert.deepEqual(early.notebook.entries, [])
+
+      // The Log's first frame is interactive. An edit must wait for its target to load,
+      // and the history read must include scans published during that wait.
+      const edit = api.bridge.call('notebook', 'addNote', [person.id, '幼なじみ'])
+      await env.setSetting('scannedTextHistory', [second, first])
+      notebook.resolve()
+      await edit
+    }
+  })
+  await restarted.drain()
+  assert.deepEqual(
+    linesFile(restarted, sid).lines.map((line) => line.text),
+    ['一行目', '二行目']
+  )
+  assert.deepEqual(restarted.settings.texthookerIngestedHistory, ['1', '2'])
+  assert.equal(restarted.snapshot().notebook.entries[0].notes[0].text, '幼なじみ')
 })
 
 test('restart restores the selected session and never duplicates OCR after an acknowledgment failure', async () => {
