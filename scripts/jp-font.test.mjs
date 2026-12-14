@@ -44,11 +44,16 @@ test('the log reports ready-painted before requesting Japanese CSS, even after a
   for (const os of ['linux', 'windows', 'macos']) {
     globalThis.__report = null
     const mod = await loadModule(os)
+    const idle = []
+    void mod.firstPainted.then(() => idle.push(globalThis.__report?.['ready-painted']))
     mod.bootReady('log')
     assert.equal(frames.length, 1)
     frames.shift()()
+    await Promise.resolve()
+    assert.deepEqual(idle, [], 'idle imports wait for the report, even after the animation frame')
     await new Promise((resolve) => setTimeout(resolve, 10))
     assert.ok('ready-painted' in globalThis.__report)
+    assert.deepEqual(idle, [globalThis.__report['ready-painted']])
     assert.equal(globalThis.__jpFontLoads, 0)
     if (os !== 'macos') frames.shift()()
     await new Promise((resolve) => setTimeout(resolve, 10))

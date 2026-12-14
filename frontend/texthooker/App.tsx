@@ -4,8 +4,6 @@
  */
 import {
   Fragment,
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -15,6 +13,7 @@ import {
   useSyncExternalStore,
   type ReactNode
 } from 'react'
+import { onDemand } from '../shell/onDemand'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { AArrowDown, AArrowUp, ChevronUp, ScrollText, X } from 'lucide-react'
@@ -70,13 +69,13 @@ import { translationAvailable } from '../../ui/account'
 import { isEngineRejection } from '../../ui/engine-rejection.js'
 import { useTextLang } from '../bridge/useTextLang'
 
-const LazyExplainModal = lazy(() => import('./components/ExplainModal').then((m) => ({ default: m.ExplainModal })))
-const LazyAddToNotebookModal = lazy(() =>
-  import('./components/AddToNotebookModal').then((m) => ({ default: m.AddToNotebookModal }))
-)
-const LazyScreenshotViewer = lazy(() =>
-  import('./components/ScreenshotViewer').then((m) => ({ default: m.ScreenshotViewer }))
-)
+const LazyExplainModal = onDemand(async () => ({ default: (await import('./components/ExplainModal')).ExplainModal }))
+const LazyAddToNotebookModal = onDemand(async () => ({
+  default: (await import('./components/AddToNotebookModal')).AddToNotebookModal
+}))
+const LazyScreenshotViewer = onDemand(async () => ({
+  default: (await import('./components/ScreenshotViewer')).ScreenshotViewer
+}))
 
 /** Lines the Log shows at a time ("Show earlier lines" adds as many again). */
 const PAGE_LINES = 100
@@ -463,21 +462,9 @@ export function Transcript({ onOpenNotebook, visible }: TranscriptProps) {
           <LogMoreMenu />
         </div>
       </Bar>
-      {addText !== null && (
-        <Suspense fallback={null}>
-          <LazyAddToNotebookModal text={addText} onClose={() => setAddText(null)} />
-        </Suspense>
-      )}
-      {explainOpen && (
-        <Suspense fallback={null}>
-          <LazyExplainModal />
-        </Suspense>
-      )}
-      {openShot && (
-        <Suspense fallback={null}>
-          <LazyScreenshotViewer />
-        </Suspense>
-      )}
+      {addText !== null && <LazyAddToNotebookModal text={addText} onClose={() => setAddText(null)} />}
+      {explainOpen && <LazyExplainModal />}
+      {openShot && <LazyScreenshotViewer />}
     </div>
   )
 }

@@ -48,12 +48,8 @@ export function loadView<V extends LazyView>(view: V): ViewModule<V> {
   return module
 }
 
-/**
- * Runs `work` once the window is idle after native deferred startup (`boot.rs` `finish_setup()`
- * at T+300ms) has settled, avoiding WebKit/CPU contention during boot; returns a cancel for an
- * effect's cleanup.
- */
-export function whenIdle(work: () => void, delayMs = 2500, timeout = 1500): () => void {
+/** Called after the first paint. Give the window a quiet moment before warming the tabs. */
+export function whenIdle(work: () => void, delayMs = 100, timeout = 500): () => void {
   let idleId = 0
   let cancelled = false
   const timerId = setTimeout(() => {
@@ -72,13 +68,16 @@ export function whenIdle(work: () => void, delayMs = 2500, timeout = 1500): () =
   }
 }
 
-/** Drip-feeds every lazy view's chunk one at a time so preloading never stalls the main thread. */
-export function preloadViews(): void {
+/** Space the imports out so one idle callback never starts every chunk at once. */
+export function preloadViews(extras: Array<() => void>): void {
   const views = Object.keys(LOADERS) as LazyView[]
-  const step = (index: number): void => {
-    if (index >= views.length) return
-    void loadView(views[index]).catch(() => undefined)
-    if (index + 1 < views.length) setTimeout(() => step(index + 1), 200)
+  const work = views.map((view) => () => {
+    void loadView(view).catch(() => undefined)
+  })
+  work.push(...extras)
+  const step = (): void => {
+    work.shift()?.()
+    if (work.length) setTimeout(step, 50)
   }
-  step(0)
+  step()
 }

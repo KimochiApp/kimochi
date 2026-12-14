@@ -27,6 +27,12 @@ const marks: Record<string, number> = boot.__kimochiBoot ?? {}
 boot.__kimochiBoot = marks
 let ready = false
 
+// Idle imports must wait for the real content, even on a slow first launch.
+let finishPaint: () => void
+export const firstPainted = new Promise<void>((resolve) => {
+  finishPaint = resolve
+})
+
 /** Notes `name` at the current time, once. */
 export function bootMark(name: string): void {
   if (!(name in marks)) marks[name] = performance.now()
@@ -68,6 +74,7 @@ export function bootReady(label: string): void {
     setTimeout(() => {
       if (label === 'log') report(label)
       ensureJapaneseFont()
+      finishPaint()
     }, 0)
   })
 }

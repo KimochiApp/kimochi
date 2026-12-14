@@ -9,7 +9,8 @@
  * across the top of the content. In the Settings view the same column lists the settings pages,
  * with a way back. Resizable from its right edge.
  */
-import { lazy, Suspense, useState, type JSX } from 'react'
+import { useState, type JSX } from 'react'
+import { onDemand } from '../shell/onDemand'
 import { ArrowLeft, Globe, Settings } from 'lucide-react'
 import {
   Badge,
@@ -54,9 +55,9 @@ import { AccountBar } from './AccountBar'
 import { BrowserEngines } from './BrowserEngines'
 import { NiriShortcutsNotice } from './NiriShortcutsNotice'
 
-const YomitanApiSetupDialog = lazy(() =>
-  import('../components/YomitanApiSetup').then((m) => ({ default: m.YomitanApiSetupDialog }))
-)
+const YomitanApiSetupDialog = onDemand(async () => ({
+  default: (await import('../components/YomitanApiSetup')).YomitanApiSetupDialog
+}))
 
 export type MainView = 'source' | 'log' | 'notebook' | 'anki' | 'stats' | 'settings'
 
@@ -285,13 +286,11 @@ export function DictionaryPicker({ onOpenSettings }: { onOpenSettings: () => voi
         dismissOnOutsideClick
       />
       {dictionary.setupOpen && (
-        <Suspense fallback={null}>
-          <YomitanApiSetupDialog
-            open={dictionary.setupOpen}
-            onOpenChange={dictionary.setSetupOpen}
-            url={dictionary.apiUrl}
-          />
-        </Suspense>
+        <YomitanApiSetupDialog
+          open={dictionary.setupOpen}
+          onOpenChange={dictionary.setSetupOpen}
+          url={dictionary.apiUrl}
+        />
       )}
     </div>
   )

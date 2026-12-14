@@ -11,17 +11,7 @@
  * The Log stays mounted under the other views: it owns line intake (clipboard, WebSocket, OCR),
  * scan mode and the built-in Yomitan lookups, none of which may stop because of a view.
  */
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type JSX
-} from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { CircleHelp, Maximize2, Minimize2, PanelLeft } from 'lucide-react'
 import { listen } from '@tauri-apps/api/event'
 import { IconButton, Tooltip } from '@kit'
@@ -46,45 +36,47 @@ import { useBehindGame } from './useBehindGame'
 import { panel } from '../bridge/tauri'
 import { demoStops, inDemo } from '../bridge/demo'
 import './main.css'
-import { BootReady, rememberBootShape } from '../entries/boot'
+import { BootReady, firstPainted, rememberBootShape } from '../entries/boot'
+import { onDemand } from '../shell/onDemand'
 import { loadedView, loadView, preloadViews, whenIdle } from './lazyViews'
-import { preloadAllSettingsPagesWhenIdle } from '../panels/settings/settingsPages'
+import { preloadSettingsPage, preloadAllSettingsPagesWhenIdle } from '../panels/settings/settingsPages'
 
-const LazyNotebook = lazy(() => loadView('notebook'))
-const LazyAnkiCards = lazy(() => loadView('anki'))
-const LazyStats = lazy(() => loadView('stats'))
-const LazyGamingSourceView = lazy(() => import('./GamingSourceView').then((m) => ({ default: m.GamingSourceView })))
-const LazyReaderSettingsProvider = lazy(() =>
-  import('../panels/settings/ReaderSettingsProvider').then((m) => ({ default: m.ReaderSettingsProvider }))
+const Notebook = onDemand(
+  () => loadView('notebook'),
+  ViewLoading,
+  () => loadedView('notebook')
 )
-const LazySettingsPageFor = lazy(() =>
-  import('../panels/settings/SettingsPageFor').then((m) => ({ default: m.SettingsPageFor }))
+const AnkiCards = onDemand(
+  () => loadView('anki'),
+  ViewLoading,
+  () => loadedView('anki')
 )
-const LazyWhatsNewDialog = lazy(() => import('./WhatsNewDialog').then((m) => ({ default: m.WhatsNewDialog })))
-const LazyMoveToApplicationsDialog = lazy(() =>
-  import('../components/MoveToApplicationsDialog').then((m) => ({ default: m.MoveToApplicationsDialog }))
+const Stats = onDemand(
+  () => loadView('stats'),
+  ViewLoading,
+  () => loadedView('stats')
 )
-const LazyFlatpakLimitsDialog = lazy(() =>
-  import('../components/FlatpakLimitsDialog').then((m) => ({ default: m.FlatpakLimitsDialog }))
+const LazyGamingSourceView = onDemand(
+  async () => ({ default: (await import('./GamingSourceView')).GamingSourceView }),
+  ViewLoading
 )
-const LazyHelpDialog = lazy(() => import('./HelpDialog').then((m) => ({ default: m.HelpDialog })))
-const LazyElevationDialog = lazy(() => import('./ElevationDialog').then((m) => ({ default: m.ElevationDialog })))
-
-// Preloaded after the first content (see lazyViews), a view renders at once; `lazy` alone would
-// still suspend for a tick on its first show (the choice is made once per mount). The fallback is for a view opened before its chunk
-// arrived, and appears only if that takes long enough to notice.
-function Notebook(props: ComponentProps<typeof LazyNotebook>): JSX.Element {
-  const [Ready] = useState(() => loadedView('notebook'))
-  return Ready ? <Ready {...props} /> : <LazyNotebook {...props} />
-}
-function AnkiCards(): JSX.Element {
-  const [Ready] = useState(() => loadedView('anki'))
-  return Ready ? <Ready /> : <LazyAnkiCards />
-}
-function Stats(): JSX.Element {
-  const [Ready] = useState(() => loadedView('stats'))
-  return Ready ? <Ready /> : <LazyStats />
-}
+const LazyReaderSettingsProvider = onDemand(
+  async () => ({ default: (await import('../panels/settings/ReaderSettingsProvider')).ReaderSettingsProvider }),
+  ViewLoading
+)
+const LazySettingsPageFor = onDemand(
+  async () => ({ default: (await import('../panels/settings/SettingsPageFor')).SettingsPageFor }),
+  ViewLoading
+)
+const LazyWhatsNewDialog = onDemand(async () => ({ default: (await import('./WhatsNewDialog')).WhatsNewDialog }))
+const LazyMoveToApplicationsDialog = onDemand(async () => ({
+  default: (await import('../components/MoveToApplicationsDialog')).MoveToApplicationsDialog
+}))
+const LazyFlatpakLimitsDialog = onDemand(async () => ({
+  default: (await import('../components/FlatpakLimitsDialog')).FlatpakLimitsDialog
+}))
+const LazyHelpDialog = onDemand(async () => ({ default: (await import('./HelpDialog')).HelpDialog }))
+const LazyElevationDialog = onDemand(async () => ({ default: (await import('./ElevationDialog')).ElevationDialog }))
 
 /**
  * Beside BootReady, so it mounts with the window's real content: then, while idle, fetches the
@@ -92,8 +84,23 @@ function Stats(): JSX.Element {
  * never shows a loading state.
  */
 function PreloadViews(): null {
-  useEffect(() => whenIdle(preloadViews), [])
-  useEffect(preloadAllSettingsPagesWhenIdle, [])
+  useEffect(() => {
+    let live = true
+    let stopViews: (() => void) | undefined
+    let stopSettings: (() => void) | undefined
+    void firstPainted.then(() => {
+      if (!live) return
+      stopViews = whenIdle(() =>
+        preloadViews([LazyHelpDialog.preload, LazyReaderSettingsProvider.preload, LazySettingsPageFor.preload])
+      )
+      stopSettings = preloadAllSettingsPagesWhenIdle()
+    })
+    return () => {
+      live = false
+      stopViews?.()
+      stopSettings?.()
+    }
+  }, [])
   return null
 }
 
@@ -170,6 +177,10 @@ export default function MainPanel(): JSX.Element {
   // shows it rather than General.
   const [storedTab, setStoredTab] = useSetting<string>('settingsActiveTab', engineSwitchRecord()?.tab ?? 'general')
   const settingsTab = settingsTabOf(storedTab)
+  // Start the selected page alongside the Settings provider on a cold open.
+  useEffect(() => {
+    if (view === 'settings') preloadSettingsPage(settingsTab)
+  }, [view, settingsTab])
   const [editing, setEditing] = useState<string | null>(null)
   // Where Back returns to from Settings.
   const lastView = useRef<Exclude<MainView, 'settings'>>(
@@ -383,72 +394,38 @@ export default function MainPanel(): JSX.Element {
             <div className="main-view" style={mini && !gaming ? { display: 'none' } : undefined}>
               {!gaming && view !== 'settings' && <ViewTabs view={view} onView={setView} />}
               {gaming && view === 'source' && (
-                <Suspense fallback={<ViewLoading />}>
-                  <LazyGamingSourceView
-                    controller={controller}
-                    onOpenSettings={openSettings}
-                    chooseRequest={chooseRequest}
-                  />
-                </Suspense>
+                <LazyGamingSourceView
+                  controller={controller}
+                  onOpenSettings={openSettings}
+                  chooseRequest={chooseRequest}
+                />
               )}
               <Transcript visible={view === 'log'} onOpenNotebook={openNotebook} />
               {view === 'notebook' && (
-                <Suspense fallback={<ViewLoading />}>
-                  <Notebook
-                    editingId={editing}
-                    onEdit={setEditing}
-                    onCloseEditor={() => setEditing(null)}
-                    onShowLog={() => setView('log')}
-                  />
-                </Suspense>
+                <Notebook
+                  editingId={editing}
+                  onEdit={setEditing}
+                  onCloseEditor={() => setEditing(null)}
+                  onShowLog={() => setView('log')}
+                />
               )}
-              {view === 'anki' && (
-                <Suspense fallback={<ViewLoading />}>
-                  <AnkiCards />
-                </Suspense>
-              )}
-              {view === 'stats' && (
-                <Suspense fallback={<ViewLoading />}>
-                  <Stats />
-                </Suspense>
-              )}
+              {view === 'anki' && <AnkiCards />}
+              {view === 'stats' && <Stats />}
               {view === 'settings' && (
-                <Suspense fallback={<ViewLoading />}>
-                  <LazyReaderSettingsProvider>
-                    <div ref={settingsScroll} className="settings-page-scroll main-settings">
-                      <LazySettingsPageFor tab={settingsTab} />
-                    </div>
-                  </LazyReaderSettingsProvider>
-                </Suspense>
+                <LazyReaderSettingsProvider>
+                  <div ref={settingsScroll} className="settings-page-scroll main-settings">
+                    <LazySettingsPageFor tab={settingsTab} />
+                  </div>
+                </LazyReaderSettingsProvider>
               )}
             </div>
           </div>
         </div>
-        {whatsNew && (
-          <Suspense fallback={null}>
-            <LazyWhatsNewDialog open={whatsNew} onOpenChange={setWhatsNew} />
-          </Suspense>
-        )}
-        {appLocation?.needsMove && !appLocation.dismissed && (
-          <Suspense fallback={null}>
-            <LazyMoveToApplicationsDialog location={appLocation} />
-          </Suspense>
-        )}
-        {!inDemo() && flatpakOverlayBlocked(capabilities) && (
-          <Suspense fallback={null}>
-            <LazyFlatpakLimitsDialog />
-          </Suspense>
-        )}
-        {!inDemo() && help !== undefined && (
-          <Suspense fallback={null}>
-            <LazyHelpDialog open={help} onOpenChange={setHelp} />
-          </Suspense>
-        )}
-        {!inDemo() && capabilities.os === 'windows' && (
-          <Suspense fallback={null}>
-            <LazyElevationDialog />
-          </Suspense>
-        )}
+        {whatsNew && <LazyWhatsNewDialog open={whatsNew} onOpenChange={setWhatsNew} />}
+        {appLocation?.needsMove && !appLocation.dismissed && <LazyMoveToApplicationsDialog location={appLocation} />}
+        {!inDemo() && flatpakOverlayBlocked(capabilities) && <LazyFlatpakLimitsDialog />}
+        {!inDemo() && help !== undefined && <LazyHelpDialog open={help} onOpenChange={setHelp} />}
+        {!inDemo() && capabilities.os === 'windows' && <LazyElevationDialog />}
         <BootReady label="log" />
         <PreloadViews />
       </LogActionsProvider>
