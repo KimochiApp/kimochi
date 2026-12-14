@@ -2,8 +2,9 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import type { SettingsTabName } from '../../bridge/tauri'
 import { loadedSettingsPage, loadSettingsPage, preloadAllSettingsPagesWhenIdle } from './settingsPages'
-// The page scroller's styles. Imported here, not only by the Settings window's shell, because the
-// main window hosts pages too and must not depend on the (lazy) Settings window to bring them.
+// The page scroller's and settings panel's styles. Imported here, not eagerly in MainPanel,
+// so the Log's initial bundle only pays for them when Settings is opened.
+import '../settings-panel.css'
 import './settings-shell.css'
 
 // A page that has already arrived (preloaded, or shown before) renders at once: `lazy` alone would

@@ -4,6 +4,7 @@
 // of macro expansion `serde_json::json!` takes for it.
 #![recursion_limit = "256"]
 mod boot;
+mod boot_log;
 mod browser_bridge;
 mod cli;
 mod evidence;
@@ -3891,6 +3892,7 @@ fn main() {
         account::account_switch,
         account::account_remove,
         account::profile_current,
+        boot_log::boot_log_bundle,
         sync::sync_status,
         sync::sync_now,
         sync::sync_log,
@@ -4182,11 +4184,15 @@ fn main() {
 
             spawn_source_restore(handle.clone(), service.clone());
 
-            // The `kimochi` command's way in (cli/server.rs).
-            match cli::server::start(&handle) {
-                Ok(listening) => record(&handle, &service, listening),
-                Err(error) => record(&handle, &service, json!({ "check": "cli-listener-failed", "error": error })),
-            }
+            // Publishing the CLI endpoint syncs the file to disk. Keep that wait off the event loop.
+            let publish = {
+                let (handle, service) = (handle.clone(), service.clone());
+                move || match cli::server::start(&handle) {
+                    Ok(listening) => record(&handle, &service, listening),
+                    Err(error) => record(&handle, &service, json!({ "check": "cli-listener-failed", "error": error })),
+                }
+            };
+            tauri::async_runtime::spawn_blocking(publish);
 
             boot::mark("services-started");
             {

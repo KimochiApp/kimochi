@@ -85,6 +85,7 @@ async function harness(initial = {}, persistedFiles = new Map(), options = {}) {
       if (command === 'hide_popover') return
       if (command === 'history_merge_reset') return
       if (command === 'profile_current') return { key: null, root: options.profileRoot ?? '' }
+      if (command === 'boot_log_bundle' && options.bootBundle) return options.bootBundle()
       if (command === 'sync_local_changed') return
       if (command === 'reading_history_append') {
         env.history.push(...structuredClone(args.events))
@@ -988,4 +989,100 @@ test('translation writes recheck their originating line after bridge delivery', 
   await h.call('store', 'setLineText', [original.id, '犬'])
   await h.call('store', 'setLineTranslation', [original.id, 'Cat', true, expected])
   assert.equal(h.snapshot().lines[0].translation, undefined, 'an edit invalidates a queued translation')
+})
+
+test('boot_log_bundle hydrates sessions, lines, notebook, presets and stats with zero plugin-fs reads', async () => {
+  const reads = []
+  const files = new Map([
+    [
+      'profiles/p1/sessions.json',
+      JSON.stringify({
+        version: 1,
+        activeId: 's1',
+        sessions: [{ id: 's1', name: 'Bundled', description: '', createdAt: 1, updatedAt: 1 }]
+      })
+    ],
+    [
+      'profiles/p1/sessions/s1/lines.json',
+      JSON.stringify({
+        version: 1,
+        lines: Array.from({ length: 50000 }, (_, i) => ({
+          id: i + 1,
+          uid: 'u' + i,
+          text: '猫がいる' + i,
+          source: 'ocr',
+          ts: 1000 + i
+        })),
+        deleted: []
+      })
+    ],
+    [
+      'profiles/p1/sessions/s1/notebook.json',
+      JSON.stringify({
+        version: 2,
+        cacheVersion: 3,
+        entries: [
+          {
+            id: 'e1',
+            kind: 'person',
+            family: '田中',
+            given: '花子',
+            aliases: [],
+            notes: [],
+            images: [],
+            matchGivenAlone: true,
+            createdAt: 1,
+            updatedAt: 1
+          }
+        ]
+      })
+    ],
+    [
+      'profiles/p1/presets.json',
+      JSON.stringify({ version: 1, active: 'Default', presets: { Default: { settings: {}, replacements: [] } } })
+    ],
+    ['profiles/p1/stats.json', JSON.stringify({ version: 1, totalChars: 42, totalMs: 1200 })]
+  ])
+  const h = await harness({ superTexthooker: { maxLines: 50000 }, nativeWindowPinned: { log: false } }, files, {
+    beforeRead(path) {
+      reads.push(path)
+    },
+    bootBundle() {
+      const data = Array.from(files.values(), (text) => Buffer.from(text))
+      const header = JSON.stringify({
+        profileRoot: 'profiles/p1',
+        activeSessionId: 's1',
+        lengths: data.map((b) => b.length)
+      })
+      return Uint8Array.from(Buffer.concat([Buffer.from(header + '\n'), ...data])).buffer
+    }
+  })
+  assert.deepEqual(reads, [], 'no plugin-fs reads needed when boot_log_bundle supplies all files')
+  assert.ok(!h.invoked.includes('profile_current'), 'profile_current skipped when bundled')
+  assert.equal(h.snapshot().sessions.activeId, 's1')
+  assert.equal(h.snapshot().lines.length, 50000)
+  assert.equal(h.snapshot().lines.at(-1).text, '猫がいる49999')
+  assert.equal(h.snapshot().notebook.entries[0].family, '田中')
+  assert.equal(h.snapshot().stats.stats.totalChars, 42)
+  assert.equal(h.api.readerSettings.getSettings().alwaysOnTop, false)
+})
+
+test('truncated boot data falls back to the current profile on disk', async () => {
+  const h = await harness(
+    {},
+    new Map([
+      [
+        'profiles/p1/sessions.json',
+        JSON.stringify({ version: 1, activeId: 'live', sessions: [{ id: 'live', name: 'Live' }] })
+      ]
+    ]),
+    {
+      profileRoot: 'profiles/p1',
+      bootBundle: () =>
+        new TextEncoder().encode('{"profileRoot":"","activeSessionId":"old","lengths":[50,null,null,null,null]}\n{}')
+          .buffer
+    }
+  )
+  assert.equal(h.snapshot().sessions.activeId, 'live')
+  assert.ok(h.invoked.includes('profile_current'))
 })

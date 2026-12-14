@@ -31,7 +31,14 @@ const pendingReads = new Map<string, Promise<unknown>>()
 // Only top-level keys with live notifications can stay cached. Native window placement
 // and pin/source commands also write directly to disk, without a settings event.
 let seeded: Map<string, unknown> | null = null
-let seeding: Map<string, unknown> | null = null
+interface EarlySettings {
+  changes: { key: string; value: unknown }[]
+  receive?: Listener
+  ready: Promise<boolean>
+  snapshot?: Promise<Record<string, unknown> | null>
+}
+const early = (globalThis as { __kimochiSettings?: EarlySettings }).__kimochiSettings
+let seeding: Map<string, unknown> | null = early ? new Map() : null
 
 function shapeValue(key: string, value: unknown): unknown {
   return Object.hasOwn(SETTINGS_DEFAULTS, key) ? withDefaults(key as keyof Settings, value) : value
@@ -88,14 +95,23 @@ function notify(key: string, value: unknown): void {
 
 function ensureSubscribed(): Promise<void> {
   if (subscribed) return subscribed
-  const pending = onSettingsChanged((key, value) => {
+  const receive: Listener = (key, value) => {
     pendingReads.clear()
     // Shaped like a read: a value set elsewhere (another window, `kimochi settings set`) is
     // checked here too, not only when it is loaded.
     const usable = shapeValue(key, value)
     updateSeeded(key, usable)
     notify(key, usable)
-  }).then(() => undefined)
+  }
+  const subscribe = () => onSettingsChanged(receive).then(() => undefined)
+  const pending = early
+    ? early.ready.then((ok) => {
+        if (!ok) return subscribe()
+        early.receive = receive
+        for (const { key, value } of early.changes) receive(key, value)
+        early.changes.length = 0
+      })
+    : subscribe()
   pending.catch((error) => {
     seeded = null
     if (subscribed === pending) subscribed = null
@@ -105,19 +121,19 @@ function ensureSubscribed(): Promise<void> {
   return pending
 }
 
-/** The HTML prefetch can predate listener registration. Take one authoritative snapshot
- * after subscribing and retain any events delivered while that read was in flight. */
+/** Reuse only the subscribed HTML snapshot. Events received during the read win. */
 export async function seedSettings(): Promise<void> {
   await ensureSubscribed()
-  const changes = new Map<string, unknown>()
+  const changes = seeding ?? new Map<string, unknown>()
   seeding = changes
   try {
-    const all = await settingsAll()
+    const all = (await early?.snapshot) ?? (await settingsAll())
     for (const [key, value] of Object.entries(all)) {
       if (!changes.has(key)) changes.set(key, shapeValue(key, value))
     }
     seeded = changes
   } finally {
+    if (early) delete early.snapshot
     seeding = null
   }
 }

@@ -21,9 +21,7 @@ import MainPanel from '../main/MainPanel'
 import DictionaryPanelShell from '../shell/DictionaryPanelShell'
 import { preloadPanelDictionary } from '../shell/panelDictionary'
 import { BootReady, bootMark, bootReady } from './boot'
-import { ensureJapaneseFont } from './jpFont'
 import { seedSettings } from '../bridge/settings'
-import { rememberPrefetch } from '../bridge/useSetting'
 import { startHostForLog } from '../texthooker/host'
 
 import { SettingsPanel, DiagnosticsPanel, DictionarySettingsPanel, SyncLogPanel } from '../panels/deferred'
@@ -50,7 +48,6 @@ const PANELS = {
 type KnownLabel = keyof typeof PANELS
 
 bootMark('modules')
-ensureJapaneseFont()
 const label = getCurrentWindow().label
 
 reportUncaughtErrors(label)
@@ -68,11 +65,8 @@ if (!(label in PANELS)) {
 // must publish this window's native label and install its chrome.* host BEFORE React mounts; for
 // Hachidori and 10ten the injected extension host is already in place. `start()` is called
 // separately, after the log content is in the DOM — see `usePanelDictionary` in the Log panel.
-// Keep the HTML prefetch as a first-frame fallback if the subscribed read stalls.
 async function preloadSettings(): Promise<void> {
-  const pending = (window as { __kimochiSettings?: Promise<Record<string, unknown>> }).__kimochiSettings
-  if (!pending) return
-  void pending.then(rememberPrefetch).catch(() => undefined)
+  if (!('__TAURI_INTERNALS__' in window)) return
   await Promise.race([seedSettings().catch(() => undefined), new Promise<void>((resolve) => setTimeout(resolve, 400))])
 }
 
@@ -88,7 +82,10 @@ const settingsAndHost = preloadSettings().then(() => {
       .catch(() => undefined)
   }
 })
-await Promise.all([known === 'log' ? preloadPanelDictionary(label) : null, settingsAndHost])
+await Promise.all([
+  known === 'log' ? preloadPanelDictionary(label).then(() => bootMark('dictionary-loaded')) : null,
+  settingsAndHost
+])
 bootMark('preloaded')
 
 // Never leave the first frame over a window whose render failed or stalled.

@@ -162,3 +162,55 @@ test('a failed boot snapshot leaves direct reads available and can be retried', 
   await api.seedSettings()
   assert.equal(await api.getSetting('custom-key'), 'seeded')
 })
+
+test('panel subscribes before prefetch and adopts changes on both sides of module load', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { runInNewContext } = await import('node:vm')
+  const html = readFileSync(new URL('../frontend/panel.html', import.meta.url), 'utf8')
+  const script = html.match(/<script id="settings-prefetch">([\s\S]+?)<\/script>/)[1]
+  const subscription = Promise.withResolvers()
+  const snapshot = Promise.withResolvers()
+  const calls = []
+  let deliver
+  const window = {
+    __TAURI__: {
+      event: {
+        listen(name, callback) {
+          calls.push(name)
+          deliver = (key, value) => callback({ payload: { key, value } })
+          return subscription.promise
+        }
+      },
+      core: {
+        invoke(command) {
+          calls.push(command)
+          return snapshot.promise
+        }
+      }
+    }
+  }
+  runInNewContext(script, { window })
+  assert.deepEqual(calls, ['settings:changed'])
+  subscription.resolve()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(calls, ['settings:changed', 'settings_all'])
+  deliver('before', 2)
+  globalThis.__kimochiSettings = window.__kimochiSettings
+  try {
+    const backend = {}
+    const api = await client(backend)
+    const seed = api.seedSettings()
+    await new Promise((resolve) => setImmediate(resolve))
+    deliver('during', 3)
+    snapshot.resolve({ before: 1, during: 1, stable: 4 })
+    await seed
+    assert.equal(backend.change, undefined)
+    assert.equal(await api.getSetting('before'), 2)
+    assert.equal(await api.getSetting('during'), 3)
+    assert.equal(await api.getSetting('stable'), 4)
+    deliver('stable', 5)
+    assert.equal(await api.getSetting('stable'), 5)
+  } finally {
+    delete globalThis.__kimochiSettings
+  }
+})

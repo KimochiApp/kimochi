@@ -8,6 +8,7 @@
  */
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useLayoutEffect } from 'react'
+import { ensureJapaneseFont } from './jpFont'
 
 interface BootWindow {
   __KIMOCHI_PLATFORM__?: { bootAt?: number }
@@ -64,8 +65,10 @@ export function bootReady(label: string): void {
   // After React's commit, in the next frame: the content is laid out under the first frame.
   requestAnimationFrame(() => {
     hideBootFrame()
-    if (label !== 'log') return
-    setTimeout(() => report(label), 0)
+    setTimeout(() => {
+      if (label === 'log') report(label)
+      ensureJapaneseFont()
+    }, 0)
   })
 }
 

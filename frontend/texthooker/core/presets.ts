@@ -1,5 +1,5 @@
 import { writeTextFile } from './files'
-import { inProfile } from './profile'
+import { inProfile, type BootFileRead } from './profile'
 import { BaseDirectory, exists, mkdir, readTextFile } from '@tauri-apps/plugin-fs'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { getSettings, updateSettings } from '../lib/settings'
@@ -102,13 +102,19 @@ function sanitize(raw: unknown): PresetsFile {
   return { version: 1, active, presets }
 }
 
-export async function loadPresets(): Promise<PresetsFile> {
+export async function loadPresets(preloaded?: BootFileRead): Promise<PresetsFile> {
   let raw: string | null = null
-  try {
-    raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
-  } catch (error) {
-    if (await exists(inProfile(FILE), { baseDir: DIR })) throw error
+  if (preloaded?.status === 'ok') {
+    raw = preloaded.text
+  } else if (preloaded?.status === 'missing') {
     raw = null
+  } else {
+    try {
+      raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
+    } catch (error) {
+      if (await exists(inProfile(FILE), { baseDir: DIR })) throw error
+      raw = null
+    }
   }
   try {
     if (raw !== null) {

@@ -1274,6 +1274,7 @@ and `server.forced` turns false.
 | `account_open_web` | `({key?}) -> ()` — opens `<server>/account` for that Kimochi account (default: the active one, else the server in use); refused for a local account |
 | `account_set_server` | `({mode: 'cloud' \| 'local'}) -> AccountStatus` — **debug builds only** (an `invalid:` error in release; choosing the other server than `KIMOCHI_SERVER`'s releases its pin): the server new sign-ins go to (`accountLinkServer`, a machine setting); with no account active it is also `serverSettings.mode` (emitting `settings:changed`). Cancels a sign-in in progress, then emits `account-changed` and `platform-capabilities` |
 | `profile_current` | `() -> {key: string \| null, root: string}` — the profile in use; `root` is `""` for Local or `profiles/<key>` |
+| `boot_log_bundle` | `() -> ArrayBuffer` — Log window only. Reads the current profile on demand. A UTF-8 JSON header `{profileRoot, activeSessionId, lengths}` and LF precede the concatenated bytes of sessions.json, active lines.json, active notebook.json, presets.json and stats.json. Each length is in bytes or null for an absent file. On error or first run the Log uses its individual file reads and migration path. |
 | `cloud_translate` | `({text}) -> string` — `POST /api/v1/translate` from the `language` setting to EN-US (`sourceLang` is `JA` for Japanese, else the app's own code, which the server maps), account only |
 
 ```ts

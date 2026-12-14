@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getSettings } from '@texthooker/lib/settings'
 import { readImageAsObjectURL, serializeEntryForPopover } from '@texthooker/lib/notebook'
-import { notebookCardSize } from '@texthooker/lib/notebookCardSize'
 import { useNotebookEntry } from '@texthooker/hooks/useNotebookEntry'
 import { desktopPointOf } from '@ui/desktop-point'
 
@@ -75,7 +74,10 @@ export function NotebookMatchChip({ entryId, text, sentence }: Props) {
         : null
     try {
       // A fixed size like the dictionary pop-up's, whatever the Log's text size.
-      const serialized = await serializeEntryForPopover(entry)
+      const [serialized, { notebookCardSize }] = await Promise.all([
+        serializeEntryForPopover(entry),
+        import('@texthooker/lib/notebookCardSize')
+      ])
       const size = notebookCardSize(serialized)
       await invoke('show_popover', {
         kind: 'notebook',

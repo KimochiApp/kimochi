@@ -1,5 +1,5 @@
 import { writeTextFile } from './files'
-import { inProfile, writesPaused } from './profile'
+import { inProfile, writesPaused, type BootFileRead } from './profile'
 import { BaseDirectory, exists, mkdir, readFile, readTextFile, remove, writeFile } from '@tauri-apps/plugin-fs'
 import {
   NOTEBOOK_EMPTY,
@@ -111,14 +111,20 @@ function migrateNotebook(parsed: NotebookFile): NotebookFile {
   return { ...parsed, version: 2, entries }
 }
 
-export async function loadNotebook(): Promise<NotebookFile> {
+export async function loadNotebook(preloaded?: BootFileRead): Promise<NotebookFile> {
   const file = currentNotebookPath()
   let raw: string | null = null
-  try {
-    raw = await readTextFile(file, { baseDir: DIR })
-  } catch (error) {
-    if (await exists(file, { baseDir: DIR })) throw error
+  if (preloaded?.status === 'ok') {
+    raw = preloaded.text
+  } else if (preloaded?.status === 'missing') {
     raw = null
+  } else {
+    try {
+      raw = await readTextFile(file, { baseDir: DIR })
+    } catch (error) {
+      if (await exists(file, { baseDir: DIR })) throw error
+      raw = null
+    }
   }
   try {
     if (raw !== null) {

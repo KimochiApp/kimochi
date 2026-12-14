@@ -142,7 +142,6 @@ import type { NativeCrop } from '../bridge/types'
 import { formatAccelerator, keyPlatformOf } from '../panels/settings/accelerator'
 import { showAnkiTab } from '../panels/settings/ankiPageTab'
 import { showSettingsTab } from '../panels/settings/showSettingsTab'
-import { detectAudioField, detectPictureField } from '../panels/settings/sentenceAudioField'
 import { isGamingMode, useCapabilities } from '../bridge/capabilities'
 import { GnomeExtensionNotice } from './GnomeExtensionNotice'
 import { flatpakOverlayBlocked } from '../bridge/flatpakLimits'
@@ -618,8 +617,12 @@ function EnhanceCardsRow({ textOnly }: { textOnly?: boolean }): ReactNode {
         void saveShot({ ...shot, enabled: on })
         void saveTags({ ...tags, enabled: on })
         if (on) {
-          void detectAudioField()
-          void detectPictureField()
+          void import('../panels/settings/sentenceAudioField')
+            .then(({ detectAudioField, detectPictureField }) => {
+              void detectAudioField()
+              void detectPictureField()
+            })
+            .catch(() => undefined)
         }
       }}
       onSettings={() => {

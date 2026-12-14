@@ -5,7 +5,6 @@
  * here, through the same selection (and the same download question) as the sidebar's.
  */
 import { useEffect, useRef, type JSX } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { engineListed } from '@ui/ocr-engines'
@@ -41,10 +40,14 @@ function dataUrl(src: string): Promise<string> {
   return pending
 }
 
-async function iconOf(mode: OcrMode): Promise<Icon> {
+async function iconOf(mode: OcrMode, glyphs: HTMLDivElement | null): Promise<Icon> {
   const picture = ocrPicture(mode)
   if ('src' in picture) return { image: await dataUrl(picture.src), tile: picture.tile }
-  if ('glyph' in picture) return { svg: renderToStaticMarkup(<>{picture.glyph}</>) }
+  if ('glyph' in picture) {
+    const svg = glyphs?.querySelector(`[data-mode="${mode}"]`)?.innerHTML
+    if (!svg) throw new Error('Missing engine glyph')
+    return { svg }
+  }
   return picture
 }
 
@@ -52,6 +55,7 @@ export function BrowserEngines(): JSX.Element {
   const { ocrMode, choose, confirmation } = useEngineSelection()
   const capabilities = useCapabilities()
   const [language] = useLanguage()
+  const glyphs = useRef<HTMLDivElement>(null)
   const chooseRef = useRef(choose)
   useEffect(() => {
     chooseRef.current = choose
@@ -71,7 +75,7 @@ export function BrowserEngines(): JSX.Element {
             ? 'Sign in under Settings → Account'
             : ocrModeInfo(mode).tagline,
         runs: ocrModeInfo(mode).runs,
-        icon: await iconOf(mode).catch(() => ({ monogram: ocrModeInfo(mode).name.slice(0, 1) }))
+        icon: await iconOf(mode, glyphs.current).catch(() => ({ monogram: ocrModeInfo(mode).name.slice(0, 1) }))
       }))
     ).then((engines) => {
       if (live) void invoke('browser_engines', { engines, selected: ocrMode }).catch(() => undefined)
@@ -90,5 +94,20 @@ export function BrowserEngines(): JSX.Element {
     return () => void stop.then((unlisten) => unlisten())
   }, [])
 
-  return <DownloadConfirmDialog confirmation={confirmation} />
+  return (
+    <>
+      {/* Serialize the actual icons for tabs without shipping the React server renderer. */}
+      <div hidden ref={glyphs}>
+        {listed.map((mode) => {
+          const picture = ocrPicture(mode)
+          return 'glyph' in picture ? (
+            <span key={mode} data-mode={mode}>
+              {picture.glyph}
+            </span>
+          ) : null
+        })}
+      </div>
+      <DownloadConfirmDialog confirmation={confirmation} />
+    </>
+  )
 }

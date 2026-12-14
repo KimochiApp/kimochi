@@ -1,5 +1,5 @@
 import { writeTextFile } from './files'
-import { inProfile } from './profile'
+import { inProfile, type BootFileRead } from './profile'
 import { BaseDirectory, exists, mkdir, readTextFile } from '@tauri-apps/plugin-fs'
 import { getSettings, onSettingsChange } from '../lib/settings'
 import { STATS_DEFAULTS, type Stats } from '../lib/types'
@@ -65,9 +65,16 @@ async function ensureDir() {
   }
 }
 
-export async function loadStats(): Promise<Stats> {
+export async function loadStats(preloaded?: BootFileRead): Promise<Stats> {
   try {
-    const raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
+    let raw: string | null
+    if (preloaded?.status === 'ok') {
+      raw = preloaded.text
+    } else if (preloaded?.status === 'missing') {
+      raw = null
+    } else {
+      raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
+    }
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<Stats>
       current = {
@@ -75,6 +82,8 @@ export async function loadStats(): Promise<Stats> {
         ...parsed,
         version: 1
       }
+    } else {
+      current = { ...STATS_DEFAULTS }
     }
   } catch (error) {
     if (await exists(inProfile(FILE), { baseDir: DIR })) console.warn('loadStats failed', error)

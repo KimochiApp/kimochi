@@ -35,7 +35,7 @@ import './log.css'
 import { LineRow } from './components/LineRow'
 import { dayLabel, dayStarts } from './lib/logDays'
 import { getExplainState, subscribeExplainState } from './lib/explain'
-import { ScreenshotViewer } from './components/ScreenshotViewer'
+import { useOpenShot } from './lib/screenshots'
 import { StatsFooter } from './components/StatsFooter'
 import { LogMoreMenu } from './components/LogMoreMenu'
 import { LineContextMenu } from './components/LineActionsMenu'
@@ -73,6 +73,9 @@ import { useTextLang } from '../bridge/useTextLang'
 const LazyExplainModal = lazy(() => import('./components/ExplainModal').then((m) => ({ default: m.ExplainModal })))
 const LazyAddToNotebookModal = lazy(() =>
   import('./components/AddToNotebookModal').then((m) => ({ default: m.AddToNotebookModal }))
+)
+const LazyScreenshotViewer = lazy(() =>
+  import('./components/ScreenshotViewer').then((m) => ({ default: m.ScreenshotViewer }))
 )
 
 /** Lines the Log shows at a time ("Show earlier lines" adds as many again). */
@@ -151,6 +154,7 @@ export function Transcript({ onOpenNotebook, visible }: TranscriptProps) {
 
   const [addText, setAddText] = useState<string | null>(null)
   const explainOpen = useSyncExternalStore(subscribeExplainState, () => getExplainState() !== null)
+  const openShot = useOpenShot()
   const hasActivity = useActivity().length > 0
   // Auto OCR running: the ticker then just says so (and the Log keeps room for it).
   const autoOcr = Boolean(useViewState().state.autoOcrEnabled) && settings.inputSource === 'ocr'
@@ -469,7 +473,11 @@ export function Transcript({ onOpenNotebook, visible }: TranscriptProps) {
           <LazyExplainModal />
         </Suspense>
       )}
-      <ScreenshotViewer />
+      {openShot && (
+        <Suspense fallback={null}>
+          <LazyScreenshotViewer />
+        </Suspense>
+      )}
     </div>
   )
 }

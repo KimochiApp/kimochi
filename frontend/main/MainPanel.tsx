@@ -41,9 +41,7 @@ import { engineSwitchRecord, registerMainRoute, rememberEngineSwitch } from './e
 import { SWITCH_EVENT } from '../bridge/dictionarySwitch'
 import { DEFAULT_WIDTH, MainSidebar, type MainView } from './MainSidebar'
 import { useAppLocation } from '../bridge/appLocation'
-import { ElevationDialog } from './ElevationDialog'
 import { useWhatsNewOnLaunch } from './whatsNewOnLaunch'
-import '../panels/settings-panel.css'
 import { useBehindGame } from './useBehindGame'
 import { panel } from '../bridge/tauri'
 import { demoStops, inDemo } from '../bridge/demo'
@@ -70,6 +68,7 @@ const LazyFlatpakLimitsDialog = lazy(() =>
   import('../components/FlatpakLimitsDialog').then((m) => ({ default: m.FlatpakLimitsDialog }))
 )
 const LazyHelpDialog = lazy(() => import('./HelpDialog').then((m) => ({ default: m.HelpDialog })))
+const LazyElevationDialog = lazy(() => import('./ElevationDialog').then((m) => ({ default: m.ElevationDialog })))
 
 // Preloaded after the first content (see lazyViews), a view renders at once; `lazy` alone would
 // still suspend for a tick on its first show (the choice is made once per mount). The fallback is for a view opened before its chunk
@@ -445,7 +444,11 @@ export default function MainPanel(): JSX.Element {
             <LazyHelpDialog open={help} onOpenChange={setHelp} />
           </Suspense>
         )}
-        {!inDemo() && <ElevationDialog />}
+        {!inDemo() && capabilities.os === 'windows' && (
+          <Suspense fallback={null}>
+            <LazyElevationDialog />
+          </Suspense>
+        )}
         <BootReady label="log" />
         <PreloadViews />
       </LogActionsProvider>

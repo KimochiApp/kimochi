@@ -15,7 +15,7 @@ import { loadSettings, getSettings } from './lib/settings'
 import { loadLanguage } from './core/language'
 import { acceptSnapshot, setLocalHost, type ReaderSnapshot } from './bridge'
 import { matchedSession, sourceKey, type SourceName } from './source-sessions'
-import { loadProfileRoot, setWritesPaused } from './core/profile'
+import { decodeBootBundle, seedProfileRoot, loadProfileRoot, setWritesPaused } from './core/profile'
 import { gameKey, type HookGames } from '../../ui/hook-games'
 
 /** What a Sync merge changed on disk (`sync_core::Changed`). */
@@ -473,18 +473,26 @@ export function startHost(): Promise<void> {
     ])
 
     const manifestReady = Promise.all([
-      loadProfileRoot(),
+      invoke<ArrayBuffer | number[]>('boot_log_bundle')
+        .then(decodeBootBundle)
+        .catch(() => null)
+        .then(async (bundle) => {
+          if (bundle) seedProfileRoot(bundle.profileRoot)
+          else await loadProfileRoot()
+          return bundle
+        }),
       loadSettings(),
       loadLanguage(),
       getSetting<typeof bindings>('texthookerSourceSessions', {}),
       getSetting<typeof seen>('texthookerIngestedHistory', [])
-    ]).then(([, , , loadedBindings, loadedSeen]) => {
+    ]).then(async ([bundle, , , loadedBindings, loadedSeen]) => {
       bindings = { ...loadedBindings }
       seen = loadedSeen
-      return sessions.loadSessions()
+      const manifest = await sessions.loadSessions(bundle?.sessionsJson)
+      return manifest.activeId === bundle?.activeSessionId ? bundle : null
     })
-    coreStartup = manifestReady.then(async () => {
-      await store.loadLines()
+    coreStartup = manifestReady.then(async (bundle) => {
+      await store.loadLines(bundle?.linesJson)
       setLocalHost(handle)
       broadcast(true)
       coreReady = true
@@ -492,9 +500,9 @@ export function startHost(): Promise<void> {
     startup = Promise.all([
       coreStartup,
       listenersReady,
-      manifestReady.then(() => notebook.loadNotebook()),
-      manifestReady.then(() => presets.loadPresets()),
-      manifestReady.then(() => stats.loadStats())
+      manifestReady.then((bundle) => notebook.loadNotebook(bundle?.notebookJson)),
+      manifestReady.then((bundle) => presets.loadPresets(bundle?.presetsJson)),
+      manifestReady.then((bundle) => stats.loadStats(bundle?.statsJson))
     ]).then(async () => {
       // Scans that repeat a line already logged are dropped upstream (the history merge and the
       // automatic scanners remember what they published). Once the log is cleared, or another

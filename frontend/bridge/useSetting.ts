@@ -6,7 +6,6 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getSetting, hasSeed, seededValue, onSettingsChange, setSetting } from './settings'
-import { SETTINGS_DEFAULTS, withDefaults, type Settings } from '@ui/settings'
 
 /**
  * The last value seen for each key in this window, from a load, a write or another window's
@@ -36,18 +35,6 @@ function sameValue(a: unknown, b: unknown): boolean {
     if (!Object.prototype.hasOwnProperty.call(bObj, k) || !sameValue(aObj[k], bObj[k])) return false
   }
   return true
-}
-
-/**
- * Remembers provisional first-render values from a whole-store read taken as the window
- * loaded (`settings_all`, started by `panel.html`), shaped as `getSetting` shapes a stored value.
- * The subscribed snapshot takes priority when available.
- */
-export function rememberPrefetch(all: Record<string, unknown>): void {
-  for (const [key, stored] of Object.entries(all)) {
-    if (stored === null || stored === undefined || known.has(key)) continue
-    known.set(key, key in SETTINGS_DEFAULTS ? withDefaults(key as keyof Settings, stored) : stored)
-  }
 }
 
 function remember<T>(key: string, value: T): T {

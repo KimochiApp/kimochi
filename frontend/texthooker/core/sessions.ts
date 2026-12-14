@@ -1,5 +1,5 @@
 import { writeTextFile } from './files'
-import { inProfile, writesPaused } from './profile'
+import { inProfile, writesPaused, type BootFileRead } from './profile'
 import { invoke } from '@tauri-apps/api/core'
 import { BaseDirectory, exists, mkdir, readTextFile, remove, rename } from '@tauri-apps/plugin-fs'
 import {
@@ -150,13 +150,19 @@ export async function migrateIfNeeded(): Promise<void> {
   await persistNow()
 }
 
-export async function loadSessions(): Promise<SessionsManifest> {
+export async function loadSessions(preloaded?: BootFileRead): Promise<SessionsManifest> {
   let raw: string | null = null
-  try {
-    raw = await readTextFile(inProfile(MANIFEST_FILE), { baseDir: DIR })
-  } catch (error) {
-    if (await exists(inProfile(MANIFEST_FILE), { baseDir: DIR })) throw error
+  if (preloaded?.status === 'ok') {
+    raw = preloaded.text
+  } else if (preloaded?.status === 'missing') {
     raw = null
+  } else {
+    try {
+      raw = await readTextFile(inProfile(MANIFEST_FILE), { baseDir: DIR })
+    } catch (error) {
+      if (await exists(inProfile(MANIFEST_FILE), { baseDir: DIR })) throw error
+      raw = null
+    }
   }
   if (raw === null) {
     // First launch (or missing manifest): run migration, which populates `manifest` and writes it.

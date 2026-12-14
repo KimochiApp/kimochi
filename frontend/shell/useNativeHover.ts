@@ -22,7 +22,7 @@ const POLL_MS = 50
 export function useNativeHover(enabled = true): void {
   useEffect(() => {
     if (!enabled) return
-    const uninstallMirror = installHoverMirror()
+    let uninstallMirror: (() => void) | undefined
 
     let hovered: Element[] = []
     let pending = false
@@ -60,6 +60,7 @@ export function useNativeHover(enabled = true): void {
         if (paused()) return
         ownership.poll(point, performance.now())
         const target = point ? document.elementFromPoint(point[0], point[1]) : null
+        if (target) uninstallMirror ??= installHoverMirror()
         apply(target)
         // While the webview gets real mouse events, or its window has the focus (the pointer may
         // be over an iframe, whose events the parent never sees), it sets the cursor itself.
@@ -102,7 +103,7 @@ export function useNativeHover(enabled = true): void {
       clearInterval(timer)
       window.removeEventListener('mousemove', onRealMove, { capture: true })
       clear()
-      uninstallMirror()
+      uninstallMirror?.()
     }
   }, [enabled])
 }

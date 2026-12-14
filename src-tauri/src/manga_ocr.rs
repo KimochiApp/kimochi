@@ -96,14 +96,14 @@ pub fn prewarm(app: &tauri::AppHandle) {
     let selected = app
         .try_state::<crate::state::Shared>()
         .is_some_and(|service| service.settings.get_or::<String>("ocrMode", String::new()) == "mangaocr");
-    let Ok(root) = assets(app) else {
-        return;
-    };
     if !selected {
         return;
     }
     let app = app.clone();
     std::thread::spawn(move || {
+        let Ok(root) = assets(&app) else {
+            return;
+        };
         let Some(state) = app.try_state::<MangaState>() else {
             return;
         };

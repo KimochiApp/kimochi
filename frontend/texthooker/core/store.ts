@@ -2,7 +2,7 @@ import { writeTextFile } from './files'
 import { BaseDirectory, exists, mkdir, readTextFile } from '@tauri-apps/plugin-fs'
 import { getSettings, onSettingsChange } from '../lib/settings'
 import { currentLinesPath, getManifest } from './sessions'
-import { writesPaused } from './profile'
+import { writesPaused, type BootFileRead } from './profile'
 import { forgetLines, reportLine } from '../lib/sentenceAudio'
 import { NOTE_MAX_LENGTH, isNote, type Line, type LineSource } from '../lib/types'
 import { historyAdd, historyDelete, historyEdit } from './history'
@@ -120,14 +120,22 @@ async function ensureSessionDir() {
   }
 }
 
-async function readLinesFile(): Promise<{ lines: Line[]; deleted: DeletedLine[]; backfilled: boolean }> {
-  const file = currentLinesPath()
+async function readLinesFile(
+  preloaded?: BootFileRead
+): Promise<{ lines: Line[]; deleted: DeletedLine[]; backfilled: boolean }> {
   let raw: string
-  try {
-    raw = await readTextFile(file, { baseDir: DIR })
-  } catch (error) {
-    if (await exists(file, { baseDir: DIR })) throw error
+  if (preloaded?.status === 'ok') {
+    raw = preloaded.text
+  } else if (preloaded?.status === 'missing') {
     return { lines: [], deleted: [], backfilled: false }
+  } else {
+    const file = currentLinesPath()
+    try {
+      raw = await readTextFile(file, { baseDir: DIR })
+    } catch (error) {
+      if (await exists(file, { baseDir: DIR })) throw error
+      return { lines: [], deleted: [], backfilled: false }
+    }
   }
   const parsed = JSON.parse(raw) as { lines?: Line[]; deleted?: DeletedLine[] }
   if (!parsed || !Array.isArray(parsed.lines)) {
@@ -146,9 +154,9 @@ async function readLinesFile(): Promise<{ lines: Line[]; deleted: DeletedLine[];
   return { lines: loaded, deleted: gone, backfilled }
 }
 
-export async function loadLines(): Promise<Line[]> {
+export async function loadLines(preloaded?: BootFileRead): Promise<Line[]> {
   try {
-    const read = await readLinesFile()
+    const read = await readLinesFile(preloaded)
     lines = read.lines
     deleted = read.deleted
     nextId = lines.reduce((m, l) => Math.max(m, l.id || 0), 0) + 1

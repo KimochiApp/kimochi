@@ -118,9 +118,6 @@
           var scale = { small: 0.92, medium: 1, large: 1.1, xlarge: 1.22 }[appearance.interfaceScale] || 1
           root.style.fontSize = 16 * scale + 'px'
           var internals = window.__TAURI_INTERNALS__
-          // The whole settings store in one round trip, running while the modules load
-          // (`preloadSettings` in entries/panel.tsx).
-          if (internals && internals.invoke) window.__kimochiSettings = internals.invoke('settings_all')
           var label =
             window.__kimochiPanelLabel ||
             (internals &&
@@ -134,6 +131,37 @@
         } catch (e) {
           /* No storage: the plain light frame. */
         }
+      })()
+    </script>
+    <script id="settings-prefetch">
+      ;(function () {
+        var api = window.__TAURI__
+        if (!api || !api.event) return
+        // Start listening before reading. The settings client adopts this listener and
+        // replays any events delivered while its module was still loading.
+        var bridge = { changes: [] }
+        bridge.ready = api.event
+          .listen('settings:changed', function (event) {
+            var change = event.payload
+            if (bridge.receive) bridge.receive(change.key, change.value)
+            else bridge.changes.push(change)
+          })
+          .then(
+            function () {
+              return true
+            },
+            function () {
+              return false
+            }
+          )
+        bridge.snapshot = bridge.ready
+          .then(function (ok) {
+            return ok ? api.core.invoke('settings_all') : null
+          })
+          .catch(function () {
+            return null
+          })
+        window.__kimochiSettings = bridge
       })()
     </script>
   </head>
