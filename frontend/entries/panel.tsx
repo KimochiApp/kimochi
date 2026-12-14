@@ -24,7 +24,7 @@ import { BootReady, bootMark, bootReady } from './boot'
 import { ensureJapaneseFont } from './jpFont'
 import { seedSettings } from '../bridge/settings'
 import { rememberPrefetch } from '../bridge/useSetting'
-import { startHost } from '../texthooker/host'
+import { startHostForLog } from '../texthooker/host'
 
 import { SettingsPanel, DiagnosticsPanel, DictionarySettingsPanel, SyncLogPanel } from '../panels/deferred'
 
@@ -81,7 +81,11 @@ async function preloadSettings(): Promise<void> {
 const settingsAndHost = preloadSettings().then(() => {
   if (known === 'log') {
     bootMark('log-start')
-    void startHost().catch(() => undefined)
+    // The files may be ready before React mounts. Record that moment before
+    // BootReady runs. ReaderHost handles errors from the shared promises.
+    void startHostForLog()
+      .then(() => bootMark('log-loaded'))
+      .catch(() => undefined)
   }
 })
 await Promise.all([known === 'log' ? preloadPanelDictionary(label) : null, settingsAndHost])

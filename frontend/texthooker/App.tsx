@@ -54,7 +54,6 @@ import { onEditModalRequest } from './lib/editModal'
 import { getSettings, onSettingsChange, updateSettings } from './lib/settings'
 import { getSnapshot, subscribe } from './bridge'
 import { isHostCoreReady, startHost, startHostForLog } from './host'
-import { bootMark } from '../entries/boot'
 import { useClipboardPoll } from './hooks/useClipboardPoll'
 import { useWebSocketInput } from './hooks/useWebSocketInput'
 import { useTextHookInput } from './hooks/useTextHookInput'
@@ -96,10 +95,8 @@ export function ReaderHost({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true
-    bootMark('log-start')
     void startHostForLog()
       .then(() => {
-        bootMark('log-loaded')
         if (active) setReady(true)
         // A late notebook or listener failure must still reach the error screen.
         return startHost()
