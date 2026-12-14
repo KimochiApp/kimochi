@@ -314,7 +314,15 @@ test('when BroadcastChannel is partitioned, serveRelay and connectRelay use the 
 
   const hubWin = fakeWindow(APP, { channels: false })
   hubWin.WebSocket = FakeWebSocket
-  const clientWin = fakeWindow(EXT, { channels: false })
+  // The channel opens successfully, but no peer can hear it from this partition.
+  // Count sends instead of asserting a wall-clock deadline on busy CI machines.
+  let channelSends = 0
+  const clientWin = fakeWindow(EXT)
+  clientWin.BroadcastChannel = class extends Channel {
+    postMessage() {
+      channelSends++
+    }
+  }
   clientWin.WebSocket = FakeWebSocket
 
   const wsInfo = { port: 41234, token: 'secret-token' }
@@ -369,6 +377,8 @@ test('when BroadcastChannel is partitioned, serveRelay and connectRelay use the 
     report: (r) => reports.push(r)
   })
   await until(() => router.upstream, 'the hub adopted over ws')
+  await relay.probe()
+  assert.equal(channelSends, 0, 'neither startup nor the readiness probe waits for an unreachable channel')
   assert.equal(relay.status.lane, true)
   assert.deepEqual(reports, [{ check: 'ext-host-lane', window: 'ext-hachidori', lane: true, transport: 'ws' }])
   assert.deepEqual(await router.upstream.call('lookup', { word: '猫' }), { match: '猫' })

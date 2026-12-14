@@ -56,7 +56,8 @@ pub fn split_key(key: &str) -> (&str, &str) {
 }
 
 /// JSON with object keys sorted at every level, so equal data hashes equally.
-pub fn canonical(value: &Value) -> String {
+#[cfg(test)]
+fn canonical(value: &Value) -> String {
     fn sorted(value: &Value) -> Value {
         match value {
             Value::Object(map) => {
@@ -80,7 +81,42 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 pub fn hash(value: &Value) -> String {
-    sha256_hex(canonical(value).as_bytes())[..16].to_string()
+    // serde_json may use insertion order. Sort borrowed entries and let serde
+    // handle escaping and numbers exactly as it does for the wire format.
+    struct Canonical<'a>(&'a Value);
+    impl Serialize for Canonical<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            match self.0 {
+                Value::Object(map) => {
+                    let mut entries: Vec<_> = map.iter().collect();
+                    entries.sort_unstable_by_key(|(key, _)| *key);
+                    serializer.collect_map(entries.into_iter().map(|(key, v)| (key, Canonical(v))))
+                }
+                Value::Array(items) => serializer.collect_seq(items.iter().map(Canonical)),
+                other => other.serialize(serializer),
+            }
+        }
+    }
+    let mut digest = Sha256::new();
+    {
+        use std::io::Write;
+        let mut writer = std::io::BufWriter::new(&mut digest);
+        serde_json::to_writer(&mut writer, &Canonical(value)).expect("JSON value");
+        writer.flush().expect("in-memory digest");
+    }
+    format!("{:016x}", u64::from_be_bytes(digest.finalize()[..8].try_into().unwrap()))
+}
+
+#[test]
+fn streaming_hash_matches_sorted_json() {
+    for value in [
+        json!(null),
+        json!({}),
+        json!([true, 42, -0.0, 1e-11]),
+        json!({"z": [{"絵":"😄","a":"\\\"\n"}], "a": "字".repeat(5000)}),
+    ] {
+        assert_eq!(hash(&value), &sha256_hex(canonical(&value).as_bytes())[..16]);
+    }
 }
 
 /// FNV-1a, 64-bit: the uid a line written before uids existed is given, here and in the Log
@@ -181,7 +217,7 @@ pub fn state_path(dir: &Path) -> PathBuf {
 }
 
 pub fn load_state(dir: &Path) -> State {
-    profile::read_json(&state_path(dir)).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    std::fs::read(state_path(dir)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
 }
 
 pub fn save_state(dir: &Path, state: &State) -> Result<(), String> {
@@ -376,6 +412,7 @@ pub fn set_path(doc: &mut Value, path: &[String], value: Option<Value>) {
 /// Parsed files by modification time and size, and image hashes, so a quiet cycle reads nothing.
 #[derive(Default)]
 pub struct ScanCache {
+    history: crate::reading_history::ChunkCache,
     files: HashMap<PathBuf, (SystemTime, u64, Option<Value>)>,
     shas: HashMap<PathBuf, (SystemTime, u64, String)>,
 }
@@ -417,6 +454,8 @@ impl ScanCache {
 /// The profile as records, plus what is needed to tell a delete from an absence.
 #[derive(Default, Debug)]
 pub struct Local {
+    // Scanned history stays shared until a merge or push needs an owned value.
+    history: BTreeMap<String, (String, std::sync::Arc<Value>)>,
     pub records: BTreeMap<String, Value>,
     /// Lines the Log recorded deleting.
     pub line_tombstones: HashSet<String>,
@@ -555,8 +594,8 @@ pub fn scan(dir: &Path, prefs: &Value, device_id: &str, device_name: &str, cache
         data.insert("deviceName".into(), json!(device_name));
         local.records.insert(key("stats", device_id), Value::Object(data));
     }
-    for (id, chunk) in crate::reading_history::sync_records(dir, device_id) {
-        local.records.insert(key("history", &id), chunk);
+    for (id, digest, chunk) in crate::reading_history::sync_records(dir, device_id, &mut cache.history) {
+        local.history.insert(key("history", &id), (digest, chunk));
     }
     if let Some(conflicts) = load_conflicts(dir) {
         local.conflicts_ok = true;
@@ -565,6 +604,19 @@ pub fn scan(dir: &Path, prefs: &Value, device_id: &str, device_name: &str, cache
         }
     }
     local
+}
+
+impl Local {
+    fn keys_with_shadow(&self, state: &State) -> BTreeSet<String> {
+        self.records.keys().chain(self.history.keys()).chain(state.shadow.keys()).cloned().collect()
+    }
+
+    fn live_hash(&self, key: &str) -> Option<std::borrow::Cow<'_, str>> {
+        if let Some((digest, _)) = self.history.get(key) {
+            return Some(std::borrow::Cow::Borrowed(digest));
+        }
+        self.records.get(key).map(|value| std::borrow::Cow::Owned(hash(value)))
+    }
 }
 
 /// What this computer has for a record.
@@ -583,6 +635,9 @@ fn line_sid(id: &str) -> &str {
 }
 
 pub fn side(local: &Local, k: &str) -> Side {
+    if let Some((_, value)) = local.history.get(k) {
+        return Side::Live((**value).clone());
+    }
     if let Some(value) = local.records.get(k) {
         return Side::Live(value.clone());
     }
@@ -647,6 +702,7 @@ impl Writes {
     pub fn put(&mut self, local: &mut Local, k: &str, data: Option<Value>) {
         let (collection, id) = split_key(k);
         let (collection, id) = (collection.to_string(), id.to_string());
+        local.history.remove(k);
         match &data {
             Some(value) => {
                 local.records.insert(k.to_string(), value.clone());
@@ -1097,22 +1153,22 @@ fn updated_at(collection: &str, data: &Value) -> Option<f64> {
 /// Note local changes: every record that differs from its shadow gets a clock stamp the first
 /// time its current content is seen.
 pub fn stamp_pending(ctx: &mut Ctx, local: &Local) {
-    let keys: BTreeSet<String> = local.records.keys().chain(ctx.state.shadow.keys()).cloned().collect();
+    let keys = local.keys_with_shadow(ctx.state);
     let now = (ctx.now)();
     for k in keys {
-        let current = match side(local, &k) {
-            Side::Live(value) => hash(&value),
-            Side::Deleted => TOMB.to_string(),
-            Side::Absent => continue,
+        let current = match local.live_hash(&k) {
+            Some(digest) => digest,
+            None if matches!(side(local, &k), Side::Deleted) => TOMB.into(),
+            None => continue,
         };
         let shadow = ctx.state.shadow.get(&k).map(|s| s.1.as_str());
-        if shadow == Some(current.as_str()) || (shadow.is_none() && current == TOMB) {
+        if shadow == Some(current.as_ref()) || (shadow.is_none() && current == TOMB) {
             ctx.state.pending.remove(&k);
             continue;
         }
-        if ctx.state.pending.get(&k).map(|p| p.0.as_str()) != Some(current.as_str()) {
+        if ctx.state.pending.get(&k).map(|p| p.0.as_str()) != Some(current.as_ref()) {
             let stamp = ctx.state.clock.tick(now, ctx.device_id);
-            ctx.state.pending.insert(k, (current, stamp));
+            ctx.state.pending.insert(k, (current.into_owned(), stamp));
         }
     }
 }
@@ -1408,7 +1464,7 @@ fn upload_blobs(ctx: &Ctx, local: &Local, records: &[PushRecord]) -> Result<(), 
 
 /// The records that differ from their shadow, ready to push.
 pub fn outgoing(ctx: &mut Ctx, local: &Local) -> Vec<PushRecord> {
-    let keys: BTreeSet<String> = local.records.keys().chain(ctx.state.shadow.keys()).cloned().collect();
+    let keys = local.keys_with_shadow(ctx.state);
     let mut out = Vec::new();
     for k in keys {
         let shadow = ctx.state.shadow.get(&k).cloned();
@@ -1420,20 +1476,18 @@ pub fn outgoing(ctx: &mut Ctx, local: &Local) -> Vec<PushRecord> {
         if collection == "history" && id.split('/').next() != Some(ctx.device_id) {
             continue;
         }
+        if shadow.as_ref().is_some_and(|(_, expected)| local.live_hash(&k).as_deref() == Some(expected.as_str())) {
+            continue;
+        }
         let record = match side(local, &k) {
-            Side::Live(value) => {
-                if shadow.as_ref().is_some_and(|s| s.1 == hash(&value)) {
-                    continue;
-                }
-                PushRecord {
-                    collection,
-                    id,
-                    base_rev: shadow.map(|s| s.0).unwrap_or(0),
-                    deleted: false,
-                    data: Some(value),
-                    hlc: String::new(),
-                }
-            }
+            Side::Live(value) => PushRecord {
+                collection,
+                id,
+                base_rev: shadow.map(|s| s.0).unwrap_or(0),
+                deleted: false,
+                data: Some(value),
+                hlc: String::new(),
+            },
             Side::Deleted => match shadow {
                 Some(s) if s.1 != TOMB => {
                     PushRecord { collection, id, base_rev: s.0, deleted: true, data: None, hlc: String::new() }
@@ -1787,7 +1841,7 @@ pub mod tests {
             session: Some("s1".into()),
             ..Default::default()
         };
-        let texts = |device: &Device| lines(&device.dir).into_iter().map(|l| l.text).collect::<Vec<_>>();
+        let texts = |device: &Device| lines(&device.dir).iter().map(|l| l.text.clone()).collect::<Vec<_>>();
         let server = MemServer::default();
         let mut a = Device::new("A", "history");
         let mut b = Device::new("B", "history");

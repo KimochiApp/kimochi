@@ -526,8 +526,15 @@ fn overlay_behavior(current: NSWindowCollectionBehavior) -> NSWindowCollectionBe
 ///
 /// Windows on another Space are listed too, as off screen: a game in full screen has a
 /// Space of its own and is never on the one Kimochi's window is on, so the picker would
-/// otherwise never offer it. `source_spaces` names where they are.
+/// otherwise never offer it.
 pub fn picker_sources() -> Result<Vec<kimochi_capture::Source>, String> {
+    picker_sources_with_spaces(&mut Default::default())
+}
+
+/// Collect labels while checking off-screen eligibility, using the same Space snapshot.
+pub fn picker_sources_with_spaces(
+    labels: &mut std::collections::HashMap<String, String>,
+) -> Result<Vec<kimochi_capture::Source>, String> {
     objc2::rc::autoreleasepool(|_| unsafe {
         if !CGPreflightScreenCaptureAccess() {
             return Err("permission: Allow Screen Recording for Kimochi in System Settings.".into());
@@ -562,18 +569,10 @@ pub fn picker_sources() -> Result<Vec<kimochi_capture::Source>, String> {
         for entry in list.iter() {
             let number =
                 |key: &NSString| -> Option<u32> { entry.objectForKey(key).map(|v| msg_send![&*v, unsignedIntValue]) };
-            let Some(pid) = number(ns_string!("kCGWindowOwnerPID")) else {
-                continue;
-            };
-            let Some(id) = number(ns_string!("kCGWindowNumber")) else {
-                continue;
-            };
             let layer = number(ns_string!("kCGWindowLayer")).unwrap_or(1);
-            let Some(dict) = entry.objectForKey(ns_string!("kCGWindowBounds")) else {
-                continue;
-            };
-            let mut b = Bounds { origin: Point { x: 0., y: 0. }, size: Size { width: 0., height: 0. } };
-            if !CGRectMakeWithDictionaryRepresentation(Retained::as_ptr(&dict).cast(), &mut b) {
+            // Most entries are system surfaces or untitled helpers. Skip
+            // them before decoding bounds and fetching more owner metadata.
+            if layer != 0 {
                 continue;
             }
             let string = |key: &NSString| -> Option<String> {
@@ -583,6 +582,19 @@ pub fn picker_sources() -> Result<Vec<kimochi_capture::Source>, String> {
             // Empty-title windows are overwhelmingly framework helper surfaces, not app
             // documents. They remain capturable by ID, but do not belong in the picker.
             let Some(name) = name else { continue };
+            let Some(pid) = number(ns_string!("kCGWindowOwnerPID")) else {
+                continue;
+            };
+            let Some(id) = number(ns_string!("kCGWindowNumber")) else {
+                continue;
+            };
+            let Some(dict) = entry.objectForKey(ns_string!("kCGWindowBounds")) else {
+                continue;
+            };
+            let mut b = Bounds { origin: Point { x: 0., y: 0. }, size: Size { width: 0., height: 0. } };
+            if !CGRectMakeWithDictionaryRepresentation(Retained::as_ptr(&dict).cast(), &mut b) {
+                continue;
+            }
             if !picker_window_eligible(layer, pid, own, b.size.width, b.size.height, &name) {
                 continue;
             }
@@ -590,11 +602,13 @@ pub fn picker_sources() -> Result<Vec<kimochi_capture::Source>, String> {
                 .objectForKey(ns_string!("kCGWindowIsOnscreen"))
                 .is_some_and(|value| msg_send![&*value, boolValue]);
             // Off screen and on no other Space: hidden, minimised or merely retained.
-            if !on_screen && !spaces.as_ref().is_some_and(|s| s.elsewhere(id).is_some()) {
-                continue;
+            let source_id = SourceId::window(Platform::MacOs, id, pid).to_string();
+            if !on_screen {
+                let Some(label) = spaces.as_ref().and_then(|s| s.elsewhere(id)) else { continue };
+                labels.insert(source_id.clone(), label);
             }
             sources.push(kimochi_capture::Source {
-                id: SourceId::window(Platform::MacOs, id, pid).to_string(),
+                id: source_id,
                 kind: "window",
                 name,
                 app: string(ns_string!("kCGWindowOwnerName")),
@@ -604,22 +618,6 @@ pub fn picker_sources() -> Result<Vec<kimochi_capture::Source>, String> {
         }
         Ok(sources)
     })
-}
-
-/// Mission Control's name for the Space each off-screen window source is on ("Full screen",
-/// "Desktop 2"), keyed by source id. Windows on the Space that is showing are left out.
-pub fn source_spaces(sources: &[kimochi_capture::Source]) -> std::collections::HashMap<String, String> {
-    let Some(spaces) = spaces::Spaces::current() else {
-        return Default::default();
-    };
-    sources
-        .iter()
-        .filter(|source| source.kind == "window" && source.on_screen == Some(false))
-        .filter_map(|source| {
-            let number = SourceId::parse(&source.id)?.handle_u32()?;
-            Some((source.id.clone(), spaces.elsewhere(number)?))
-        })
-        .collect()
 }
 
 fn picker_window_eligible(layer: u32, pid: u32, own: u32, width: f64, height: f64, title: &str) -> bool {

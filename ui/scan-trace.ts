@@ -65,13 +65,15 @@ export class ScanTrace {
   constructor(
     private send: (records: TraceRecord[]) => Promise<unknown>,
     private now = Date.now,
-    session?: string
+    session?: string,
+    private isEnabled: () => boolean = () => true
   ) {
     this.session = session ?? crypto.randomUUID()
     this.started = now()
   }
 
   record(kind: string, data: TraceRecord = {}): void {
+    if (!this.isEnabled()) return
     if (this.queue.length >= 256) {
       this.dropped++
       return
@@ -118,6 +120,7 @@ export class ScanTrace {
   }
 
   observation(input: Input): void {
+    if (!this.isEnabled()) return
     const before = this.previous?.generation === input.generation ? this.previous : null
     const current = input.observation
     const old = before?.observation
@@ -181,6 +184,7 @@ export class ScanTrace {
   }
 
   result(frameId: number, text: string, durationMs: number): void {
+    if (!this.isEnabled()) return
     this.record('second-pass-end', {
       frameId,
       durationMs,

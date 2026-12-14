@@ -256,6 +256,9 @@ export class SceneScanner<Frame = unknown> {
   private generation: number | null = null
   /** The newest frame and what it showed, pinned until the next one, for rescues. */
   private latest: { frame: Frame; snapshot: SceneSnapshot } | null = null
+  // The latest frame can still rescue a vanished line after the next look.
+  // Only batch the unpin once that decision is made and no other job holds it.
+  private deferredRelease: Frame | null = null
   private lastLines: ObservedLine[] | null = null
   private lastFingerprint: string | null = null
 
@@ -351,6 +354,7 @@ export class SceneScanner<Frame = unknown> {
   private emit(event: SceneScanEvent, frame?: Frame): void {
     this.deps.onEvent?.(event)
     try {
+      if (this.deps.diagnosticsEnabled?.() === false) return
       this.deps.onDiagnostic?.(
         event,
         frame,
@@ -449,7 +453,15 @@ export class SceneScanner<Frame = unknown> {
   private forgetFrames(): void {
     this.latest = null
     this.pending = null
+    this.flushDeferredRelease()
     this.keeper.releaseAll(this.inFlight?.frame)
+  }
+
+  private flushDeferredRelease(): void {
+    const frame = this.deferredRelease
+    if (frame === null) return
+    this.deferredRelease = null
+    this.keeper.flushRelease(frame)
   }
 
   private resetBlind(): void {
@@ -462,6 +474,7 @@ export class SceneScanner<Frame = unknown> {
 
   pause(): void {
     this.paused = true
+    this.flushDeferredRelease()
   }
 
   resume(): void {
@@ -587,10 +600,21 @@ export class SceneScanner<Frame = unknown> {
   private async runTick(at: number): Promise<TickOutcome> {
     let sample: CaptureSample<Frame>
     const gate = this.stillGate(at)
+    const epoch = this.epoch
+    const releasePrev = this.deferredRelease
+    this.deferredRelease = null
+    const wantPin = Boolean(this.deps.retainFrame && this.deps.releaseFrame)
     let cold = false
     try {
       const lookStarted = this.now()
-      sample = gate ? await this.deps.captureFrame({ readIfStill: gate }) : await this.deps.captureFrame()
+      const hasOpts = gate !== null || wantPin || releasePrev !== null
+      sample = hasOpts
+        ? await this.deps.captureFrame({
+            ...(gate !== null ? { readIfStill: gate } : {}),
+            ...(wantPin ? { pin: true } : {}),
+            ...(releasePrev !== null ? { releasePrev } : {})
+          })
+        : await this.deps.captureFrame()
       // What this look cost: its round trip, or the watcher's own time if that is longer (a
       // read reports its time; a cache hit reports next to nothing).
       const observed = sample.observation?.durationMs
@@ -605,6 +629,7 @@ export class SceneScanner<Frame = unknown> {
       }
       this.counters.captures++
     } catch (error) {
+      if (releasePrev !== null) this.keeper.flushRelease(releasePrev)
       if (isSourceOutOfView(error)) {
         // Text mode uses this loop, not AutoScanner. A minimised game must wait
         // here too, rather than silently suspending while the Auto OCR switch is on.
@@ -618,9 +643,20 @@ export class SceneScanner<Frame = unknown> {
       return 'error'
     }
 
+    if (releasePrev !== null && !sample.releasedPrev) this.keeper.flushRelease(releasePrev)
+    const releaseUnusedPin = (defer: boolean): void => {
+      if (sample.pinned !== true) return
+      if (defer) this.deferredRelease = sample.frame
+      else this.keeper.flushRelease(sample.frame)
+    }
+
     // The reader may have entered text/a popup while this capture was out.
     // Leave scene state untouched; resume takes a fresh look at the source.
-    if (this.paused) return 'paused'
+    if (this.paused || epoch !== this.epoch) {
+      releaseUnusedPin(false)
+      this.flushDeferredRelease()
+      return 'paused'
+    }
 
     const generation = sample.generation ?? this.deps.generation?.() ?? 0
     if (this.generation !== generation) {
@@ -631,7 +667,18 @@ export class SceneScanner<Frame = unknown> {
       this.lastLines = null
       this.lastFingerprint = null
       this.resetBlind()
-      if (had) await this.redraw('source', null)
+      if (had) {
+        try {
+          await this.redraw('source', null)
+        } catch (error) {
+          releaseUnusedPin(false)
+          throw error
+        }
+      }
+      if (epoch !== this.epoch || this.paused) {
+        releaseUnusedPin(false)
+        return 'paused'
+      }
     }
 
     const fingerprintNow = sample.contentFingerprint ?? null
@@ -639,6 +686,7 @@ export class SceneScanner<Frame = unknown> {
     this.seenFingerprint = fingerprintNow
     if (sample.observerSkipped) {
       // Still moving: look again soon, cheaply. Nothing was read, so nothing else changes.
+      releaseUnusedPin(true)
       this.counters.stillSkips++
       if (this.movingSince === null) this.movingSince = at
       this.adapt(true, false, true)
@@ -648,6 +696,8 @@ export class SceneScanner<Frame = unknown> {
     this.movingSince = gate || !sample.observation ? null : this.movingSince === null ? null : at
 
     if (sample.observerUnsupported) {
+      releaseUnusedPin(false)
+      this.flushDeferredRelease()
       this.unavailable = true
       this.unavailableReason = sample.observerError ?? "Automatic scanning isn't available on this platform yet."
       this.stopTimer()
@@ -658,12 +708,14 @@ export class SceneScanner<Frame = unknown> {
       // Still reading an earlier frame (a cold engine loading, a large display on a slow CPU):
       // never counted (#41), and asked again about one read later rather than after a whole
       // error backoff, which held the first line after Auto OCR started for two seconds.
+      releaseUnusedPin(true)
       const retry = this.watchCostMs > 0 ? Math.max(250, this.watchCostMs) : 500
       this.backoffUntil = this.now() + Math.min(this.settings.errorBackoffMs, retry)
       this.emit({ type: 'skip', reason: 'observer-busy', detail: sample.observerError ?? undefined })
       return 'backoff'
     }
     if (!sample.observation) {
+      releaseUnusedPin(true)
       this.counters.observerErrors++
       this.recordError('observer', sample.observerError ?? 'the local text observer returned nothing')
       return 'error'
@@ -682,7 +734,10 @@ export class SceneScanner<Frame = unknown> {
     let lines = sample.observation.lines ?? []
     const fingerprint = sample.contentFingerprint ?? null
     if (fingerprint !== null && fingerprint === this.lastFingerprint && this.lastLines) {
-      if (JSON.stringify(lines.map((l) => l.text)) !== JSON.stringify(this.lastLines.map((l) => l.text))) {
+      if (
+        lines.length !== this.lastLines.length ||
+        lines.some((line, index) => line.text !== this.lastLines![index].text)
+      ) {
         this.counters.fingerprintSuppressed++
       }
       lines = this.lastLines
@@ -700,7 +755,8 @@ export class SceneScanner<Frame = unknown> {
     this.forceNext = false
     const observed = this.scene.observe(lines, at, busy, forced)
     const snapshot = this.scene.snapshot(at)
-    this.keeper.retain(sample.frame)
+    if (typeof sample.pinned === 'boolean') this.keeper.adoptPinned(sample.frame, sample.pinned)
+    else this.keeper.retain(sample.frame)
     this.latest = { frame: sample.frame, snapshot }
 
     let outcome: TickOutcome = 'observed'
@@ -716,7 +772,17 @@ export class SceneScanner<Frame = unknown> {
       }
       outcome = this.request(job, at, true)
     }
+    // A rescue has its own reference now. Drop the latest-frame reference
+    // before calling application code that may throw, pause or reset us.
+    if (previous && epoch === this.epoch) {
+      if (!this.paused && sample.pinned === true) {
+        this.deferredRelease = this.keeper.releaseDeferred(previous.frame)
+      } else {
+        this.keeper.release(previous.frame)
+      }
+    }
     if (observed.displayChanged) await this.redraw('observed', null)
+    if (epoch !== this.epoch) return 'paused'
 
     for (const version of SceneMemory.versions(this.pending?.snapshot ?? null)) busy.add(version)
     const ready = this.scene.readiness(at, this.settings.maxCandidateAgeMs, busy, forced)
@@ -748,7 +814,6 @@ export class SceneScanner<Frame = unknown> {
       if (publish.length) await this.redraw('settled', null, publish)
     }
 
-    if (previous) this.keeper.release(previous.frame)
     this.adapt(
       observed.displayChanged || this.scene.unsettled || this.inFlight !== null,
       this.scene.awaitingConfirmation(at)
@@ -965,6 +1030,7 @@ export class SceneScanner<Frame = unknown> {
     const message = typeof error === 'string' ? error : String((error as Error)?.message ?? error)
     this.emit({ type: 'error', stage, message, backoffMs: backoff })
     if (this.errorStreak >= this.settings.maxConsecutiveErrors) {
+      this.flushDeferredRelease()
       this.suspended = true
       this.unavailableReason = `Automatic scanning suspended after ${this.errorStreak} consecutive failures (${stage}).`
       this.stopTimer()

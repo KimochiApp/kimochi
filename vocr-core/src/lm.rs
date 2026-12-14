@@ -47,6 +47,22 @@ struct Level {
     cbb: Vec<i16>,
 }
 
+#[derive(Default)]
+struct DecodeScratch {
+    par: Vec<i64>,
+    cls: Vec<i64>,
+    ln: Vec<i64>,
+    hs: Vec<u32>,
+    bk: Vec<u32>,
+    st: Vec<State>,
+    hyps: Vec<(usize, i64, i64)>,
+    next: Vec<(usize, i64, i64)>,
+    cand: Vec<(i64, i64)>,
+    stay: Vec<[i64; 2]>,
+    new: Vec<(usize, i64, i64, State, u32)>,
+    ranked: Vec<(i64, usize)>,
+}
+
 pub struct CharLm {
     order: usize,
     codepoints: Vec<u32>,
@@ -54,6 +70,8 @@ pub struct CharLm {
     pub settings: LmSettings,
     /// Per recognizer vocabulary: the LM token of each class (brackets folded) and its bracket role.
     maps: Option<(usize, Vec<i64>, Vec<u8>)>,
+    /// Reusable beam-search buffers shared between lines.
+    scratch: DecodeScratch,
 }
 
 type State = [i64; MAX_ORDER - 1];
@@ -112,7 +130,7 @@ impl CharLm {
                 cbb: if upper { i16s(ocb, 256)? } else { Vec::new() },
             });
         }
-        Ok(Self { order, codepoints, levels, settings, maps: None })
+        Ok(Self { order, codepoints, levels, settings, maps: None, scratch: DecodeScratch::default() })
     }
 
     fn token_of(&self, text: &str) -> i64 {
@@ -124,25 +142,6 @@ impl CharLm {
         }
     }
 
-    /// `_find(k, parent, t)`: the order-(k+1) entry under `parent` for token `t`.
-    fn find(&self, k: usize, parent: i64, t: i64) -> i64 {
-        let child = &self.levels[k - 1].child;
-        let (mut lo, mut hi) = (child[parent as usize] as usize, child[parent as usize + 1] as usize);
-        let toks = &self.levels[k].tok;
-        while lo < hi {
-            let mid = (lo + hi) >> 1;
-            let v = toks[mid] as i64;
-            if v < t {
-                lo = mid + 1;
-            } else if v > t {
-                hi = mid;
-            } else {
-                return mid as i64;
-            }
-        }
-        NONE
-    }
-
     fn initial(&self) -> State {
         let mut s = [NONE; MAX_ORDER - 1];
         if self.settings.flags & FLAG_BOS != 0 {
@@ -151,39 +150,7 @@ impl CharLm {
         s
     }
 
-    /// (log P(t | state) in Q10, the next state): `vocr_lm.c` lm_score.
-    fn score(&self, state: &State, t: i64) -> (i64, State) {
-        let n = self.order;
-        let mut e = [NONE; MAX_ORDER];
-        for k in 1..n {
-            let p = state[k - 1];
-            e[k] = if p != NONE { self.find(k, p, t) } else { NONE };
-        }
-        let mut lp = 0i64;
-        let mut hit = false;
-        for k in (1..n).rev() {
-            if e[k] != NONE {
-                let l = &self.levels[k];
-                lp += l.cbp[l.prob[e[k] as usize] as usize] as i64;
-                hit = true;
-                break;
-            }
-            if state[k - 1] != NONE {
-                let l = &self.levels[k - 1];
-                lp += l.cbb[l.bo[state[k - 1] as usize] as usize] as i64;
-            }
-        }
-        if !hit {
-            let l = &self.levels[0];
-            lp += l.cbp[l.prob[t as usize] as usize] as i64;
-        }
-        let mut next = [NONE; MAX_ORDER - 1];
-        next[0] = t;
-        next[1..(n - 1)].copy_from_slice(&e[1..(n - 1)]);
-        (lp, next)
-    }
-
-    fn class_maps(&mut self, vocab: &[String]) -> (&[i64], &[u8]) {
+    fn ensure_class_maps(&mut self, vocab: &[String]) {
         let key = vocab.as_ptr() as usize ^ vocab.len();
         if self.maps.as_ref().is_none_or(|m| m.0 != key) {
             let mut cmap = vec![UNK];
@@ -200,8 +167,6 @@ impl CharLm {
             let roles = vocab.iter().map(|t| bracket_role(t)).collect();
             self.maps = Some((key, cmap, roles));
         }
-        let m = self.maps.as_ref().unwrap();
-        (&m.1, &m.2)
     }
 
     /// `vocr_lm_decode`: the classes of the best prefix, from each frame's top-K logits and classes
@@ -222,51 +187,63 @@ impl CharLm {
         let k = if t_len > 0 { s.topk.min(k_per) } else { 0 };
         let (a, b, g, br) = (milli_q10(s.alpha), milli_q10(s.beta), milli_q10(s.gate), milli_q10(s.bracket));
         let use_lm = a != 0;
-        let (cmap, roles) = {
-            let (c, r) = self.class_maps(vocab);
-            (c.to_vec(), r.to_vec())
-        };
-        let mut par = vec![NONE];
-        let mut cls = vec![0i64];
-        let mut ln = vec![0i64];
-        let mut hs = vec![0u32];
-        let mut bk = vec![0u32];
-        let mut st = vec![self.initial()];
-        let mut hyps: Vec<(usize, i64, i64)> = vec![(0, 0, NEG)];
-        let mut cand: Vec<(i64, i64)> = Vec::with_capacity(k + 1);
+        let initial = self.initial();
+        self.ensure_class_maps(vocab);
+        // Split-borrow levels, cached class maps, and reusable scratch buffers: zero cloning of
+        // `cmap`/`roles` or fresh vectors at each timestep.
+        let order = self.order;
+        let levels = &self.levels;
+        let (_, cmap, roles) = self.maps.as_ref().unwrap();
+        let sc = &mut self.scratch;
+        sc.par.clear();
+        sc.par.push(NONE);
+        sc.cls.clear();
+        sc.cls.push(0);
+        sc.ln.clear();
+        sc.ln.push(0);
+        sc.hs.clear();
+        sc.hs.push(0);
+        sc.bk.clear();
+        sc.bk.push(0);
+        sc.st.clear();
+        sc.st.push(initial);
+        sc.hyps.clear();
+        sc.hyps.push((0, 0, NEG));
+        sc.cand.reserve(k + 1);
         for t in 0..t_len {
             let tv = &topv[t * k_per..(t + 1) * k_per];
             let tc = &topc[t * k_per..(t + 1) * k_per];
-            cand.clear();
-            cand.push((tc[0], 0));
+            sc.cand.clear();
+            sc.cand.push((tc[0], 0));
             for j in 1..k {
                 let q = margin_q10(tv[0], tv[j]);
                 if -q >= g {
                     break;
                 }
-                cand.push((tc[j], q));
+                sc.cand.push((tc[j], q));
             }
             if let Some(bl) = blank {
-                if cand.iter().all(|&(c, _)| c != 0) {
+                if sc.cand.iter().all(|&(c, _)| c != 0) {
                     let q = margin_q10(tv[0], bl[t]);
                     if -q < g {
-                        cand.push((0, q));
+                        sc.cand.push((0, q));
                     }
                 }
             }
-            let mut stay = vec![[NEG, NEG]; hyps.len()];
-            let mut new: Vec<(usize, i64, i64, State, u32)> = Vec::new();
-            for (i, &(n, sb, snb)) in hyps.iter().enumerate() {
+            sc.stay.clear();
+            sc.stay.resize(sc.hyps.len(), [NEG, NEG]);
+            sc.new.clear();
+            for (i, &(n, sb, snb)) in sc.hyps.iter().enumerate() {
                 let best = sb.max(snb);
-                let last = if n != 0 { cls[n] } else { 0 };
-                for &(c, q) in &cand {
+                let last = if n != 0 { sc.cls[n] } else { 0 };
+                for &(c, q) in &sc.cand {
                     if c == 0 {
-                        stay[i][0] = stay[i][0].max(best + q);
+                        sc.stay[i][0] = sc.stay[i][0].max(best + q);
                         continue;
                     }
                     let src = if c == last {
                         if snb > NEG {
-                            stay[i][1] = stay[i][1].max(snb + q);
+                            sc.stay[i][1] = sc.stay[i][1].max(snb + q);
                         }
                         sb
                     } else {
@@ -275,81 +252,153 @@ impl CharLm {
                     if src <= NEG {
                         continue;
                     }
-                    let h = hs[n].wrapping_mul(0x9E3779B1).wrapping_add(c as u32).wrapping_add(1);
-                    let found = hyps.iter().position(|&(m, _, _)| {
+                    let h = sc.hs[n].wrapping_mul(0x9E3779B1).wrapping_add(c as u32).wrapping_add(1);
+                    let found = sc.hyps.iter().position(|&(m, _, _)| {
                         m != 0
-                            && cls[m] == c
-                            && ln[m] == ln[n] + 1
-                            && hs[m] == h
-                            && same_prefix(&par, &cls, par[m], n as i64)
+                            && sc.cls[m] == c
+                            && sc.ln[m] == sc.ln[n] + 1
+                            && sc.hs[m] == h
+                            && same_prefix(&sc.par, &sc.cls, sc.par[m], n as i64)
                     });
                     let (lmq, nst) = if use_lm {
-                        let (lp, nst) = self.score(&st[n], cmap[c as usize]);
+                        let (lp, nst) = score_levels(order, levels, &sc.st[n], cmap[c as usize]);
                         (tdiv(a * lp.clamp(LP_FLOOR, 0), QL), nst)
                     } else {
-                        (0, st[n])
+                        (0, sc.st[n])
                     };
                     let mut val = src + q + lmq + b;
                     let mut bst = 0;
                     if br != 0 {
-                        let (next, mis) = bracket_next(bk[n], roles[c as usize]);
+                        let (next, mis) = bracket_next(sc.bk[n], roles[c as usize]);
                         bst = next;
                         if mis {
                             val -= br;
                         }
                     }
                     match found {
-                        Some(j) => stay[j][1] = stay[j][1].max(val),
-                        None => new.push((n, c, val, nst, bst)),
+                        Some(j) => sc.stay[j][1] = sc.stay[j][1].max(val),
+                        None => sc.new.push((n, c, val, nst, bst)),
                     }
                 }
             }
-            let mut ranked: Vec<(i64, usize)> = stay
-                .iter()
-                .enumerate()
-                .filter_map(|(i, x)| (x[0].max(x[1]) > NEG).then_some((x[0].max(x[1]), i)))
-                .collect();
-            ranked.extend(new.iter().enumerate().filter(|(_, e)| e.2 > NEG).map(|(j, e)| (e.2, hyps.len() + j)));
-            ranked.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));
-            let mut next = Vec::with_capacity(s.beam);
-            for &(_, idx) in ranked.iter().take(s.beam) {
-                if idx < hyps.len() {
-                    next.push((hyps[idx].0, stay[idx][0], stay[idx][1]));
+            sc.ranked.clear();
+            sc.ranked.extend(
+                sc.stay.iter().enumerate().filter_map(|(i, x)| (x[0].max(x[1]) > NEG).then_some((x[0].max(x[1]), i))),
+            );
+            let hyps_len = sc.hyps.len();
+            sc.ranked.extend(sc.new.iter().enumerate().filter(|(_, e)| e.2 > NEG).map(|(j, e)| (e.2, hyps_len + j)));
+            keep_best(&mut sc.ranked, s.beam);
+            sc.next.clear();
+            for &(_, idx) in &sc.ranked {
+                if idx < hyps_len {
+                    sc.next.push((sc.hyps[idx].0, sc.stay[idx][0], sc.stay[idx][1]));
                 } else {
-                    let (n, c, val, nst, bst) = new[idx - hyps.len()];
-                    par.push(n as i64);
-                    cls.push(c);
-                    ln.push(ln[n] + 1);
-                    hs.push(hs[n].wrapping_mul(0x9E3779B1).wrapping_add(c as u32).wrapping_add(1));
-                    bk.push(bst);
-                    st.push(nst);
-                    next.push((par.len() - 1, NEG, val));
+                    let (n, c, val, nst, bst) = sc.new[idx - hyps_len];
+                    sc.par.push(n as i64);
+                    sc.cls.push(c);
+                    sc.ln.push(sc.ln[n] + 1);
+                    sc.hs.push(sc.hs[n].wrapping_mul(0x9E3779B1).wrapping_add(c as u32).wrapping_add(1));
+                    sc.bk.push(bst);
+                    sc.st.push(nst);
+                    sc.next.push((sc.par.len() - 1, NEG, val));
                 }
             }
-            hyps = next;
+            std::mem::swap(&mut sc.hyps, &mut sc.next);
         }
         let mut best = 0usize;
         let mut best_s: Option<i64> = None;
-        for &(n, sb, snb) in &hyps {
-            let mut sc = sb.max(snb);
+        for &(n, sb, snb) in &sc.hyps {
+            let mut score = sb.max(snb);
             if use_lm && s.flags & FLAG_EOS != 0 {
-                let (lp, _) = self.score(&st[n], EOS);
-                sc += tdiv(a * lp.clamp(LP_FLOOR, 0), QL);
+                let (lp, _) = score_levels(order, levels, &sc.st[n], EOS);
+                score += tdiv(a * lp.clamp(LP_FLOOR, 0), QL);
             }
-            if best_s.is_none_or(|b| sc > b) {
+            if best_s.is_none_or(|b| score > b) {
                 best = n;
-                best_s = Some(sc);
+                best_s = Some(score);
             }
         }
         let mut out = Vec::new();
         let mut n = best as i64;
         while n > 0 {
-            out.push(cls[n as usize]);
-            n = par[n as usize];
+            out.push(sc.cls[n as usize]);
+            n = sc.par[n as usize];
         }
         out.reverse();
         Ok(out)
     }
+}
+
+/// `_find(k, parent, t)`: the order-(k+1) entry under `parent` for token `t`.
+fn find_in_levels(levels: &[Level], k: usize, parent: i64, t: i64) -> i64 {
+    let child = &levels[k - 1].child;
+    let (mut lo, mut hi) = (child[parent as usize] as usize, child[parent as usize + 1] as usize);
+    let toks = &levels[k].tok;
+    while lo < hi {
+        let mid = (lo + hi) >> 1;
+        let v = toks[mid] as i64;
+        if v < t {
+            lo = mid + 1;
+        } else if v > t {
+            hi = mid;
+        } else {
+            return mid as i64;
+        }
+    }
+    NONE
+}
+
+/// (log P(t | state) in Q10, the next state): `vocr_lm.c` lm_score.
+#[inline]
+fn score_levels(order: usize, levels: &[Level], state: &State, t: i64) -> (i64, State) {
+    // The shipped trigram model has two context slots. A constant bound
+    // lets the compiler unroll both loops and the state copy.
+    if order == 3 {
+        score(3, levels, state, t)
+    } else {
+        score(order, levels, state, t)
+    }
+}
+
+#[inline(always)]
+fn score(n: usize, levels: &[Level], state: &State, t: i64) -> (i64, State) {
+    let mut e = [NONE; MAX_ORDER];
+    for k in 1..n {
+        let p = state[k - 1];
+        e[k] = if p != NONE { find_in_levels(levels, k, p, t) } else { NONE };
+    }
+    let mut lp = 0i64;
+    let mut hit = false;
+    for k in (1..n).rev() {
+        if e[k] != NONE {
+            let l = &levels[k];
+            lp += l.cbp[l.prob[e[k] as usize] as usize] as i64;
+            hit = true;
+            break;
+        }
+        if state[k - 1] != NONE {
+            let l = &levels[k - 1];
+            lp += l.cbb[l.bo[state[k - 1] as usize] as usize] as i64;
+        }
+    }
+    if !hit {
+        let l = &levels[0];
+        lp += l.cbp[l.prob[t as usize] as usize] as i64;
+    }
+    let mut next = [NONE; MAX_ORDER - 1];
+    next[0] = t;
+    next[1..(n - 1)].copy_from_slice(&e[1..(n - 1)]);
+    (lp, next)
+}
+
+/// The original candidate index breaks ties even at the beam boundary.
+fn keep_best(ranked: &mut Vec<(i64, usize)>, beam: usize) {
+    let rank = |x: &(i64, usize), y: &(i64, usize)| y.0.cmp(&x.0).then(x.1.cmp(&y.1));
+    if ranked.len() > beam {
+        ranked.select_nth_unstable_by(beam, rank);
+        ranked.truncate(beam);
+    }
+    ranked.sort_unstable_by(rank);
 }
 
 fn same_prefix(par: &[i64], cls: &[i64], mut x: i64, mut y: i64) -> bool {
@@ -431,6 +480,18 @@ fn bracket_next(st: u32, r: u8) -> (u32, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_ranking_matches_full_sort_including_ties() {
+        for beam in [0, 1, 8, 64, 100] {
+            let mut candidates: Vec<_> = (0..64).map(|i| ((i * 37 % 5) as i64, i)).collect();
+            let mut expected = candidates.clone();
+            expected.sort_by_key(|&(score, idx)| (std::cmp::Reverse(score), idx));
+            expected.truncate(beam);
+            keep_best(&mut candidates, beam);
+            assert_eq!(candidates, expected);
+        }
+    }
 
     #[test]
     fn margins_and_brackets() {

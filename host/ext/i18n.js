@@ -24,13 +24,45 @@ function table(raw, locale) {
   return { messages, locale }
 }
 
+// Extension frames in one tab can share a successful fallback without sharing
+// the message table. Always restrict hints to this release's candidate list.
+function orderedCandidates(origin, manifest, win) {
+  const language = win.navigator?.language
+  const candidates = localeCandidates(language, manifest.default_locale)
+  const key = ['kimochi.i18n', origin, manifest.version, language, manifest.default_locale].join('|')
+  if (candidates.length > 1) {
+    try {
+      const cached = win.sessionStorage?.getItem(key)
+      const index = candidates.indexOf(cached)
+      if (index > 0) candidates.unshift(...candidates.splice(index, 1))
+    } catch {
+      // Storage may be unavailable in a partitioned frame.
+    }
+  }
+  const resolved = (raw, locale) => {
+    const result = table(raw, locale)
+    if (candidates.length > 1) {
+      try {
+        win.sessionStorage?.setItem(key, locale)
+      } catch {
+        // Caching is optional.
+      }
+    }
+    return result
+  }
+  return { candidates, resolved }
+}
+
 export function loadMessagesSync(origin, manifest, win = window) {
-  for (const locale of localeCandidates(win.navigator?.language, manifest.default_locale)) {
+  const { resolved, candidates } = orderedCandidates(origin, manifest, win)
+  for (const locale of candidates) {
     try {
       const xhr = new win.XMLHttpRequest()
       xhr.open('GET', `${origin}/_locales/${locale}/messages.json`, false)
       xhr.send()
-      if (xhr.status === 200) return table(JSON.parse(xhr.responseText), locale)
+      if (xhr.status === 200) {
+        return resolved(JSON.parse(xhr.responseText), locale)
+      }
     } catch {
       // Next candidate.
     }
@@ -39,10 +71,13 @@ export function loadMessagesSync(origin, manifest, win = window) {
 }
 
 export async function loadMessages(origin, manifest, win = window) {
-  for (const locale of localeCandidates(win.navigator?.language, manifest.default_locale)) {
+  const { resolved, candidates } = orderedCandidates(origin, manifest, win)
+  for (const locale of candidates) {
     try {
       const response = await win.fetch(`${origin}/_locales/${locale}/messages.json`)
-      if (response.ok) return table(await response.json(), locale)
+      if (response.ok) {
+        return resolved(await response.json(), locale)
+      }
     } catch {
       // Next candidate.
     }

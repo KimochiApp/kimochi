@@ -28,7 +28,7 @@
 // the same answer.
 
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
 /// How many renamed files are remembered, newest kept. A card has a handful.
@@ -41,17 +41,18 @@ const NOTES_ACTIONS: &[&str] = &["addNotes", "canAddNotes", "canAddNotesWithErro
 /// Actions whose `params.filename` names one media file.
 const FILE_ACTIONS: &[&str] = &["deleteMediaFile", "retrieveMediaFile"];
 
-struct Renamed {
-    server: String,
-    sent: String,
-    stored: String,
-}
-
-/// The files each AnkiConnect server stored under another name than the one it was sent.
+/// Oldest first across all servers. The queue also bounds the per-server indexes.
 #[derive(Default)]
 pub(crate) struct StoredNames {
-    /// Oldest first; one entry per server and sent name.
-    renamed: VecDeque<Renamed>,
+    renamed: VecDeque<(String, String)>,
+    servers: HashMap<String, ServerIndex>,
+    order: u64,
+}
+
+#[derive(Default)]
+struct ServerIndex {
+    forward: NameIndex,
+    reverse: Option<NameIndex>,
 }
 
 /// The names remembered for the running app.
@@ -62,57 +63,67 @@ pub(crate) fn shared() -> &'static Mutex<StoredNames> {
 
 impl StoredNames {
     fn stored(&self, server: &str, sent: &str) -> Option<&str> {
-        self.renamed.iter().find(|r| r.server == server && r.sent == sent).map(|r| r.stored.as_str())
+        self.servers.get(server)?.forward.exact(sent)
+    }
+
+    fn remove_index(&mut self, server: &str, sent: &str) -> bool {
+        let Some(index) = self.servers.get_mut(server) else { return false };
+        if !index.forward.remove(sent) {
+            return false;
+        }
+        index.reverse = None;
+        if index.forward.names.is_empty() {
+            self.servers.remove(server);
+        }
+        true
     }
 
     fn forget(&mut self, server: &str, sent: &str) {
-        self.renamed.retain(|r| !(r.server == server && r.sent == sent));
+        if self.remove_index(server, sent) {
+            self.renamed.retain(|(s, name)| s != server || name != sent);
+        }
     }
 
     fn remember(&mut self, server: &str, sent: &str, stored: &str) {
         self.forget(server, sent);
-        self.renamed.push_back(Renamed { server: server.into(), sent: sent.into(), stored: stored.into() });
-        while self.renamed.len() > KEPT {
-            self.renamed.pop_front();
-        }
-    }
-
-    /// `(sent, stored)` for every file `server` renamed.
-    fn sent_to_stored(&self, server: &str) -> Vec<(&str, &str)> {
-        self.renamed.iter().filter(|r| r.server == server).map(|r| (r.sent.as_str(), r.stored.as_str())).collect()
-    }
-
-    /// `(stored, sent)` for every file `server` renamed. Two sent names can share a stored file
-    /// (the same content sent twice): the newest is the one read back.
-    fn stored_to_sent(&self, server: &str) -> Vec<(&str, &str)> {
-        let mut pairs: Vec<(&str, &str)> = Vec::new();
-        for r in self.renamed.iter().rev().filter(|r| r.server == server) {
-            if !pairs.iter().any(|(stored, _)| *stored == r.stored) {
-                pairs.push((r.stored.as_str(), r.sent.as_str()));
+        self.order += 1;
+        let index = self.servers.entry(server.into()).or_default();
+        index.forward.insert(self.order, sent, stored);
+        index.reverse = None;
+        self.renamed.push_back((server.into(), sent.into()));
+        if self.renamed.len() > KEPT {
+            if let Some((s, name)) = self.renamed.pop_front() {
+                self.remove_index(&s, &name);
             }
         }
-        pairs
     }
 
     /// `request` as it goes to `server`: with the stored names where it names files this server
     /// renamed. None when it names none, and goes out as it came.
     pub(crate) fn outgoing(&self, server: &str, request: &Value) -> Option<Value> {
-        let pairs = self.sent_to_stored(server);
-        if pairs.is_empty() {
+        // In particular, storeMediaFile carries a large base64 blob and never needs rewriting.
+        let action = request.get("action")?.as_str()?;
+        if action != "multi"
+            && action != "getMediaFilesNames"
+            && !FILE_ACTIONS.contains(&action)
+            && !NOTE_ACTIONS.contains(&action)
+            && !NOTES_ACTIONS.contains(&action)
+        {
             return None;
         }
+        let names = &self.servers.get(server)?.forward;
         let mut out = request.clone();
         let mut changed = false;
         each_call_mut(&mut out, |action, params| {
             if FILE_ACTIONS.contains(&action) {
-                changed |= rename_exact(params.get_mut("filename"), &pairs);
+                changed |= rename_exact(params.get_mut("filename"), names);
             } else if action == "getMediaFilesNames" {
-                changed |= rename_exact(params.get_mut("pattern"), &pairs);
+                changed |= rename_exact(params.get_mut("pattern"), names);
             } else if NOTE_ACTIONS.contains(&action) {
-                changed |= rename_in_fields(params.get_mut("note"), &pairs);
+                changed |= rename_in_fields(params.get_mut("note"), names);
             } else if NOTES_ACTIONS.contains(&action) {
                 for note in params.get_mut("notes").and_then(Value::as_array_mut).into_iter().flatten() {
-                    changed |= rename_in_fields(Some(note), &pairs);
+                    changed |= rename_in_fields(Some(note), names);
                 }
             }
         });
@@ -188,16 +199,14 @@ impl StoredNames {
                 changed
             }
             "notesInfo" => {
-                let pairs = self.stored_to_sent(server);
-                if pairs.is_empty() {
-                    return false;
-                }
+                let Some(index) = self.servers.get_mut(server) else { return false };
+                let names = index.reverse.get_or_insert_with(|| index.forward.reversed());
                 let result = if enveloped { &mut answer["result"] } else { answer };
                 let mut changed = false;
                 for note in result.as_array_mut().into_iter().flatten() {
                     for field in note.get_mut("fields").and_then(Value::as_object_mut).into_iter().flatten() {
                         if let Some(value) = field.1.get_mut("value") {
-                            changed |= rename_within(value, &pairs);
+                            changed |= rename_within(value, names);
                         }
                     }
                 }
@@ -231,38 +240,121 @@ fn each_call_mut(request: &mut Value, mut visit: impl FnMut(&str, &mut Value)) {
 }
 
 /// Replaces a value that is exactly one of the names.
-fn rename_exact(value: Option<&mut Value>, pairs: &[(&str, &str)]) -> bool {
+fn rename_exact(value: Option<&mut Value>, names: &NameIndex) -> bool {
     let Some(value) = value else { return false };
-    let Some((_, to)) = pairs.iter().find(|(from, _)| value.as_str() == Some(*from)) else { return false };
+    let Some(to) = value.as_str().and_then(|from| names.exact(from)) else { return false };
     *value = json!(to);
     true
 }
 
 /// Replaces the names inside each of a note's field values (`note.fields`: field → text).
-fn rename_in_fields(note: Option<&mut Value>, pairs: &[(&str, &str)]) -> bool {
+fn rename_in_fields(note: Option<&mut Value>, names: &NameIndex) -> bool {
     let fields = note.and_then(|note| note.get_mut("fields")).and_then(Value::as_object_mut);
     let mut changed = false;
     for (_, value) in fields.into_iter().flatten() {
-        changed |= rename_within(value, pairs);
+        changed |= rename_within(value, names);
     }
     changed
 }
 
-/// Replaces the names inside a text value.
-fn rename_within(value: &mut Value, pairs: &[(&str, &str)]) -> bool {
-    let Some(text) = value.as_str() else { return false };
-    let mut text = text.to_string();
-    let mut changed = false;
-    for (from, to) in pairs {
-        if let Some(next) = replace_name(&text, from, to) {
-            text = next;
-            changed = true;
+/// A field replacement may itself be the source of a later rename. Keep insertion
+/// order for following those chains and for the general matcher (names with spaces).
+#[derive(Default)]
+struct NameIndex {
+    names: HashMap<String, (u64, String)>,
+    complex: usize,
+    fallback: std::cell::OnceCell<Vec<(String, String)>>,
+    min_len: usize,
+}
+
+fn simple(from: &str, to: &str) -> bool {
+    !from.is_empty() && from.chars().all(name_char) && to.chars().all(name_char)
+}
+
+impl NameIndex {
+    fn insert(&mut self, order: u64, from: &str, to: &str) {
+        self.fallback.take();
+        self.complex += usize::from(!simple(from, to));
+        self.min_len = if self.names.is_empty() { from.len() } else { self.min_len.min(from.len()) };
+        self.names.insert(from.into(), (order, to.into()));
+    }
+
+    fn remove(&mut self, from: &str) -> bool {
+        let Some((_, to)) = self.names.remove(from) else { return false };
+        self.fallback.take();
+        self.complex -= usize::from(!simple(from, &to));
+        // A smaller lower bound after eviction is still safe.
+        true
+    }
+
+    fn exact(&self, name: &str) -> Option<&str> {
+        self.names.get(name).map(|(_, to)| to.as_str())
+    }
+
+    fn ordered(&self) -> Vec<(&String, &(u64, String))> {
+        let mut pairs: Vec<_> = self.names.iter().collect();
+        pairs.sort_unstable_by_key(|(_, (order, _))| *order);
+        pairs
+    }
+
+    // The newest of several names for the same content wins on readback.
+    fn reversed(&self) -> Self {
+        let mut reverse = Self::default();
+        for (from, (order, to)) in self.ordered().into_iter().rev() {
+            if !reverse.names.contains_key(to) {
+                reverse.insert(u64::MAX - order, to, from);
+            }
         }
+        reverse
     }
-    if changed {
-        *value = json!(text);
+
+    fn replace(&self, text: &str) -> Option<String> {
+        if self.complex > 0 {
+            let mut out = None;
+            let pairs = self
+                .fallback
+                .get_or_init(|| self.ordered().into_iter().map(|(from, (_, to))| (from.clone(), to.clone())).collect());
+            for (from, to) in pairs {
+                if let Some(next) = replace_name(out.as_deref().unwrap_or(text), from, to) {
+                    out = Some(next);
+                }
+            }
+            return out;
+        }
+        let mut out = String::new();
+        let mut copied = 0;
+        let mut start = 0;
+        for (end, separator) in text.match_indices(|c| !name_char(c)).chain(std::iter::once((text.len(), ""))) {
+            let token = &text[start..end];
+            let offset = start;
+            start = end + separator.len();
+            if token.len() < self.min_len {
+                continue;
+            }
+            let Some(mut pair) = self.names.get(token) else { continue };
+            // The original ordered passes also rewrite a replacement if a later pair names it.
+            while let Some(next) = self.names.get(&pair.1) {
+                if next.0 <= pair.0 {
+                    break;
+                }
+                pair = next;
+            }
+            out.push_str(&text[copied..offset]);
+            out.push_str(&pair.1);
+            copied = end;
+        }
+        if copied == 0 {
+            return None;
+        }
+        out.push_str(&text[copied..]);
+        Some(out)
     }
-    changed
+}
+
+fn rename_within(value: &mut Value, names: &NameIndex) -> bool {
+    let Some(next) = value.as_str().and_then(|text| names.replace(text)) else { return false };
+    *value = Value::String(next);
+    true
 }
 
 /// A character a file name is made of, for telling `a.png` from the end of `data.png`.
@@ -301,6 +393,65 @@ mod tests {
     const SERVER: &str = "http://127.0.0.1:8765/";
     const SENT: &str = "hachidori_aa11.png";
     const STORED: &str = "mtn_5bc2.avif";
+
+    #[test]
+    fn indexed_names_preserve_boundaries_order_and_unusual_filenames() {
+        let mut fields = NameIndex::default();
+        fields.insert(1, "a.png", "b.png");
+        fields.insert(2, "b.png", "c.png");
+        fields.insert(3, "c.png", "a.png");
+        fields.insert(4, "1.png", "d.png");
+        assert_eq!(fields.exact("a.png"), Some("b.png"));
+        assert_eq!(
+            fields.replace("語a.png [sound:b.png] 1.png /1.pngx").unwrap(),
+            "語a.png [sound:a.png] d.png /1.pngx"
+        );
+        assert_eq!(fields.replace("語a.png"), None);
+        fields.insert(5, "one two.png", "two.png");
+        assert_eq!(fields.replace("one two.png").unwrap(), "two.png");
+        fields.remove("one two.png");
+        assert_eq!(fields.complex, 0);
+    }
+
+    #[test]
+    fn cached_index_invalidates_on_remember_forget_and_eviction() {
+        let mut names = StoredNames::default();
+        names.remember(SERVER, "a.png", "mtn_1.avif");
+        let req = json!({ "action": "addNote", "version": 6, "params": { "note": { "fields": { "P": "<img src=\"a.png\">" } } } });
+        assert_eq!(names.outgoing(SERVER, &req).unwrap()["params"]["note"]["fields"]["P"], "<img src=\"mtn_1.avif\">");
+        // Cache populated; updating `a.png` invalidates it immediately.
+        names.remember(SERVER, "a.png", "mtn_2.avif");
+        assert_eq!(names.outgoing(SERVER, &req).unwrap()["params"]["note"]["fields"]["P"], "<img src=\"mtn_2.avif\">");
+        // Forgetting invalidates it too.
+        names.forget(SERVER, "a.png");
+        assert!(names.outgoing(SERVER, &req).is_none());
+        // Capacity eviction invalidates the evicted server's cache.
+        names.remember(SERVER, "first.png", "mtn_first.avif");
+        let first_req =
+            json!({ "action": "addNote", "version": 6, "params": { "note": { "fields": { "P": "first.png" } } } });
+        assert_eq!(names.outgoing(SERVER, &first_req).unwrap()["params"]["note"]["fields"]["P"], "mtn_first.avif");
+        for i in 0..KEPT {
+            names.remember("http://127.0.0.1:9999/", &format!("other_{i}.png"), &format!("mtn_{i}.avif"));
+        }
+        assert!(names.outgoing(SERVER, &first_req).is_none());
+    }
+
+    #[test]
+    fn readback_follows_the_newest_remaining_alias_per_server() {
+        let mut names = StoredNames::default();
+        let request = json!({"action": "notesInfo"});
+        let reply = answered(json!([{"fields":{"Image":{"value":"stored.png"}}}]));
+        let read = |names: &mut StoredNames| {
+            parsed(names.incoming(SERVER, &request, &reply))["result"][0]["fields"]["Image"]["value"].clone()
+        };
+        names.remember(SERVER, "first.png", "stored.png");
+        assert_eq!(read(&mut names), "first.png");
+        names.remember(SERVER, "second.png", "stored.png");
+        names.remember("another", "third.png", "stored.png");
+        assert_eq!(read(&mut names), "second.png");
+        names.forget(SERVER, "second.png");
+        assert_eq!(read(&mut names), "first.png");
+    }
 
     fn store(filename: &str) -> Value {
         json!({ "action": "storeMediaFile", "version": 6, "params": { "filename": filename, "data": "AAAA", "deleteExisting": false } })

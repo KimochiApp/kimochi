@@ -670,3 +670,21 @@ test('brackets at the ends of a full-width line are left as they are', () => {
   ])
   assert.equal(fit(run, false, em).squeeze, undefined)
 })
+
+test('alternating word and character layouts keep exact breaks across reused pitch tables', () => {
+  const measure = (text) => text.length
+  measure.style = { spaces: true, pieces: (text) => text.match(/\S+\s*/g) }
+  const lines = [180, 205, 192, 153].map((width, i) => ({ width, height: 20, x: 0, y: i * 40 }))
+  const words = 'AAA b ccccc dd eeeeee f g hh ijkl m no p q r s tttt'
+  const japanese = '「今日は本当にいい天気ですね。明日も一緒に公園に遊びに行きましょう！」'
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(
+      distribute(words, lines, false, measure).map((r) => r.text),
+      ['AAA b ccccc ', 'dd eeeeee f g ', 'hh ijkl m no p ', 'q r s tttt']
+    )
+    assert.deepEqual(
+      distribute(japanese, lines, false).map((r) => r.text),
+      ['「今日は本当にいい', '天気ですね。明日も一', '緒に公園に遊びに行', 'きましょう！」']
+    )
+  }
+})

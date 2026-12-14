@@ -292,30 +292,47 @@ pub fn summarize(os: Os, browsers: Vec<ManifestReport>) -> HostStatus {
     HostStatus { os: os.id(), installed: method.is_some(), method, browsers, kimochi_outdated }
 }
 
-/// The default value of a `reg query <key> /ve` answer. The value's label is localised
-/// ("(Default)", "(既定)"), so the line is found by its type instead.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn parse_reg_default(output: &str) -> Option<String> {
-    output.lines().find_map(|line| {
-        let (_, rest) = line.split_once("REG_EXPAND_SZ").or_else(|| line.split_once("REG_SZ"))?;
-        let value = rest.trim();
-        (!value.is_empty()).then(|| value.to_string())
-    })
+#[cfg(any(windows, test))]
+fn registry_path(data: &[u16]) -> Option<String> {
+    let end = data.iter().position(|&c| c == 0).unwrap_or(data.len());
+    let text = String::from_utf16(&data[..end]).ok()?.trim().to_owned();
+    (!text.is_empty()).then_some(text)
 }
 
+/// Reads the `(Default)` string value of `HKEY_CURRENT_USER\<key>` directly via Win32
+/// `RegGetValueW`, avoiding spawning `reg.exe` subprocesses on every setup poll.
 #[cfg(windows)]
 fn query_registry(key: &str) -> Option<String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let output = std::process::Command::new("reg")
-        .args(["query", &format!(r"HKCU\{key}"), "/ve"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    };
+    let subkey = HSTRING::from(key);
+    let mut size = 0u32;
+    // Read the unnamed value literally, including any environment variable
+    // references in REG_EXPAND_SZ, as reg query /ve did.
+    let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, &subkey, PCWSTR::null(), flags, None, None, Some(&mut size)) }
+        .ok()
         .ok()?;
-    if !output.status.success() {
+    if size == 0 {
         return None;
     }
-    parse_reg_default(&String::from_utf8_lossy(&output.stdout))
+    let mut data = vec![0u16; (size as usize).div_ceil(2)];
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &subkey,
+            PCWSTR::null(),
+            flags,
+            None,
+            Some(data.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    }
+    .ok()
+    .ok()?;
+    registry_path(data.get(..size as usize / 2)?)
 }
 
 #[cfg(not(windows))]
@@ -685,15 +702,12 @@ mod tests {
     }
 
     #[test]
-    fn parses_reg_query_output() {
-        let english = "\r\nHKEY_CURRENT_USER\\Software\\Google\\Chrome\\NativeMessagingHosts\\yomitan_api\r\n    (Default)    REG_SZ    C:\\Users\\u\\yomitan-api\\yomitan_api.json\r\n\r\n";
-        assert_eq!(parse_reg_default(english).as_deref(), Some(r"C:\Users\u\yomitan-api\yomitan_api.json"));
-        let japanese = "\nHKEY_CURRENT_USER\\Software\\Mozilla\\NativeMessagingHosts\\yomitan_api\n    (既定)    REG_EXPAND_SZ    C:\\Program Files\\x\\yomitan_api.json\n";
-        assert_eq!(parse_reg_default(japanese).as_deref(), Some(r"C:\Program Files\x\yomitan_api.json"));
-        let unset =
-            "\nHKEY_CURRENT_USER\\Software\\Vivaldi\\NativeMessagingHosts\\yomitan_api\n    (Default)    REG_SZ    \n";
-        assert_eq!(parse_reg_default(unset), None);
-        assert_eq!(parse_reg_default(""), None);
+    fn registry_paths_keep_unicode_and_literal_environment_references() {
+        let path = r"%USERPROFILE%\辞書\yomitan_api.json";
+        let data: Vec<u16> = format!(" {path} \0unused").encode_utf16().collect();
+        assert_eq!(registry_path(&data).as_deref(), Some(path));
+        assert_eq!(registry_path(&[0]), None);
+        assert_eq!(registry_path(&[0xd800]), None);
     }
 
     #[test]

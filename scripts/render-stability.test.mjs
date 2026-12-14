@@ -7,6 +7,9 @@ function element(tag = 'div') {
   const e = {
     tag,
     children: [],
+    get parentNode() {
+      return this.parent
+    },
     style: {
       setProperty(k, v) {
         this[k] = v
@@ -17,8 +20,11 @@ function element(tag = 'div') {
     textContent: '',
     listeners: {},
     classList: { add() {} },
-    addEventListener(k, f) {
+    addEventListener(k, f, options) {
       this.listeners[k] = f
+      options?.signal?.addEventListener('abort', () => {
+        delete this.listeners[k]
+      })
     },
     append(...nodes) {
       for (const n of nodes) {
@@ -68,7 +74,7 @@ globalThis.document = {
   createTextNode: (text) => ({ ...element('text'), textContent: text })
 }
 globalThis.requestAnimationFrame = () => 1
-const { TextOverlayRenderer } = await load('render.js')
+const { TextOverlayRenderer, continuations } = await load('render.js')
 const { normalizeOcrResult } = await load('ocr-result.ts')
 const word = (text, x) => ({
   description: text,
@@ -190,7 +196,7 @@ test('removing a preceding word preserves the remaining node and reindexes its i
 test('a box fades in once: after that, being moved never replays it, and a render does not cut it short', () => {
   const host = element(),
     r = new TextOverlayRenderer(host)
-  const faded = (box) => box.listeners.animationend({ target: box, animationName: 'ocr-appear' })
+  const faded = (box) => host.listeners.animationend({ currentTarget: host, target: box, animationName: 'ocr-appear' })
   r.render(view([word('猫', 60), word('犬', 120)]))
   const [cat, dog] = host.children
   // Drawn again straight away (Auto OCR redraws several times a second): still fading in, so the
@@ -211,7 +217,11 @@ test('a box fades in once: after that, being moved never replays it, and a rende
   assert.ok('settled' in cat.dataset && 'settled' in dog.dataset)
   // Another animation ending inside the box says nothing about its own.
   r.render(view([word('i', 0), word('猫', 60), word('犬', 120)]))
-  host.children[0].listeners.animationend({ target: {}, animationName: 'ocr-appear' })
+  host.listeners.animationend({
+    currentTarget: host,
+    target: host.children[0].children[0],
+    animationName: 'ocr-appear'
+  })
   assert.ok(!('settled' in host.children[0].dataset))
   r.clear()
 })
@@ -400,5 +410,141 @@ test("a group's lines are one inline flow, so a lookup's sentence and words run 
     assert.equal(run.style.height, undefined)
     assert.ok(run.style.left && run.style.top && run.style.fontSize)
   }
+  renderer.destroy()
+})
+
+test('continuations preserve input order on ties and include tall noncandidate blockers', () => {
+  const block = (x, y) => ({ x, y, width: 8, height: 20, granularity: 'block' })
+  const boxes = [block(20, 0), block(36, 26), block(4, 26)]
+  assert.deepEqual(continuations(boxes), [1, -1, -1])
+  const blocker = { ...block(20, -100), height: 130, bubble: true }
+  assert.deepEqual(continuations([...boxes, blocker]), [-1, -1, -1, -1])
+  const vertical = boxes.map((b) => ({
+    ...b,
+    orientation: 'vertical',
+    x: -b.y - b.height,
+    y: b.x,
+    width: b.height,
+    height: b.width
+  }))
+  assert.deepEqual(continuations(vertical), [1, -1, -1])
+})
+
+test('delegated interaction follows a moved word and ignores enters on its glyphs', (t) => {
+  const host = element()
+  let activity = 0,
+    lookups = 0,
+    escapes = 0
+  const r = new TextOverlayRenderer(host, { onActivity: () => activity++, onLookupStart: () => lookups++ })
+  const before = [globalThis.KeyboardEvent, globalThis.MouseEvent, document.dispatchEvent]
+  t.after(() => {
+    ;[globalThis.KeyboardEvent, globalThis.MouseEvent, document.dispatchEvent] = before
+  })
+  globalThis.KeyboardEvent = globalThis.MouseEvent = class {
+    constructor(type, options) {
+      this.type = type
+      Object.assign(this, options)
+    }
+  }
+  document.dispatchEvent = (e) => {
+    assert.equal(e.key, 'Escape')
+    escapes++
+  }
+  r.render(view([word('犬', 0), word('猫', 60)]))
+  const cat = host.children[1]
+  r.render(view([word('猫', 60)]))
+  assert.equal(host.children[0], cat)
+  const glyph = r.words[0].current
+  glyph.closest = () => cat
+  cat.dispatchEvent = (e) => {
+    assert.equal(e.type, 'mousedown')
+    assert.equal(e.clientX, 62)
+  }
+  host.listeners.mouseenter({ target: glyph })
+  assert.equal(escapes, 0)
+  host.listeners.mouseenter({ target: cat })
+  host.listeners.mousemove({ target: glyph })
+  const click = { target: glyph, clientX: 62, clientY: 10, preventDefault() {}, stopPropagation() {} }
+  host.listeners.click(click)
+  assert.equal(r.lastLookupIndex, 0)
+  host.listeners.click(click)
+  assert.equal(r.lastLookupIndex, null)
+  assert.equal(activity, 4)
+  assert.equal(lookups, 1)
+  assert.equal(escapes, 2)
+  r.destroy()
+  assert.deepEqual(host.listeners, {})
+})
+
+test('equal words keep their exact nodes when the two nudge windows overlap', () => {
+  const host = element()
+  const renderer = new TextOverlayRenderer(host)
+  renderer.render(view([word('同', 10), word('同', 12)]))
+  const [left, right] = host.children
+  renderer.render(view([word('同', 12), word('同', 10)]))
+  assert.equal(host.children[0], right)
+  assert.equal(host.children[1], left)
+  renderer.destroy()
+})
+
+test('plain words can share a detached style template without sharing text or interaction state', (t) => {
+  let clones = 0
+  function clonable(tag) {
+    const node = element(tag)
+    Object.defineProperties(node, {
+      firstElementChild: { get: () => node.children[0] },
+      lastElementChild: { get: () => node.children.at(-1) }
+    })
+    node.cloneNode = (deep) => {
+      if (tag === 'div') clones++
+      const copy = clonable(tag)
+      copy.className = node.className
+      copy.textContent = node.textContent
+      Object.assign(copy.style, node.style)
+      Object.assign(copy.dataset, node.dataset)
+      if (deep) for (const child of node.children) copy.append(child.cloneNode(true))
+      return copy
+    }
+    return node
+  }
+  t.mock.method(document, 'createElement', clonable)
+  const renderer = new TextOverlayRenderer(element())
+  renderer.render(view([word('猫', 0), word('犬', 60), word('鳥', 120)]))
+  assert.equal(clones, 2)
+  const [cat, dog, bird] = renderer.words
+  assert.equal(dog.element.style.left, '60px')
+  assert.equal(dog.current.textContent, '犬')
+  assert.equal(dog.lookahead.textContent, '鳥')
+  assert.equal(bird.lookahead.textContent, '')
+  assert.equal(cat.current.textContent, '猫')
+  assert.equal(dog.element.ocrIndex, 1)
+  assert.notEqual(cat.element.renderKey, dog.element.renderKey)
+  renderer.setPointer(65, 10)
+  renderer.flushPointer()
+  assert.ok('lit' in dog.element.dataset)
+  assert.ok(!('lit' in cat.element.dataset))
+  renderer.destroy()
+})
+
+test('cached hit targets follow selection growth and restore consumed words on clear', (t) => {
+  const renderer = new TextOverlayRenderer(element())
+  const origin = { x: 10, y: 0 }
+  renderer.render(view([word('日', 0), word('本', 60)]))
+  const normal = renderer.hitRects(origin)
+  assert.equal(normal.length, 2)
+  const previous = globalThis.getComputedStyle
+  t.after(() => {
+    globalThis.getComputedStyle = previous
+  })
+  globalThis.getComputedStyle = () => ({ opacity: '1', visibility: 'visible', display: 'flex' })
+  renderer.words[0].element.getBoundingClientRect = () => ({ x: 0, y: 0, width: 90, height: 20 })
+  renderer.extension = { index: 0, text: '本' }
+  renderer.consumedIndices.add(1)
+  renderer.applySelectionMarks()
+  assert.deepEqual(renderer.cachedHitRects(origin), [{ ...normal[0], width: 90 }])
+  renderer.extension = null
+  renderer.consumedIndices.clear()
+  renderer.applySelectionMarks()
+  assert.deepEqual(renderer.cachedHitRects(origin), normal)
   renderer.destroy()
 })

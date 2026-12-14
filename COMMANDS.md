@@ -266,9 +266,10 @@ rather than showing the previous session's selection.
 
 | Command | Signature |
 | --- | --- |
-| `source_catalog` | `() -> [{id, kind, name, app, bounds, on_screen, icon?}]` |
+| `source_catalog` | `({quiet?: boolean}?) -> [{id, kind, name?, app?, bounds?, on_screen?, icon?}]` |
 | `source_icon` | `({appName}) -> {icon: string|null}` |
 | `source_thumbnail` | `({sourceId}) -> {url}` |
+| `source_live_thumbnail` | `({sourceId, lastToken?: string}) -> {url, width, height, token} or {unchanged: true, token} or {url: null}` |
 | `source_preview` | `({sourceId}) -> {url, width, height}` |
 | `commit_source` | `({sourceId, crop}) -> {sourceId, crop, key}` |
 | `commit_anki_crop` | `({sourceId, crop: Crop\|null}) -> {sourceId, crop, key}` |
@@ -304,9 +305,16 @@ capture-core's `macos:window:{id}:{pid}` rather than on an application name. Sel
 the picker or the overlay would capture our own interface and feed OCR its own output.
 
 `source_catalog` reads display/window-server metadata only; its `icon` field is null.
-It excludes Kimochi, offscreen/minimized windows, nonzero window layers, empty titles,
+With `quiet: true`, auto-hook receives only `id` and `kind` in picker order. The poll writes
+no evidence or view log.
+The catalog excludes Kimochi, minimized windows, nonzero window layers, empty titles,
 and surfaces smaller than 80 × 60 desktop points. Capture still resolves a fresh
 ScreenCaptureKit source by ID. Icons and thumbnails never block the catalog.
+
+`source_live_thumbnail` returns the sidebar’s PNG data URL and an opaque token. Pass the
+last token only while the caller retains that image. Matching pixels and dimensions let
+the reply omit the image. Omit the token on mount or after losing the image. Gaming Mode
+can return `{url: null}` while the sidebar is hidden.
 
 `source_icon` is best-effort, requested lazily for visible cards and resolved in-process by matching the owning application against
 `NSRunningApplication` localized names and encoding its closest icon representation to
@@ -374,9 +382,9 @@ choosing that source again brings its region back.
 | `accessibility_status` | `() -> bool \| null` — macOS Accessibility, read-only, never prompts; `null` where the platform has no such permission |
 | `request_accessibility` | `() -> bool` — shows the system's Accessibility prompt and opens its Privacy & Security pane; whether it is granted now |
 | `source_window_state` | `() -> {sourceId, bounds, onScreen, fullscreen, settling, display} \| null` — the tracked window's last `source-bounds`, for a page opened after it |
-| `capture_frame` | `({request, observe?, observerMode?, observerEngine?, readIfStill?}) -> {id, info, url, observation, observerSkipped, …}` — with `observe`, the watcher reads the frame (with `readIfStill`, only if the frame's `contentFingerprint` equals it; otherwise the read is skipped and `observerSkipped` is true, which Auto OCR uses to wait for text to stop moving before a slow watcher reads it): `observerMode: 'image'` hashes it instead, and `observerEngine` (`'ppocr'`, `'meikiocr'`, `'livetext'` / `'oneocr'` on their OS, and `'vocr'` / `'screenai'` when they are the reader; default Live Text on macOS, MeikiOCR elsewhere) names the engine, chosen by `ui/watcher.ts`; one that cannot read the `language` (or the default, when it cannot) is replaced by the first of the OS's engine, PaddleOCR and Screen AI that can (`text_observer::engine_for`). The watcher's read is waited for 1.5 s, or as long as its last read took and a quarter more, up to 6 s: a slow engine on a large frame (a full-screen game on a slow CPU) is still heard on a screen that never repeats a frame. A capture already running rejects with `busy:`; a scan the reader asked for (`performScan`) waits for it, up to 10 s, rather than being skipped |
+| `capture_frame` | `({request, observe?, observerMode?, observerEngine?, readIfStill?, pin?, releasePrev?}) -> {id, info, url, observation, observerSkipped, pinned, releasedPrev, …}` — with `observe`, the watcher reads the frame (with `readIfStill`, only if the frame's `contentFingerprint` equals it; otherwise the read is skipped and `observerSkipped` is true, which Auto OCR uses to wait for text to stop moving before a slow watcher reads it): `observerMode: 'image'` hashes it instead, and `observerEngine` (`'ppocr'`, `'meikiocr'`, `'livetext'` / `'oneocr'` on their OS, and `'vocr'` / `'screenai'` when they are the reader; default Live Text on macOS, MeikiOCR elsewhere) names the engine, chosen by `ui/watcher.ts`; one that cannot read the `language` (or the default, when it cannot) is replaced by the first of the OS's engine, PaddleOCR and Screen AI that can (`text_observer::engine_for`). With `pin: true`, atomically pins the captured frame for the calling webview under the same lock (`pinned` reports success); with `releasePrev`, atomically releases a prior candidate pin first (`releasedPrev` is true), collapsing capture + pin + release into one IPC. The watcher's read is waited for 1.5 s, or as long as its last read took and a quarter more, up to 6 s: a slow engine on a large frame (a full-screen game on a slow CPU) is still heard on a screen that never repeats a frame. A capture already running rejects with `busy:`; a scan the reader asked for (`performScan`) waits for it, up to 10 s, rather than being skipped |
 | `capture_restore_source` | `() -> {restored, picked?, source?, …}` — Linux portal: gives the reader back the session Quick Shot borrowed to share a screen (`capture_pick_source` with `{fresh: true, borrow: true}`), from its restore token, without the dialog; the screen is kept for the next Quick Shot (`capture.quickShotRestoreToken`). `{restored: false}` when nothing was borrowed |
-| `retain_frame` | `({id, retain}) -> bool` — pins a captured frame (`retain: true`) so Auto OCR can still recognise it after newer captures replace the latest, or gives one pin back; false when the frame is gone (or, giving back, when this page held no pin on it). At most 8 frames are pinned; a full store refuses a new pin rather than revoke one. Pins belong to the page that took them: when it loads afresh (a reload) or its window closes, every pin it held is given back (`frame-pins-released` on stderr), since nothing on it will release them |
+| `retain_frame` | `({id, retain, releaseId?}) -> bool` — pins a captured frame (`retain: true`) so Auto OCR can still recognise it after newer captures replace the latest, or gives one pin back (optionally releasing `releaseId` atomically first); false when the frame is gone (or, giving back, when this page held no pin on it). At most 8 frames are pinned; a full store refuses a new pin rather than revoke one. Pins belong to the page that took them: when it loads afresh (a reload) or its window closes, every pin it held is given back (`frame-pins-released` on stderr), since nothing on it will release them |
 | `ocr_frame` | `({id, engine?}) -> {id, info, ocr}` — pure; `engine` is a native `ocrMode` (`'googlelens'`, `'cloud'` when omitted, `'meikiocr'`, `'mangaocr'`, `'ppocr'`, `'screenai'`, `'vocr'`, and `'livetext'` / `'oneocr'` on their OS); an engine that cannot read the `language` setting is refused with `invalid: the <engine> OCR engine cannot read this language (<code>)…` |
 | `scan_state` | `({scanning?, status?, scan?, publish?}) -> {revision, published}` |
 | `scan` | `({request, ocr}) -> {id, info, ocr}` |
@@ -1274,6 +1282,7 @@ and `server.forced` turns false.
 | `account_open_web` | `({key?}) -> ()` — opens `<server>/account` for that Kimochi account (default: the active one, else the server in use); refused for a local account |
 | `account_set_server` | `({mode: 'cloud' \| 'local'}) -> AccountStatus` — **debug builds only** (an `invalid:` error in release; choosing the other server than `KIMOCHI_SERVER`'s releases its pin): the server new sign-ins go to (`accountLinkServer`, a machine setting); with no account active it is also `serverSettings.mode` (emitting `settings:changed`). Cancels a sign-in in progress, then emits `account-changed` and `platform-capabilities` |
 | `profile_current` | `() -> {key: string \| null, root: string}` — the profile in use; `root` is `""` for Local or `profiles/<key>` |
+| `boot_log_bundle` | `() -> ArrayBuffer` — Log window only. Reads the current profile on demand. A UTF-8 JSON header `{profileRoot, activeSessionId, lengths}` and LF precede the concatenated bytes of sessions.json, active lines.json, active notebook.json, presets.json and stats.json. Each length is in bytes or null for an absent file. On error or first run the Log uses its individual file reads and migration path. |
 | `cloud_translate` | `({text}) -> string` — `POST /api/v1/translate` from the `language` setting to EN-US (`sourceLang` is `JA` for Japanese, else the app's own code, which the server maps), account only |
 
 ```ts

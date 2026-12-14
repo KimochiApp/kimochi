@@ -48,10 +48,17 @@ pub async fn deepl_translate(
         return Err("nothing to translate".into());
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| format!("client build failed: {e}"))?;
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = match CLIENT.get() {
+        Some(client) => client,
+        None => {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .build()
+                .map_err(|e| format!("client build failed: {e}"))?;
+            CLIENT.get_or_init(|| client)
+        }
+    };
 
     let url = format!("{}/v2/translate", host_for(key));
     let resp = client

@@ -4,6 +4,7 @@
 // of macro expansion `serde_json::json!` takes for it.
 #![recursion_limit = "256"]
 mod boot;
+mod boot_log;
 mod browser_bridge;
 mod cli;
 mod evidence;
@@ -49,6 +50,7 @@ mod manga_ocr;
 mod meiki_ocr;
 mod model_store;
 mod mouse_buttons;
+mod ocr_resize;
 mod ocr_result;
 #[cfg(target_os = "windows")]
 #[path = "platform/windows/oneocr.rs"]
@@ -562,7 +564,8 @@ fn current_crop(service: &Service) -> Option<Crop> {
 
 // ---------------------------------------------------------------- view state
 
-#[tauri::command]
+// Dispatch IPC on Tauri's worker pool while keeping direct Rust callers synchronous.
+#[tauri::command(async)]
 fn report(app: tauri::AppHandle, state: State<Shared>, mut value: Value) {
     boot::complete(&mut value);
     record(&app, &state, value);
@@ -598,7 +601,7 @@ const EVIDENCE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// does not parse is set aside and its previous good copy loaded; it is never answered with `{}`
 /// (`chrome_storage`).
 #[tauri::command]
-fn storage_load(app: tauri::AppHandle, state: State<Shared>, extension: Option<String>) -> Reply<Value> {
+async fn storage_load(app: tauri::AppHandle, state: State<'_, Shared>, extension: Option<String>) -> Reply<Value> {
     let file = extensions::storage_file(extension.as_deref())?;
     let dir = data_dir(&app)?;
     // A dev build with a store of its own starts from the installed app's settings once; what
@@ -664,27 +667,96 @@ const EXTENSION_HOST_WINDOWS: &[&str] = &[OVERLAY, panels::MAIN, "dictionary", P
 /// The overlay calls this with `repair` from its startup mirror check, which reloads into the
 /// effective engine (possibly none) whatever the setting says.
 #[tauri::command]
-fn dictionary_engine_apply(app: tauri::AppHandle, state: State<Shared>, repair: Option<bool>) -> Reply<()> {
-    let selected = extensions::selected_engine(&state.settings);
-    // `none` is the Yomitan API, which has no files to be missing.
-    if !repair.unwrap_or(false) && selected != extensions::NONE && !extension_store::is_ready(&selected) {
-        return Err(format!("invalid: {selected} is not downloaded"));
-    }
-    reload_engine_windows(&app, &state, &extensions::dictionary_engine(&state.settings))
+async fn dictionary_engine_apply(app: tauri::AppHandle, repair: Option<bool>) -> Reply<()> {
+    panels::on_main_turn(&app, move |app, turn| {
+        let state = app.state::<Shared>();
+        let selected = extensions::selected_engine(&state.settings);
+        // `none` is the Yomitan API, which has no files to be missing.
+        if !repair.unwrap_or(false) && selected != extensions::NONE && !extension_store::is_ready(&selected) {
+            return Err(format!("invalid: {selected} is not downloaded"));
+        }
+        reload_engine_windows(turn, app, &state, &extensions::dictionary_engine(&state.settings))
+    })
+    .await
 }
 
 /// The engine the windows were last built or reloaded for, so a download finishing (or one
 /// being removed) that changes the effective engine moves them once, and only then.
 static APPLIED_ENGINE: Mutex<Option<String>> = Mutex::new(None);
 
-/// Reloads the extension-hosting windows into `engine` (see `dictionary_engine_apply`).
-fn reload_engine_windows(app: &tauri::AppHandle, state: &Shared, engine: &str) -> Reply<()> {
-    *APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()) = Some(engine.to_string());
+fn needs_popup_host(engine: &str, exists: bool) -> bool {
+    !exists && extension_store::APP_ORIGIN_ENGINES.contains(&engine)
+}
+
+/// Builds the hidden `popup-host` WebView window when a Yomitan-hosted engine needs it.
+/// Takes `&panels::MainTurn` so window creation never runs inside a synchronous command or event
+/// callback (preventing WebView2 deadlocks on Windows). Returns `Ok(true)` if newly built,
+/// `Ok(false)` if it already existed.
+fn ensure_popup_host(
+    _turn: &panels::MainTurn,
+    app: &tauri::AppHandle,
+    service: &Shared,
+    engine: &str,
+) -> std::result::Result<bool, Box<dyn std::error::Error>> {
+    if !needs_popup_host(engine, app.get_webview_window(POPUP_HOST).is_some()) {
+        return Ok(false);
+    }
+    let store = &service.settings;
+    let script = |asset| extensions::init_script(app, POPUP_HOST, asset).map_err(std::io::Error::other);
+    let shim = script("/spike/panel-shim.js")?.unwrap_or_default();
+    let ext_host = script(extensions::EXT_HOST)?;
+    let window_builder =
+        tauri::WebviewWindowBuilder::new(app, POPUP_HOST, tauri::WebviewUrl::App("ui/popup-host.html".into()))
+            .title("Dictionary")
+            // Hidden between pop-ups, and the Log's Yomitan frontend calls into it all the while
+            // (`popupFactoryHide`, `…ShowContent`) over a cross-frame port that gives up after 3 s
+            // without an acknowledgement. WebKit's default suspends a hidden view (macOS 14+), so
+            // after a pause every call timed out and Log lookups stopped (#97).
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+            .decorations(false)
+            .transparent(true)
+            .accept_first_mouse(true)
+            .resizable(false)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .visible(false)
+            .inner_size(400., 250.)
+            .initialization_script_for_all_frames(platform::platform_prelude())
+            .initialization_script_for_all_frames(panels::label_prelude(POPUP_HOST, engine) + &shim);
+    let window_builder = match ext_host {
+        Some(script) => window_builder.initialization_script_for_all_frames(script),
+        None => window_builder,
+    };
+    #[cfg(target_os = "linux")]
+    let window_builder = window_builder.focusable(platform::wayland_overlay_unavailable());
+    let window = window_builder.build()?;
+    boot::mark("popup-host-built");
+    let _ = window.set_content_protected(settings::exclude_from_capture(store));
+    // The dictionary is hovered and clicked while the reader stays in their
+    // game; a panel is what lets it be used without activating this app.
+    make_panel(app, service, &window);
+    Ok(true)
+}
+
+/// Create the host before reloading its clients. On a later switch keep the window
+/// and reload it as before, so no destroy/recreate race can lose the Log's frame band.
+fn reload_engine_windows(turn: &panels::MainTurn, app: &tauri::AppHandle, state: &Shared, engine: &str) -> Reply<()> {
+    let previous = extension_store::app_origin_engine();
     extension_store::set_app_origin_engine(engine);
+    let created = ensure_popup_host(turn, app, state, engine).map_err(|error| {
+        extension_store::set_app_origin_engine(previous);
+        format!("native: could not build popup host: {error}")
+    })?;
+    *APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()) = Some(engine.to_string());
     let engine = engine.to_string();
     let mut reloaded = Vec::new();
     let mut failed = Vec::new();
     for label in EXTENSION_HOST_WINDOWS {
+        if *label == POPUP_HOST && created {
+            continue;
+        }
         let Some(window) = app.get_webview_window(label) else {
             continue;
         };
@@ -773,18 +845,22 @@ pub(crate) fn follow_dictionary_setting(app: &tauri::AppHandle) {
 /// host. A download the user started from Settings or onboarding for a different engine changes
 /// nothing here: those pages save the choice and apply it themselves once it is ready.
 fn follow_effective_engine(app: &tauri::AppHandle) {
-    let Some(state) = app.try_state::<Shared>() else { return };
-    let engine = extensions::dictionary_engine(&state.settings);
-    let applied = APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    if applied.as_deref() == Some(engine.as_str()) {
-        return;
-    }
-    if let Some(overlay) = app.get_webview_window(OVERLAY) {
-        let key = serde_json::to_string(&engine).unwrap_or_default();
-        let _ = overlay.eval(format!("try{{localStorage.setItem('kimochi.dictionaryEngine',{key})}}catch(e){{}}"));
-    }
-    record(app, &state, json!({ "check": "dictionary-engine-follow", "from": applied, "engine": engine }));
-    let _ = reload_engine_windows(app, &state, &engine);
+    panels::later(app, |app, turn| {
+        let Some(state) = app.try_state::<Shared>() else { return };
+        let engine = extensions::dictionary_engine(&state.settings);
+        let applied = APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if applied.as_deref() == Some(engine.as_str()) {
+            return;
+        }
+        if let Some(overlay) = app.get_webview_window(OVERLAY) {
+            let key = serde_json::to_string(&engine).unwrap_or_default();
+            let _ = overlay.eval(format!("try{{localStorage.setItem('kimochi.dictionaryEngine',{key})}}catch(e){{}}"));
+        }
+        record(app, &state, json!({ "check": "dictionary-engine-follow", "from": applied, "engine": engine }));
+        if let Err(error) = reload_engine_windows(turn, app, &state, &engine) {
+            record(app, &state, json!({"check":"dictionary-engine-reload-failed", "engine":engine, "error":error}));
+        }
+    });
 }
 
 /// A background update finished and the engine now serves its new release: when the windows run
@@ -792,17 +868,22 @@ fn follow_effective_engine(app: &tauri::AppHandle) {
 /// origin's storage, which the reload keeps). Until then they ran the earlier release throughout,
 /// so no window ever mixes the two.
 fn follow_engine_update(app: &tauri::AppHandle, id: &str) {
-    let Some(state) = app.try_state::<Shared>() else { return };
-    let engine = extensions::dictionary_engine(&state.settings);
-    let applied = APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    record(
-        app,
-        &state,
-        json!({ "check": "dictionary-engine-updated", "engine": id, "effective": engine, "applied": applied }),
-    );
-    if engine == id && applied.as_deref() == Some(id) {
-        let _ = reload_engine_windows(app, &state, &engine);
-    }
+    let id = id.to_owned();
+    panels::later(app, move |app, turn| {
+        let Some(state) = app.try_state::<Shared>() else { return };
+        let engine = extensions::dictionary_engine(&state.settings);
+        let applied = APPLIED_ENGINE.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        record(
+            app,
+            &state,
+            json!({ "check": "dictionary-engine-updated", "engine": id, "effective": engine, "applied": applied }),
+        );
+        if engine == id && applied.as_deref() == Some(id.as_str()) {
+            if let Err(error) = reload_engine_windows(turn, app, &state, &engine) {
+                record(app, &state, json!({"check":"dictionary-engine-reload-failed", "engine":engine, "error":error}));
+            }
+        }
+    });
 }
 
 /// The dictionary engine as the windows should run it: `selected` (the setting's host engine),
@@ -1750,10 +1831,10 @@ fn ext_relay_ws_info() -> Reply<relay_ws::WsRelayInfo> {
 
 /// A JSON body stays serialized across native; only the receiving JS context decodes it.
 #[tauri::command]
-fn ext_relay_bytes(
+async fn ext_relay_bytes(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
-    state: State<Shared>,
+    state: State<'_, Shared>,
     request: tauri::ipc::Request<'_>,
 ) -> Reply<()> {
     let target = request
@@ -1769,7 +1850,7 @@ fn ext_relay_bytes(
     let channel = state.relay_channels.lock().unwrap().get(&target).cloned();
     let Some(channel) = channel else {
         let payload = serde_json::from_slice(bytes).map_err(|e| format!("invalid: {e}"))?;
-        return ext_relay(app, window, state, Some(target), payload);
+        return ext_relay(app, window, state, Some(target), payload).await;
     };
     let seq = {
         let mut counters = state.relay_seq.lock().unwrap();
@@ -1796,10 +1877,10 @@ fn relay_envelope(from: &str, to: &str, seq: u64, bytes: &[u8]) -> Reply<String>
 }
 
 #[tauri::command]
-fn ext_relay(
+async fn ext_relay(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
-    state: State<Shared>,
+    state: State<'_, Shared>,
     target: Option<String>,
     payload: Value,
 ) -> Reply<()> {
@@ -1836,7 +1917,12 @@ fn ext_relay(
 // ---------------------------------------------------------------- source picker
 
 #[tauri::command]
-async fn source_catalog(app: tauri::AppHandle, state: State<'_, Shared>) -> Reply<Vec<Value>> {
+async fn source_catalog(app: tauri::AppHandle, state: State<'_, Shared>, quiet: Option<bool>) -> Reply<Vec<Value>> {
+    if quiet.unwrap_or(false) {
+        return tauri::async_runtime::spawn_blocking(|| sources::catalog_entries(true))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     let started = Instant::now();
     let result = tauri::async_runtime::spawn_blocking(sources::catalog).await.map_err(|e| e.to_string())??;
     report(
@@ -1919,9 +2005,13 @@ async fn layer_outputs(operation: String, rect: Option<Rect>) -> Reply<Value> {
 
 /// The chosen source's current pixels for the sidebar's live preview. See `sources::live_thumbnail`.
 #[tauri::command]
-async fn source_live_thumbnail(state: State<'_, Shared>, source_id: String) -> Reply<Value> {
+async fn source_live_thumbnail(
+    state: State<'_, Shared>,
+    source_id: String,
+    last_token: Option<String>,
+) -> Reply<Value> {
     let service = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || sources::live_thumbnail(&service, &source_id))
+    tauri::async_runtime::spawn_blocking(move || sources::live_thumbnail(&service, &source_id, last_token.as_deref()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2194,21 +2284,26 @@ fn blank_own_windows(app: &tauri::AppHandle, source_id: &str, frame: &mut kimoch
     cover::blank_own_windows(&mut frame.pixels, width, height, &bounds, full, crop, &own);
 }
 
+#[allow(clippy::too_many_arguments)] // Preserve the existing flat IPC arguments.
 #[tauri::command]
 async fn capture_frame(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     state: State<'_, Shared>,
     request: CaptureRequest,
     observe: Option<bool>,
     observer_mode: Option<String>,
     observer_engine: Option<String>,
     read_if_still: Option<String>,
+    pin: Option<bool>,
+    release_prev: Option<u64>,
 ) -> Reply<Value> {
     if state.scanning.swap(true, Ordering::SeqCst) {
         return Err("busy: a capture is already running; retry shortly".into());
     }
     let _guard = ScanGuard(state.inner().clone());
     let service = state.inner().clone();
+    let owner = webview.label().to_string();
     tauri::async_runtime::spawn_blocking(move || {
         let mut backend = service.backend.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // When the frame was taken: sentence audio dates a line's first appearance by it.
@@ -2326,7 +2421,16 @@ async fn capture_frame(
         }
         .or(own_scan);
         // One id space shared with `scan`, so `ocr_frame` can pick this exact frame up.
-        let id = service.images.lock().unwrap().put_latest(image.with_observed(observed));
+        // When Auto OCR asks to `pin` the new frame and/or `release_prev`, apply both under the
+        // same lock so capturing, pinning and releasing the prior candidate cost one IPC instead
+        // of three.
+        let (id, pinned, released_prev) = {
+            let mut images = service.images.lock().unwrap();
+            let id = images.put_latest(image.with_observed(observed));
+            let released_prev = release_prev.is_some_and(|prev| images.release_candidate(prev, &owner));
+            let pinned = pin.unwrap_or(false) && images.pin_candidate(id, &owner);
+            (id, pinned, released_prev)
+        };
         if std::env::var_os("KIMOCHI_CAPTURE_AUDIT").is_some() {
             record(
                 &app,
@@ -2351,6 +2455,8 @@ async fn capture_frame(
             "observerUnsupported": observer_unsupported,
             "observerBusy": observer_busy,
             "observerSkipped": observer_skipped,
+            "pinned": pinned,
+            "releasedPrev": released_prev,
         }))
     })
     .await
@@ -2431,9 +2537,18 @@ fn capture_preview(app: tauri::AppHandle, state: State<'_, Shared>) -> Reply<Val
 /// afresh or its window goes (`release_frame_pins`): a page that reloads mid-scan never
 /// releases what it pinned.
 #[tauri::command]
-async fn retain_frame(webview: tauri::Webview, state: State<'_, Shared>, id: u64, retain: bool) -> Reply<bool> {
+async fn retain_frame(
+    webview: tauri::Webview,
+    state: State<'_, Shared>,
+    id: u64,
+    retain: bool,
+    release_id: Option<u64>,
+) -> Reply<bool> {
     let mut images = state.images.lock().map_err(|_| "busy: the image store is poisoned".to_string())?;
     let owner = webview.label();
+    if let Some(prev) = release_id {
+        images.release_candidate(prev, owner);
+    }
     Ok(if retain { images.pin_candidate(id, owner) } else { images.release_candidate(id, owner) })
 }
 
@@ -2594,16 +2709,20 @@ async fn ocr_frame(app: tauri::AppHandle, state: State<'_, Shared>, id: u64, eng
             image.clone()
         };
         // Encoding is outside the frame-store lock so observations can continue. Engines that
-        // read the pixels themselves don't wait for it: their copy of the frame for diagnostics
+        // read the pixels themselves don't wait for it: in verbose mode their diagnostic frame
         // (`last-ocr-frame.png`) is encoded and written beside the scan.
         // Auto OCR's watcher already read these exact pixels with this engine: that read is
         // this scan's result, and running the models again would only repeat it.
         let reused = image.observed_by(&engine);
         let pixels_only = reused.is_some()
-            || matches!(engine.as_str(), "meikiocr" | "local" | "mangaocr" | "ppocr" | "livetext" | "screenai" | "vocr");
+            || (cfg!(windows) && engine == "oneocr")
+            || matches!(
+                engine.as_str(),
+                "meikiocr" | "local" | "mangaocr" | "ppocr" | "livetext" | "screenai" | "vocr" | "googlelens"
+            );
         let png = if pixels_only { None } else { Some(image.png()?) };
         let info = image.info.clone();
-        if screenshots::Config::load(&service.settings).kept > 0 {
+        if debug_report::verbose() && screenshots::Config::load(&service.settings).kept > 0 {
             if let Ok(p) = path(&app, "last-ocr-frame.png") {
                 match &png {
                     Some(png) => {
@@ -2633,9 +2752,9 @@ async fn ocr_frame(app: tauri::AppHandle, state: State<'_, Shared>, id: u64, eng
             "ppocr" => pp_ocr::recognize(&app, &image),
             "screenai" => screen_ai::recognize(&app, &image),
             "vocr" => vocr::recognize(&app, &image),
-            "googlelens" => google_lens::recognize(&png, language),
+            "googlelens" => google_lens::recognize_image(&image, language),
             #[cfg(target_os = "windows")]
-            "oneocr" => oneocr::recognize(&app, &png),
+            "oneocr" => oneocr::recognize_image(&app, &image),
             #[cfg(target_os = "macos")]
             "livetext" => livetext::recognize(&image, language),
             _ => post_ocr(&service.settings, &png),
@@ -3368,11 +3487,11 @@ async fn yomitan_request(window: tauri::WebviewWindow, url: String, body: Value)
     }
     let url = validate_configured_api_url(&url)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let client = reqwest::blocking::Client::builder()
-            .user_agent("Kimochi/0.1")
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|_| "native: could not initialize HTTP client")?;
+        let loopback = url.host_str().is_some_and(|host| {
+            host == "localhost"
+                || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        });
+        let client = dictionary_client(loopback)?;
         let response = client.post(url).json(&body).send().map_err(|e| format!("native: request failed ({e})"))?;
         let status = response.status();
         if !status.is_success() {
@@ -3382,6 +3501,22 @@ async fn yomitan_request(window: tauri::WebviewWindow, url: String, body: Value)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+// Created on a blocking worker. Only a local dictionary endpoint bypasses the user's proxy.
+fn dictionary_client(loopback: bool) -> Reply<&'static reqwest::blocking::Client> {
+    use std::sync::OnceLock;
+    static LOCAL: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    static DEFAULT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    let slot = if loopback { &LOCAL } else { &DEFAULT };
+    if let Some(client) = slot.get() {
+        return Ok(client);
+    }
+    let builder = reqwest::blocking::Client::builder().user_agent("Kimochi/0.1").timeout(Duration::from_secs(15));
+    let client = if loopback { builder.no_proxy() } else { builder }
+        .build()
+        .map_err(|_| "native: could not initialize HTTP client")?;
+    Ok(slot.get_or_init(|| client))
 }
 
 /// Largest response `extension_fetch` will hand back: well above any word's audio.
@@ -3397,7 +3532,11 @@ const EXTENSION_FETCH_LIMIT: u64 = 32 * 1024 * 1024;
 /// an audio source is whatever URL the reader configured in Yomitan, and its query string is
 /// the term being looked up.
 #[tauri::command]
-async fn extension_fetch(window: tauri::WebviewWindow, url: String, method: Option<String>) -> Reply<Value> {
+async fn extension_fetch(
+    window: tauri::WebviewWindow,
+    url: String,
+    method: Option<String>,
+) -> Reply<tauri::ipc::Response> {
     if window.label() != OVERLAY {
         return Err("invalid: extension_fetch belongs to the extension host".into());
     }
@@ -3414,13 +3553,8 @@ async fn extension_fetch(window: tauri::WebviewWindow, url: String, method: Opti
         other => return Err(format!("invalid: {other} is not a read")),
     };
     tauri::async_runtime::spawn_blocking(move || {
-        use base64::Engine as _;
         use std::io::Read as _;
-        let client = reqwest::blocking::Client::builder()
-            .user_agent("Kimochi/0.1")
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|_| "native: could not initialize HTTP client")?;
+        let client = dictionary_client(false)?;
         let request = if head { client.head(url) } else { client.get(url) };
         let response = request.send().map_err(|e| format!("native: request failed ({e})"))?;
         let status = response.status();
@@ -3435,22 +3569,26 @@ async fn extension_fetch(window: tauri::WebviewWindow, url: String, method: Opti
                 Some((name.to_string(), value.to_str().ok()?.to_string()))
             })
             .collect();
-        let mut body = Vec::new();
+        // One binary frame: JSON metadata terminated by LF, then the unmodified body.
+        // JSON strings escape line breaks, including those in header values.
+        let mut body = serde_json::to_vec(&json!({
+            "status": status.as_u16(),
+            "statusText": status.canonical_reason().unwrap_or(""),
+            "headers": headers,
+        }))
+        .map_err(|e| e.to_string())?;
+        body.push(b'\n');
+        let start = body.len();
         if !head {
             response
                 .take(EXTENSION_FETCH_LIMIT + 1)
                 .read_to_end(&mut body)
                 .map_err(|e| format!("native: could not read the response ({e})"))?;
-            if body.len() as u64 > EXTENSION_FETCH_LIMIT {
+            if (body.len() - start) as u64 > EXTENSION_FETCH_LIMIT {
                 return Err("native: the response is too large".into());
             }
         }
-        Ok(json!({
-            "status": status.as_u16(),
-            "statusText": status.canonical_reason().unwrap_or(""),
-            "headers": headers,
-            "body": base64::engine::general_purpose::STANDARD.encode(&body),
-        }))
+        Ok(tauri::ipc::Response::new(body))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3622,7 +3760,7 @@ fn main() {
         // ran on the main thread (a region drag stuttered each time the picture refreshed).
         .register_asynchronous_uri_scheme_protocol("capture", move |ctx, request, responder| {
             let app = ctx.app_handle().clone();
-            std::thread::spawn(move || {
+            tauri::async_runtime::spawn_blocking(move || {
                 let not_found = || tauri::http::Response::builder().status(404).body(Vec::new()).unwrap();
                 let Some(service) = app.try_state::<Shared>() else {
                     responder.respond(tauri::http::Response::builder().status(503).body(Vec::new()).unwrap());
@@ -3894,6 +4032,7 @@ fn main() {
         account::account_switch,
         account::account_remove,
         account::profile_current,
+        boot_log::boot_log_bundle,
         sync::sync_status,
         sync::sync_now,
         sync::sync_log,
@@ -4036,7 +4175,7 @@ fn main() {
                 scanning: AtomicBool::new(false),
                 thumbnails: Mutex::new(HashMap::new()),
                 icons: Mutex::new(HashMap::new()),
-                view: Mutex::new(View {
+                view: state::ViewStore::new(View {
                     status: "Choose a source; preview before sending to OCR.".into(),
                     overlay_visible: true,
                     text_overlay_visible: true,
@@ -4185,11 +4324,15 @@ fn main() {
 
             spawn_source_restore(handle.clone(), service.clone());
 
-            // The `kimochi` command's way in (cli/server.rs).
-            match cli::server::start(&handle) {
-                Ok(listening) => record(&handle, &service, listening),
-                Err(error) => record(&handle, &service, json!({ "check": "cli-listener-failed", "error": error })),
-            }
+            // Publishing the CLI endpoint syncs the file to disk. Keep that wait off the event loop.
+            let publish = {
+                let (handle, service) = (handle.clone(), service.clone());
+                move || match cli::server::start(&handle) {
+                    Ok(listening) => record(&handle, &service, listening),
+                    Err(error) => record(&handle, &service, json!({ "check": "cli-listener-failed", "error": error })),
+                }
+            };
+            tauri::async_runtime::spawn_blocking(publish);
 
             boot::mark("services-started");
             {
@@ -4243,7 +4386,7 @@ fn main() {
 /// other windows, in the order they were always built, then the menu, tray, shortcuts and
 /// watchers. Runs once, in a main-thread turn of its own.
 fn finish_setup(
-    _turn: &panels::MainTurn,
+    turn: &panels::MainTurn,
     app: &tauri::AppHandle,
     service: &Shared,
     store: &Arc<Settings>,
@@ -4366,52 +4509,8 @@ fn finish_setup(
     // one must not take the keyboard out of their game. See `platform::make_panel`.
     make_panel(&handle, &service, &overlay);
 
-    // The dictionary popup's own window. Small, borderless and always on top,
-    // so the original popup renders as a floating native window instead of an
-    // iframe clipped to whichever panel happened to own the scanned text.
-    //
-    // It is a real window and takes the mouse normally — there is no invisible
-    // surface over the desktop to get wrong. It never takes focus on its own:
-    // the reader is pointing at a word in another window.
-    {
-        let script = |asset| extensions::init_script(&handle, POPUP_HOST, asset).map_err(std::io::Error::other);
-        let shim = script("/spike/panel-shim.js")?.unwrap_or_default();
-        let ext_host = script(extensions::EXT_HOST)?;
-        let window_builder =
-            tauri::WebviewWindowBuilder::new(app, POPUP_HOST, tauri::WebviewUrl::App("ui/popup-host.html".into()))
-                .title("Dictionary")
-                // Hidden between pop-ups, and the Log's Yomitan frontend calls into it all the while
-                // (`popupFactoryHide`, `…ShowContent`) over a cross-frame port that gives up after 3 s
-                // without an acknowledgement. WebKit's default suspends a hidden view (macOS 14+), so
-                // after a pause every call timed out and Log lookups stopped (#97).
-                .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-                .decorations(false)
-                .transparent(true)
-                .accept_first_mouse(true)
-                .resizable(false)
-                .shadow(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .focused(false)
-                .visible(false)
-                .inner_size(400., 250.)
-                .initialization_script_for_all_frames(platform::platform_prelude())
-                .initialization_script_for_all_frames(
-                    panels::label_prelude(POPUP_HOST, &extensions::dictionary_engine(&store)) + &shim,
-                );
-        let window_builder = match ext_host {
-            Some(script) => window_builder.initialization_script_for_all_frames(script),
-            None => window_builder,
-        };
-        #[cfg(target_os = "linux")]
-        let window_builder = window_builder.focusable(platform::wayland_overlay_unavailable());
-        let window = window_builder.build()?;
-        boot::mark("popup-host-built");
-        let _ = window.set_content_protected(settings::exclude_from_capture(&store));
-        // The dictionary is hovered and clicked while the reader stays in their
-        // game; a panel is what lets it be used without activating this app.
-        make_panel(&handle, &service, &window);
-    }
+    // Only the Log's Yomitan frontend needs a separate native popup window.
+    ensure_popup_host(turn, app, &service, &extensions::dictionary_engine(&store))?;
 
     // The active extension engine's hidden window (DICTIONARY_ENGINES.md §5.4), where
     // its background and offscreen documents keep first-party, persistent storage.
@@ -4736,42 +4835,73 @@ fn make_panel(app: &tauri::AppHandle, service: &Shared, window: &tauri::WebviewW
     record(app, service, value);
 }
 
+// Window and CLI writes announce dotted keys and their parent. Sync and
+// profile changes announce top-level keys only. Accept either independently.
+fn affects_source_state(payload: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Change {
+        key: String,
+    }
+    serde_json::from_str::<Change>(payload)
+        .is_ok_and(|change| matches!(change.key.split('.').next(), Some("ankiCropRegions" | "lastSelectedSource")))
+}
+
+#[test]
+fn source_state_settings_include_nested_keys() {
+    for key in ["ankiCropRegions", "ankiCropRegions.game.exe", "lastSelectedSource", "lastSelectedSource.sourceId"] {
+        assert!(affects_source_state(&json!({"key":key,"value":null}).to_string()));
+    }
+    assert!(!affects_source_state(r#"{"key":"lastSelectedSourceExtra"}"#));
+    assert!(!affects_source_state(r#"{"key":"scannedTextHistory"}"#));
+}
+
 /// Emits `state` (the full snapshot) whenever anything a panel renders has changed.
 ///
 /// Panels would otherwise poll `snapshot()` on a timer; a cheap fingerprint means the
 /// payload is only built and sent when it would actually differ.
 fn spawn_state_broadcast(handle: tauri::AppHandle, service: Shared) {
+    use tauri::Listener;
+
+    let changes = service.view.subscribe();
+    let weak = Arc::downgrade(&service);
+    let settings_changed = Arc::new(AtomicBool::new(true));
+    let dirty = settings_changed.clone();
+    handle.listen("settings:changed", move |event| {
+        if affects_source_state(event.payload()) {
+            if let Some(service) = weak.upgrade() {
+                // A new source descriptor can have the same Anki crop.
+                dirty.store(true, Ordering::Release);
+                service.view.notify_state();
+            }
+        }
+    });
+    service.view.notify_state();
     std::thread::spawn(move || {
-        let mut previous = String::new();
+        let mut previous = state::BroadcastState::new(&service.view.lock().unwrap());
+        let mut previous_crop = None;
+        let mut checked: Option<Instant> = None;
         loop {
-            std::thread::sleep(Duration::from_millis(100));
+            // Backstop for settings writes that bypass settings:changed. No
+            // fixed debounce on the first change after a quiet interval.
+            let _ = changes.recv_timeout(Duration::from_secs(5));
+            if let Some(last) = checked {
+                if let Some(rest) = Duration::from_millis(16).checked_sub(last.elapsed()) {
+                    std::thread::sleep(rest);
+                }
+            }
+            // A single queued change during the cooldown is covered by this read.
+            let _ = changes.try_recv();
+            checked = Some(Instant::now());
             // Saving an Anki crop changes nothing in the view, only this settings entry.
-            let anki_crop =
-                sources::current_crop_key(&service).and_then(|key| sources::anki_crop_for_key(&service, &key));
-            let fingerprint = {
-                let v = service.view.lock().unwrap();
-                format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{:?}",
-                    v.revision,
-                    v.action_seq,
-                    v.scanning,
-                    v.auto_ocr,
-                    v.overlay_visible,
-                    v.text_overlay_visible,
-                    v.debug_overlay_visible,
-                    v.dictionary,
-                    v.dismiss,
-                    v.logs.len(),
-                    (&v.status, &v.frontmost_app),
-                    v.source_focus,
-                    v.overlay_throttled,
-                    anki_crop,
-                )
-            };
-            if fingerprint == previous {
+            let dirty = settings_changed.swap(false, Ordering::AcqRel);
+            let crop = sources::current_crop_key(&service)
+                .and_then(|key| sources::anki_crop_for_key(&service, &key))
+                .map(|c| (c.x, c.y, c.width, c.height, c.reference_width, c.reference_height));
+            let changed = previous.update(&service.view.lock().unwrap());
+            if !dirty && !changed && previous_crop == crop {
                 continue;
             }
-            previous = fingerprint;
+            previous_crop = crop;
             let _ = handle.emit("state", snapshot_value(&service));
         }
     });
@@ -5059,6 +5189,21 @@ fn sync_capture_protection(handle: &tauri::AppHandle, service: &Shared, applied:
 
 fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
     std::thread::spawn(move || {
+        // The reader popover publishes no regions. Wake as soon as its card appears.
+        service.view.register_cursor();
+        let cards = {
+            use tauri::Listener;
+            let visible = Arc::new(AtomicBool::new(false));
+            let listener = visible.clone();
+            let worker = std::thread::current();
+            handle.listen("popover:cards", move |event| {
+                listener.store(event.payload() != "[]", Ordering::Relaxed);
+                worker.unpark();
+            });
+            visible
+        };
+        let mut filtered = Vec::new();
+        let mut settings_read = None;
         let mut history: HashMap<String, PointerHistory> = HashMap::new();
         let mut was_down = false;
         let mut was_over_popup_host = false;
@@ -5109,14 +5254,39 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
         // the view has no origin; its bounds stand in, re-read about once a second.
         let mut surface_origin: Option<(Rect, Instant)> = None;
         loop {
-            std::thread::sleep(Duration::from_millis(if scanning { 8 } else { 16 }));
+            let interval = if scanning { 8 } else { 16 };
+            // Windows updates capture protection and the mouse guard here,
+            // Wayland relays modifiers, and Gamescope tracks its own free cursor.
+            #[cfg(target_os = "linux")]
+            let can_park = platform::x11_session() && !platform::gamescope::active();
+            #[cfg(not(target_os = "linux"))]
+            let can_park = cfg!(target_os = "macos");
+            let interval = if can_park
+                && !scanning
+                && !was_down
+                && history.is_empty()
+                && !cards.load(Ordering::Relaxed)
+                && !gamepad::navigating()
+                && !OVERLAY_DRAG.load(Ordering::Relaxed)
+            {
+                let v = service.view.lock().unwrap();
+                if v.regions.is_empty() && !v.dictionary {
+                    200
+                } else {
+                    interval
+                }
+            } else {
+                interval
+            };
+            std::thread::park_timeout(Duration::from_millis(interval));
             ticks = ticks.wrapping_add(1);
             if handle.get_webview_window(OVERLAY).is_none() {
                 break;
             }
             // Read first: Shift opens the gate on the overlay's words and the hook card, and
             // the mouse guard and native shapes below must already follow it this tick.
-            if ticks % 16 == 1 {
+            if settings_read.is_none_or(|at: Instant| at.elapsed() >= Duration::from_millis(250)) {
+                settings_read = Some(Instant::now());
                 lookup_key = service.settings.get_or("overlayLookupKey", String::from("shift"));
                 // Hyprland's portal relays Shift alone: a key chosen elsewhere (and synced) is Shift there.
                 #[cfg(target_os = "linux")]
@@ -5196,7 +5366,7 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                 let mut v = service.view.lock().unwrap();
                 // No global pointer (Wayland): Shift cannot be read, so everything takes the
                 // mouse as it always has, the surface's own events driving lookups.
-                v.shift_gate = match &sample {
+                let open = match &sample {
                     None => true,
                     Some(s) => {
                         let over = v.regions.iter().any(|(label, rects)| {
@@ -5213,7 +5383,10 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                         gate.update(key_held(&s.modifiers), s.down, over, Instant::now())
                     }
                 };
-                v.shift_gate
+                if v.shift_gate != open {
+                    v.shift_gate = open;
+                }
+                open
             };
             #[cfg(target_os = "linux")]
             {
@@ -5269,22 +5442,33 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                     let mut v = service.view.lock().unwrap();
                     // The overlay is the one window whose regions survive being
                     // hidden, because hiding it is a view flag rather than a close.
-                    let hidden: Vec<&str> = if v.overlay_visible { vec![] } else { vec![OVERLAY] };
+                    let hidden: &[&str] = if v.overlay_visible { &[] } else { &[OVERLAY] };
                     // The Yomitan API pop-up is a window of its own that publishes no regions:
                     // a press on its card is reading it, not a click away from the dictionary.
                     // A press in one of Kimochi's own windows (the Log, Settings…) is not a
                     // click away from the app either: counting it closed the dictionary and,
                     // through the pop-ups' outside-click relay, stopped the shortcut recorder.
-                    let live = v.live_regions();
-                    if dismissed(&live, &hidden, x, y, down, was_down)
+                    if down
+                        && !was_down
+                        && dismissed(&v.live_regions(), hidden, x, y, down, was_down)
                         && !reader::popover::covers(x, y)
                         && !cover::contains_point(&cover::own_rects(), x, y)
                     {
                         v.dismiss += 1;
                     }
                     let mut interactive_anywhere = false;
-                    for (label, rects) in &live {
-                        let was = *history.get(label).unwrap_or(&PointerHistory::default());
+                    for (label, rects) in &v.regions {
+                        let rects = if v.shift_gate {
+                            rects
+                        } else {
+                            filtered.clear();
+                            filtered.extend(rects.iter().copied().filter(|r| !r.shift));
+                            &filtered
+                        };
+                        if rects.is_empty() {
+                            continue;
+                        }
+                        let was = history.get(label).copied().unwrap_or_default();
                         let verdict =
                             classify_pointer(rects, !hidden.contains(&label.as_str()), x, y, down, moved, was);
                         interactive_anywhere |= verdict.interactive;
@@ -5294,23 +5478,26 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                         if verdict.take_focus {
                             focus.push(label.clone());
                         }
-                        history.insert(
-                            label.clone(),
-                            PointerHistory { interactive: verdict.interactive, down, over_target: verdict.over_target },
-                        );
-                    }
-                    // A window that stopped publishing rectangles has no claim left —
-                    // and has to be told, or it keeps the mouse it was last granted.
-                    // The dictionary's window does exactly this between two lookups:
-                    // it stays on screen with nothing in it, and an empty window that
-                    // still swallows clicks is worse than one that is merely there.
-                    for (label, was) in history.iter() {
-                        if was.interactive && !live.contains_key(label) {
-                            changed.push((label.clone(), false));
+                        let next =
+                            PointerHistory { interactive: verdict.interactive, down, over_target: verdict.over_target };
+                        if let Some(entry) = history.get_mut(label) {
+                            *entry = next;
+                        } else {
+                            history.insert(label.clone(), next);
                         }
                     }
-                    history.retain(|label, _| live.contains_key(label));
-                    v.interactive = interactive_anywhere;
+                    // A window left with no live rectangles must give the mouse back.
+                    history.retain(|label, was| {
+                        let live =
+                            v.regions.get(label).is_some_and(|rects| rects.iter().any(|r| v.shift_gate || !r.shift));
+                        if was.interactive && !live {
+                            changed.push((label.clone(), false));
+                        }
+                        live
+                    });
+                    if v.interactive != interactive_anywhere {
+                        v.interactive = interactive_anywhere;
+                    }
                 }
                 was_down = down;
                 // What the overlay cannot see for itself: where the pointer is, and
@@ -5531,10 +5718,19 @@ fn spawn_focus_watch(handle: tauri::AppHandle, service: Shared) {
         loop {
             let watching = service.watching.lock().unwrap().clone();
             let watched = watching.as_deref().and_then(SourceId::parse).filter(|id| id.is_window() && id.is_local());
+            // macOS front_window resolves the workspace pid before walking the
+            // window list. Without a watched source only the pid is needed.
+            #[cfg(target_os = "macos")]
+            let front = watching.as_ref().and_then(|_| platform::front_window());
+            #[cfg(target_os = "macos")]
+            let pid = front.as_ref().map(|f| f.pid).or_else(platform::frontmost_pid);
             let desktop = || {
                 let bounds = watched.as_ref().and_then(platform::window_bounds);
                 source_focus(
                     watching.as_deref(),
+                    #[cfg(target_os = "macos")]
+                    front,
+                    #[cfg(not(target_os = "macos"))]
                     platform::front_window(),
                     own_pid,
                     gamepad::panel_focused(),
@@ -5556,13 +5752,15 @@ fn spawn_focus_watch(handle: tauri::AppHandle, service: Shared) {
             }
             // Controller mode's keys are global; switching to any other app ends it.
             let source_pid = watched.as_ref().and_then(SourceId::pid);
-            gamepad::release_if_elsewhere(&handle, platform::frontmost_pid(), source_pid);
+            #[cfg(not(target_os = "macos"))]
+            let pid = platform::frontmost_pid();
+            gamepad::release_if_elsewhere(&handle, pid, source_pid);
             #[cfg(target_os = "linux")]
             let elsewhere_counts = !platform::gamescope::active();
             #[cfg(not(target_os = "linux"))]
             let elsewhere_counts = true;
             if elsewhere_counts {
-                game_pause::app::frontmost_changed(platform::frontmost_pid().filter(|pid| Some(*pid) != source_pid));
+                game_pause::app::frontmost_changed(pid.filter(|pid| Some(*pid) != source_pid));
             }
             // Woken early when one of Kimochi's windows moves, resizes, hides or takes
             // focus, or the overlay's text moves, so covering and uncovering the text
@@ -5784,6 +5982,20 @@ fn request_accessibility() -> Reply<bool> {
 #[cfg(test)]
 mod tests {
     use serde_json::{json, Value};
+
+    #[test]
+    fn popup_host_follows_the_effective_engine_at_boot_and_on_switch() {
+        for engine in ["hachidori", "tenten", "custom-api", extensions::NONE] {
+            assert!(!needs_popup_host(engine, false));
+        }
+        for engine in ["yomitan", "owotan"] {
+            let pending = extensions::effective(engine, |_| false);
+            let installed = extensions::effective(engine, |_| true);
+            assert!(!needs_popup_host(&pending, false));
+            assert!(needs_popup_host(&installed, false));
+            assert!(!needs_popup_host(&installed, true));
+        }
+    }
 
     #[test]
     fn the_pop_up_engine_is_written_whole_or_dotted() {

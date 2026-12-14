@@ -421,6 +421,51 @@ function runSignature(runs) {
   ])
 }
 
+function wordKey(box, runs, split) {
+  return JSON.stringify([
+    'words',
+    box.text,
+    box.x,
+    box.y,
+    box.width,
+    box.height,
+    box.orientation,
+    box.groupId,
+    runSignature(runs),
+    ...(split ? [split] : [])
+  ])
+}
+
+// Most words have no duplicate and are matched by their anchor. Only
+// serialize a full run key if a later render needs to disambiguate them.
+const wordKeyProperty = {
+  get() {
+    const record = this.ocrRecord
+    return (record.key ??= wordKey(record.box, record.runs, this.renderBreak))
+  }
+}
+
+// Only clone a detached plain word from this render pass. It has never
+// been selected or hovered. Match every style input except page position,
+// including the exact offsets used by runStyle (no rounded key here).
+function sameWordStyle(template, box, run, className, vertical) {
+  const { box: old, run: previous } = template
+  if (className !== template.className || box.width !== old.width || box.height !== old.height) return false
+  const left = (r, b) => (vertical ? r.rect.x + r.rect.width - (b.x + b.width) : r.rect.x - b.x)
+  return (
+    run.rect.width === previous.rect.width &&
+    run.rect.height === previous.rect.height &&
+    left(run, box) === left(previous, old) &&
+    run.rect.y - box.y === previous.rect.y - old.y &&
+    run.fontSize === previous.fontSize &&
+    run.weight === previous.weight &&
+    run.spacing === previous.spacing &&
+    run.wordSpacing === previous.wordSpacing &&
+    run.lead === previous.lead &&
+    run.shift === previous.shift
+  )
+}
+
 /** The inline style that places a fitted run: see `runElement`. */
 function runStyle(run, origin, vertical, inline) {
   const left = vertical
@@ -535,6 +580,7 @@ function lineMetrics(rect, vertical, margin) {
 function edgeLines(box, vertical) {
   const lines = box.lines?.length ? box.lines : [box]
   const across = (line) => (vertical ? -(line.x + line.width / 2) : line.y + line.height / 2)
+  if (lines.length === 1) return { first: lines[0], last: lines[0] }
   const sorted = [...lines].sort((a, b) => across(a) - across(b))
   return { first: sorted[0], last: sorted[sorted.length - 1] }
 }
@@ -544,21 +590,35 @@ function edgeLines(box, vertical) {
  * line in the gap between them, beside both, is the real next line, or something else entirely.
  * Text much smaller than theirs (furigana over the next line) is not in the way.
  */
-function between(boxes, i, j, a, b, vertical) {
+function between(lines, i, j, a, b) {
   const middle = (line) => (line.top + line.bottom) / 2
   const low = middle(a)
   const high = middle(b)
   const start = Math.min(a.start, b.start)
   const end = Math.max(a.end, b.end)
   const small = Math.min(a.em, b.em) * 0.6
-  return boxes.some((box, k) => {
-    if (k === i || k === j || isVerticalBox(box) !== vertical) return false
-    const lines = box.lines?.length ? box.lines : [box]
-    return lines.some((rect) => {
-      const line = lineMetrics(rect, vertical, box.inkMargin)
-      return line.em >= small && line.bottom > low && line.top < high && line.end > start && line.start < end
-    })
-  })
+  // The prefix maximum keeps tall lines that start well above the gap.
+  let left = 0
+  let right = lines.length
+  while (left < right) {
+    const mid = (left + right) >>> 1
+    if (lines[mid].maxBottom <= low) left = mid + 1
+    else right = mid
+  }
+  for (let k = left; k < lines.length; k++) {
+    const line = lines[k]
+    if (line.top >= high) break
+    if (
+      line.index !== i &&
+      line.index !== j &&
+      line.bottom > low &&
+      line.em >= small &&
+      line.end > start &&
+      line.start < end
+    )
+      return true
+  }
+  return false
 }
 
 /**
@@ -578,35 +638,76 @@ function between(boxes, i, j, a, b, vertical) {
  */
 export function continuations(boxes, alone = () => true) {
   const candidates = boxes.map((box) => (box.granularity === 'block' && !box.bubble && alone(box) ? box : null))
-  const edges = candidates.map((box) => {
-    if (!box) return null
+  if (!candidates.some(Boolean)) return boxes.map(() => -1)
+  const strips = [[], []]
+  const edges = [[], []]
+  for (let index = 0; index < boxes.length; index++) {
+    const box = boxes[index]
     const vertical = isVerticalBox(box)
-    const { first, last } = edgeLines(box, vertical)
-    return {
-      vertical,
-      first: lineMetrics(first, vertical, box.inkMargin),
-      last: lineMetrics(last, vertical, box.inkMargin)
+    const direction = Number(vertical)
+    if (!box.lines?.length) {
+      const line = lineMetrics(box, vertical, box.inkMargin)
+      line.index = index
+      strips[direction].push(line)
+      if (candidates[index])
+        edges[direction].push({ index, first: line, last: line, ink: line.top + line.before * line.em })
+      continue
     }
-  })
+    const lines = box.lines
+    const ends = candidates[index] && edgeLines(box, vertical)
+    let first, last
+    for (const rect of lines) {
+      const line = lineMetrics(rect, vertical, box.inkMargin)
+      line.index = index
+      strips[direction].push(line)
+      if (rect === ends?.first) first = line
+      if (rect === ends?.last) last = line
+    }
+    if (ends) edges[direction].push({ index, first, last, ink: first.top + first.before * first.em })
+  }
   const pairs = []
-  edges.forEach((from, i) => {
-    if (!from) return
-    edges.forEach((to, j) => {
-      if (!to || i === j || to.vertical !== from.vertical) return
+  for (let direction = 0; direction < 2; direction++) {
+    const rows = edges[direction]
+    if (rows.length < 2) continue
+    rows.sort((a, b) => a.ink - b.ink)
+    const strip = strips[direction]
+    strip.sort((a, b) => a.top - b.top)
+    let bottom = -Infinity
+    for (const line of strip) {
+      bottom = Math.max(bottom, line.bottom)
+      line.maxBottom = bottom
+    }
+    for (const from of rows) {
       const a = from.last
-      const b = to.first
-      if (Math.max(a.em, b.em) > Math.min(a.em, b.em) * 1.3) return
-      const em = (a.em + b.em) / 2
-      // The blank between the two lines' ink, in ems.
-      const gap = (b.top + b.before * b.em - (a.bottom - a.after * a.em)) / em
-      if (gap < -0.3 || gap > 1.25) return
-      if (Math.abs(a.start - b.start) > em * 1.5) return
-      if (b.end > a.end + em * 1.5) return
-      if (between(boxes, i, j, a, b, from.vertical)) return
-      pairs.push({ from: i, to: j, gap })
-    })
-  })
-  pairs.sort((p, q) => p.gap - q.gap)
+      // A compatible line is at most 1.3 times as thick, hence the pair's
+      // mean is at most 1.15 em. Use a slightly wider band for rounding and
+      // search by ink, so even asymmetric margins cannot hide a match.
+      const end = a.bottom - a.after * a.em
+      const low = end - 0.36 * a.em
+      const high = end + 1.5 * a.em
+      let left = 0
+      let right = rows.length
+      while (left < right) {
+        const mid = (left + right) >>> 1
+        if (rows[mid].ink < low) left = mid + 1
+        else right = mid
+      }
+      for (let k = left; k < rows.length; k++) {
+        const to = rows[k]
+        if (to.ink > high) break
+        if (from === to) continue
+        const b = to.first
+        if (Math.max(a.em, b.em) > Math.min(a.em, b.em) * 1.3) continue
+        const em = (a.em + b.em) / 2
+        const gap = (to.ink - end) / em
+        if (gap < -0.3 || gap > 1.25) continue
+        if (Math.abs(a.start - b.start) > em * 1.5 || b.end > a.end + em * 1.5) continue
+        if (!between(strip, from.index, to.index, a, b)) pairs.push({ from: from.index, to: to.index, gap })
+      }
+    }
+  }
+  // Preserve input order for equal gaps, regardless of spatial sort order.
+  pairs.sort((p, q) => p.gap - q.gap || p.from - q.from || p.to - q.to)
   const out = boxes.map(() => -1)
   const taken = new Set()
   for (const { from, to } of pairs) {
@@ -634,13 +735,14 @@ export function lookaheadTexts(
   language,
   breaks = boxBreaks(boxes, next, language)
 ) {
+  const spaced = languageOf(language).spaces
   return boxes.map((box, index) => {
     let text = ''
     let previous = index
     for (let j = next[index], n = 0; j !== -1 && n < count; j = next[j], n++) {
       const split = breaks[previous]
       if (split && text) text = brokenWordStart(text, split)
-      text += (split ? '' : joiner(boxes[previous].text, boxes[j].text, language)) + boxes[j].text
+      text += (split || !spaced ? '' : joiner(boxes[previous].text, boxes[j].text, language)) + boxes[j].text
       previous = j
     }
     return text
@@ -723,6 +825,11 @@ function cardPadding(fontSize) {
 /** The fade a box leaves by, where the Web Animations API exists (not in the tests' DOM). */
 const LEAVE_MS = 180
 
+function settleBox(event) {
+  if (event.target.ocrRecord && event.target.parentNode === event.currentTarget && event.animationName === 'ocr-appear')
+    event.target.dataset.settled = ''
+}
+
 function dispatchEscape() {
   document.dispatchEvent(
     new KeyboardEvent('keydown', {
@@ -796,6 +903,41 @@ export class TextOverlayRenderer {
     this.onMouseMove = (event) => {
       if (event.isTrusted) this.setPointer(event.clientX, event.clientY)
     }
+    // mouseenter does not bubble. Capture the event for each box itself,
+    // ignoring enters for spans and glyphs within it.
+    this.boxEvents = new AbortController()
+    const { signal } = this.boxEvents
+    const onBoxEnter = (event) => {
+      if (!event.target.ocrRecord || event.target.parentNode !== container) return
+      dispatchEscape()
+      this.hooks.onActivity?.()
+    }
+    const eventBox = (event) => {
+      const box = event.target.closest?.('[data-ocr-word-box]')
+      return box?.parentNode === container && box.ocrRecord ? box : null
+    }
+    const onBoxMove = (event) => {
+      if (eventBox(event)) this.hooks.onActivity?.()
+    }
+    const onBoxClick = (event) => {
+      const element = eventBox(event)
+      if (!element) return
+      event.preventDefault()
+      event.stopPropagation()
+      this.hooks.onActivity?.()
+      if (this.lastLookupIndex === element.ocrIndex) {
+        dispatchEscape()
+        this.lastLookupIndex = null
+        return
+      }
+      this.hooks.onLookupStart?.()
+      dispatchLookup(element, event.clientX, event.clientY)
+      this.lastLookupIndex = element.ocrIndex
+    }
+    container.addEventListener('mouseenter', onBoxEnter, { capture: true, signal })
+    container.addEventListener('mousemove', onBoxMove, { signal })
+    container.addEventListener('click', onBoxClick, { signal })
+    container.addEventListener('animationend', settleBox, { signal })
     this.onSelectionChange = () => this.updateSelectionHighlight()
     window.addEventListener('mousemove', this.onMouseMove)
     document.addEventListener('selectionchange', this.onSelectionChange)
@@ -827,11 +969,9 @@ export class TextOverlayRenderer {
    * Hachidori does not check.
    */
   flushPointer() {
-    if (this.frame !== null) {
-      cancelAnimationFrame(this.frame)
-      this.frame = null
-    }
-    if (this.hoverables().length > 0) this.updateProximity()
+    // Lookup needs visibility immediately. Leave distance-dependent
+    // highlights to the scheduled animation frame.
+    this.updateProximity(true)
   }
 
   /** What lights as the pointer nears and rests on it: word boxes, or grouped mode's regions. */
@@ -890,6 +1030,7 @@ export class TextOverlayRenderer {
   }
 
   destroy() {
+    this.boxEvents.abort()
     window.removeEventListener('mousemove', this.onMouseMove)
     document.removeEventListener('selectionchange', this.onSelectionChange)
     this.clear()
@@ -985,32 +1126,34 @@ export class TextOverlayRenderer {
 
   hitRects(origin) {
     if (!origin) return []
-    const local = [...this.container.children]
-      .filter((element) => {
-        if (this.leaving.has(element)) return false
-        const style = getComputedStyle(element)
-        // Only a zero-opacity entrance needs the animation exception (unmapped Wayland
-        // surfaces). Asking every visible word for animations forces browser animation/style
-        // work on each hit-region poll, even after all entrance animations have finished.
-        return shownForHits(style, style.opacity === '0' ? (element.getAnimations?.() ?? []) : [])
-      })
-      .map((element) => element.getBoundingClientRect())
-      .filter((rect) => rect.width > 0 && rect.height > 0)
-      .map((rect) => ({
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height
-      }))
+    // The renderer owns these children. While every box has its original
+    // dimensions we can avoid walking a live HTMLCollection on every poll.
+    const records = this.hoverables()
+    if (records && !this.extension && records.length + this.leaving.size === this.container.children.length) {
+      const boxes = []
+      for (const record of records) {
+        if (!record.consumed && record.box.width > 0 && record.box.height > 0) boxes.push(record.box)
+      }
+      this._localHitRects = boxes
+      return this.cachedHitRects(origin)
+    }
+    // Selection extensions grow past the OCR box. Only those and unmanaged
+    // children need browser geometry. Consumed words are hidden by CSS.
+    const local = []
+    for (const element of this.container.children) {
+      if (this.leaving.has(element)) continue
+      const record = element.ocrRecord
+      if (record && !record.extended) {
+        if (!record.consumed && record.box.width > 0 && record.box.height > 0) local.push(record.box)
+        continue
+      }
+      const style = getComputedStyle(element)
+      if (!shownForHits(style, style.opacity === '0' ? (element.getAnimations?.() ?? []) : [])) continue
+      const rect = element.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) local.push(rect)
+    }
     this._localHitRects = local
-    return local.map((rect) => ({
-      x: origin.x + rect.x,
-      y: origin.y + rect.y,
-      width: rect.width,
-      height: rect.height,
-      focus: false,
-      shift: true
-    }))
+    return this.cachedHitRects(origin)
   }
 
   /**
@@ -1055,9 +1198,11 @@ export class TextOverlayRenderer {
     ])
     const samePlacement = placement === this.placementSignature
     this.placementSignature = placement
-    const signature = `${JSON.stringify(annotations)}\u0000${placement}`
-    if (signature === this.renderSignature)
+    // The overlay replaces its annotation array on each scan. Repaints
+    // of that snapshot need no traversal or serialization.
+    if (samePlacement && this.renderSignature?.annotations === annotations)
       return { created: 0, retained: this.container.children.length - this.leaving.size, removed: 0 }
+    const signature = { annotations }
     this.renderSignature = signature
     const filtered = visibleAnnotations(annotations, grouping)
     if (!filtered.length) {
@@ -1073,7 +1218,6 @@ export class TextOverlayRenderer {
 
     // Existing recognized words remain usable while another request runs.
     // Loading belongs on the controller, not in place of known text.
-    const oldWords = new Map(this.words.map((word) => [word.element, word]))
     const oldChildren = [...this.container.children]
     const selected = new Set(
       this.words.filter((word) => this.selectionIndices.has(word.index)).map((word) => word.element)
@@ -1083,78 +1227,67 @@ export class TextOverlayRenderer {
     )
     const extended = this.words.find((word) => word.index === this.extension?.index)?.element ?? null
     const lookup = oldChildren.find((element) => element.ocrIndex === this.lastLookupIndex)
-    const oldRegions = new Map(this.regions.map((region) => [region.element, region]))
     this.words = []
     this.regions = []
     this.mode = grouping.enabled ? 'groups' : 'words'
     this.setLanguage(grouping.language)
-    const fragment = grouping.enabled
-      ? this.renderGroups(filtered, info, origin, grouping, opacity, false, bounds)
-      : this.renderWords(filtered, info, origin, false, bounds, grouping.language)
-    const regionByElement = new Map(this.regions.map((region) => [region.element, region]))
-    const wordByElement = new Map(this.words.map((word) => [word.element, word]))
+    // Index the old nodes before building any DOM. A fading node keeps its
+    // record (including live text nodes) until the animation removes it.
     const oldSet = new Set(oldChildren)
-    const available = new Map(oldChildren.map((element) => [element.renderKey, element]))
-    const desired = [...fragment.children].map((fresh) => {
-      let old = available.get(fresh.renderKey)
-      if (!old && samePlacement) {
-        // OCR often nudges the same word by a pixel. Hold its original placement
-        // within two points; compare against that anchor, never cumulative drift.
-        for (const candidate of available.values()) {
-          if (
-            candidate.renderText === fresh.renderText &&
-            candidate.renderBreak === fresh.renderBreak &&
-            candidate.className === fresh.className &&
-            candidate.renderBox &&
-            fresh.renderBox &&
-            Math.abs(candidate.renderBox.x - fresh.renderBox.x) <= 2 &&
-            Math.abs(candidate.renderBox.y - fresh.renderBox.y) <= 2 &&
-            Math.abs(candidate.renderBox.width - fresh.renderBox.width) <= 2 &&
-            Math.abs(candidate.renderBox.height - fresh.renderBox.height) <= 2
-          ) {
-            old = candidate
-            break
-          }
+    const available = new Map()
+    for (const element of oldChildren) {
+      const bucket = available.get(element.renderText)
+      if (bucket) bucket.add(element)
+      else available.set(element.renderText, new Set([element]))
+    }
+    const reuse = (makeKey, text, box, className, index, split) => {
+      const bucket = available.get(text)
+      if (!bucket) return null
+      // A sole candidate within the nudge tolerance wins regardless of
+      // its key. With duplicates, keep preferring an exact layout match.
+      const key = samePlacement && bucket.size === 1 ? null : makeKey()
+      let match
+      for (const element of bucket) {
+        if (element.className !== className || element.renderBreak !== split) continue
+        if (key !== null && element.renderKey === key) {
+          match = element
+          break
         }
+        // Compare nudges to the original anchor, never accumulate drift.
+        const anchor = element.renderBox
+        if (
+          !match &&
+          samePlacement &&
+          Math.abs(anchor.x - box.x) <= 2 &&
+          Math.abs(anchor.y - box.y) <= 2 &&
+          Math.abs(anchor.width - box.width) <= 2 &&
+          Math.abs(anchor.height - box.height) <= 2
+        )
+          match = element
       }
-      if (!old) {
-        // Once it has faded in it never does again, however it is moved (`[data-settled]`,
-        // overlay-text.css): putting a box back into the page restarts its animation.
-        fresh.addEventListener('animationend', (event) => {
-          if (event.target === fresh && event.animationName === 'ocr-appear') fresh.dataset.settled = ''
-        })
-        return fresh
-      }
-      available.delete(old.renderKey)
-      this.revive(old)
-      old.ocrIndex = fresh.ocrIndex
-      const ahead = old.querySelector('.ocr-lookahead')
-      const nextAhead = fresh.querySelector('.ocr-lookahead')
-      if (ahead && nextAhead && ahead.textContent !== nextAhead.textContent) ahead.textContent = nextAhead.textContent
-      const region = regionByElement.get(fresh)
-      if (region && oldRegions.has(old)) region.element = old
-      const word = wordByElement.get(fresh)
-      const previous = oldWords.get(old)
-      if (word && previous)
-        Object.assign(word, {
-          element: old,
-          text: previous.text,
-          current: previous.current,
-          box: previous.box,
-          runs: previous.runs,
-          centerX: previous.centerX,
-          centerY: previous.centerY,
-          _lit: previous._lit,
-          _near: previous._near
-        })
-      return old
+      if (!match) return null
+      bucket.delete(match)
+      this.revive(match)
+      match.ocrIndex = index
+      match.ocrRecord.index = index
+      return match.ocrRecord
+    }
+    if (grouping.enabled) this.renderGroups(filtered, info, origin, grouping, opacity, false, bounds, reuse)
+    else this.renderWords(filtered, info, origin, false, bounds, grouping.language, reuse)
+    const desired = this.hoverables().map((record) => {
+      record.element.ocrRecord = record
+      return record.element
     })
     const keep = new Set(desired)
     for (const element of oldChildren) if (!keep.has(element)) this.retire(element)
-    desired.forEach((element, index) => {
-      if (this.container.children[index] !== element)
-        this.container.insertBefore(element, this.container.children[index] ?? null)
-    })
+    // A new page has no live ranges to preserve. Append in one operation
+    // without walking a live HTMLCollection after every insertion.
+    if (!oldChildren.length) this.container.append(...desired)
+    else
+      desired.forEach((element, index) => {
+        if (this.container.children[index] !== element)
+          this.container.insertBefore(element, this.container.children[index] ?? null)
+      })
     this.invalidateHitRects()
     this.selectionIndices = new Set(this.words.filter((word) => selected.has(word.element)).map((word) => word.index))
     // The extension and the hidden boxes belong to one selection, from the box it started
@@ -1201,7 +1334,7 @@ export class TextOverlayRenderer {
     }
   }
 
-  renderWords(annotations, info, origin, scanning, bounds, language) {
+  renderWords(annotations, info, origin, scanning, bounds, language, reuse) {
     const mapped = mapAnnotations(info, annotations, origin, bounds)
     const successors = readingSuccessors(mapped)
     // How each box runs into the next across a word a line broke with a hyphen (`boxBreaks`).
@@ -1209,119 +1342,125 @@ export class TextOverlayRenderer {
     const ahead = lookaheadTexts(mapped, successors, LOOKAHEAD, language, breaks)
     // Whether the lookahead spaces its boxes apart, which a selection running into it crosses.
     this.spaced = languageOf(language).spaces
-    const fragment = document.createDocumentFragment()
     // Every box fitted over the text it was read from, rows set at one size (text-layout.js).
     const measure = measureFor('default', language)
     const layouts = scanning ? [] : wordLayout(mapped, measure)
 
+    let template
     mapped.forEach((box, index) => {
-      const element = document.createElement('div')
-      element.dataset.ocrWordBox = 'true'
-      Object.assign(element.style, {
-        left: `${box.x}px`,
-        top: `${box.y}px`,
-        width: `${box.width}px`,
-        height: `${box.height}px`
-      })
-      // The box OCR saw, for the floor a box extended past its text keeps (overlay.html).
-      element.style.setProperty('--ocr-width', `${box.width}px`)
-      element.style.setProperty('--ocr-height', `${box.height}px`)
-
-      if (scanning) {
-        element.className = 'ocr-skeleton'
-        element.append(shimmer(box.width, Math.max(box.height * 0.7, 8), box.height * 0.35))
-        fragment.append(element)
-        return
-      }
-
       const vertical = box.orientation === 'vertical' || box.isVertical === true
       const block = box.granularity === 'block' || box.text.includes('\n')
-      element.className = `ocr-word${vertical ? ' ocr-vertical' : ''}${block ? ' ocr-block' : ''}${
+      const className = `ocr-word${vertical ? ' ocr-vertical' : ''}${block ? ' ocr-block' : ''}${
         box.typeface === 'manga' ? ' ocr-manga' : ''
       }`
-      // What the box sits on (surface.rs), which a Blend card is filled with (overlay-text.css).
-      if (box.surface) {
-        element.dataset.surface = box.surface.ink
-        element.style.setProperty('--ocr-surface-top', box.surface.top)
-        element.style.setProperty('--ocr-surface-bottom', box.surface.bottom)
-      }
       const runs = layouts[index]
-      // The hovered card reaches this far past the box (overlay-text.css); the text stays put.
-      element.style.setProperty('--ocr-pad', `${cardPadding(Math.max(...runs.map((run) => run.fontSize), 0))}px`)
-      // A word or a single line is drawn as the box's own text; a block's lines each as a run.
-      const single = runs.length === 1 && runs[0].text === box.text
-      // Where the box's text starts to flow: its top-left, or top-right for a vertical-rl line.
-      const flow = { x: vertical ? box.x + box.width : box.x, y: box.y }
-      Object.assign(
-        element.style,
-        single
-          ? {
-              fontSize: `${runs[0].fontSize}px`,
-              ...(runs[0].weight ? { fontWeight: runs[0].weight } : {}),
-              lineHeight: `${vertical ? runs[0].rect.width : runs[0].rect.height}px`
-            }
-          : { fontSize: '0px', lineHeight: '0px' }
-      )
-      // The visible word, then the following words: present in the DOM for a lookup
-      // to run into, and never seen. Cloud OCR splits words (食べ|ました), and a lookup
-      // that stops at the end of this box can only ever find the first half.
-      //
-      // Two constraints pull against each other, and `.ocr-lookahead` in overlay.html
-      // satisfies both (the details, and why the obvious alternatives fail, are there):
-      //  - Yomitan's `DOMTextScanner` only enters an element its computed style calls
-      //    visible: not `opacity: 0`, not `font-size: 0`, not `visibility: hidden`, not
-      //    transparent unless selectable; and it ends a scan at an absolutely positioned
-      //    or block-level element. So the text has to be "visible" inline content.
-      //  - Yomitan positions the popup from `Range.getClientRects()` of the whole match,
-      //    so text the reader is not pointing at must contribute no rectangle with area,
-      //    or the popup follows the following words instead of the hovered one.
-      const text = document.createElement('span')
-      text.className = 'ocr-word-text'
-      const current = document.createElement('span')
-      current.className = 'ocr-word-current'
-      // Held still while hovered: the text stays over the source it was read from.
-      current.style.textAlign = 'left'
-      // A word the line broke with a hyphen, ending this box, reads on into the next line's box:
-      // no space, and the hyphen drawn apart from the text (`appendRunText`).
       const split = breaks[index]
-      if (single) {
-        Object.assign(current.style, runStyle(runs[0], flow, vertical, true), {
-          width: `${runs[0].rect.width}px`,
-          height: `${runs[0].rect.height}px`
-        })
-        if (placedGlyphs(runs[0]) || split === 'drop') appendRunText(current, runs[0], measure, split)
-        else current.textContent = box.text
-        if (split) current.classList.add('ocr-joins-next')
-      } else {
-        appendRuns(current, runs, flow, vertical, measure, split)
+      const makeKey = () => wordKey(box, runs, split)
+      const retained = !scanning && reuse(makeKey, box.text, box, className, index, split)
+      if (retained) {
+        retained.next = successors[index]
+        if (retained.lookahead.textContent !== ahead[index]) retained.lookahead.textContent = ahead[index]
+        this.words.push(retained)
+        return
       }
-      const lookahead = document.createElement('span')
-      lookahead.className = 'ocr-lookahead'
-      lookahead.textContent = ahead[index]
-      text.append(current, lookahead)
-      element.append(text)
+      let element, text, current, lookahead
+      const run = runs?.[0]
+      const simple = run && runs.length === 1 && run.text === box.text && !placedGlyphs(run) && !split && !box.surface
+      if (simple && template && sameWordStyle(template, box, run, className, vertical)) {
+        element = template.element.cloneNode(true)
+        element.style.left = `${box.x}px`
+        element.style.top = `${box.y}px`
+        text = element.firstElementChild
+        current = text.firstElementChild
+        current.textContent = box.text
+        lookahead = text.lastElementChild
+        lookahead.textContent = ahead[index]
+      } else {
+        element = document.createElement('div')
+        element.dataset.ocrWordBox = 'true'
+        const style = element.style
+        style.left = `${box.x}px`
+        style.top = `${box.y}px`
+        style.width = `${box.width}px`
+        style.height = `${box.height}px`
+        // The box OCR saw, for the floor a box extended past its text keeps (overlay.html).
+        element.style.setProperty('--ocr-width', `${box.width}px`)
+        element.style.setProperty('--ocr-height', `${box.height}px`)
 
-      element.renderKey = JSON.stringify([
-        this.mode,
-        box.text,
-        box.x,
-        box.y,
-        box.width,
-        box.height,
-        box.orientation,
-        box.groupId,
-        runSignature(runs),
-        ...(split ? [split] : [])
-      ])
+        if (scanning) {
+          element.className = 'ocr-skeleton'
+          element.append(shimmer(box.width, Math.max(box.height * 0.7, 8), box.height * 0.35))
+          return
+        }
+
+        element.className = className
+        // What the box sits on (surface.rs), which a Blend card is filled with (overlay-text.css).
+        if (box.surface) {
+          element.dataset.surface = box.surface.ink
+          element.style.setProperty('--ocr-surface-top', box.surface.top)
+          element.style.setProperty('--ocr-surface-bottom', box.surface.bottom)
+        }
+        // The hovered card reaches this far past the box (overlay-text.css); the text stays put.
+        element.style.setProperty('--ocr-pad', `${cardPadding(Math.max(...runs.map((run) => run.fontSize), 0))}px`)
+        // A word or a single line is drawn as the box's own text; a block's lines each as a run.
+        const single = runs.length === 1 && runs[0].text === box.text
+        // Where the box's text starts to flow: its top-left, or top-right for a vertical-rl line.
+        const flow = { x: vertical ? box.x + box.width : box.x, y: box.y }
+
+        style.fontSize = single ? `${run.fontSize}px` : '0px'
+        if (single && run.weight) style.fontWeight = run.weight
+        style.lineHeight = single ? `${vertical ? run.rect.width : run.rect.height}px` : '0px'
+        // The visible word, then the following words: present in the DOM for a lookup
+        // to run into, and never seen. Cloud OCR splits words (食べ|ました), and a lookup
+        // that stops at the end of this box can only ever find the first half.
+        //
+        // Two constraints pull against each other, and `.ocr-lookahead` in overlay.html
+        // satisfies both (the details, and why the obvious alternatives fail, are there):
+        //  - Yomitan's `DOMTextScanner` only enters an element its computed style calls
+        //    visible: not `opacity: 0`, not `font-size: 0`, not `visibility: hidden`, not
+        //    transparent unless selectable; and it ends a scan at an absolutely positioned
+        //    or block-level element. So the text has to be "visible" inline content.
+        //  - Yomitan positions the popup from `Range.getClientRects()` of the whole match,
+        //    so text the reader is not pointing at must contribute no rectangle with area,
+        //    or the popup follows the following words instead of the hovered one.
+        text = document.createElement('span')
+        text.className = 'ocr-word-text'
+        current = document.createElement('span')
+        current.className = 'ocr-word-current'
+        // Held still while hovered: the text stays over the source it was read from.
+        current.style.textAlign = 'left'
+        // A word the line broke with a hyphen, ending this box, reads on into the next line's box:
+        // no space, and the hyphen drawn apart from the text (`appendRunText`).
+        if (single) {
+          Object.assign(current.style, runStyle(runs[0], flow, vertical, true), {
+            width: `${runs[0].rect.width}px`,
+            height: `${runs[0].rect.height}px`
+          })
+          if (placedGlyphs(runs[0]) || split === 'drop') appendRunText(current, runs[0], measure, split)
+          else current.textContent = box.text
+          if (split) current.classList.add('ocr-joins-next')
+        } else {
+          appendRuns(current, runs, flow, vertical, measure, split)
+        }
+        lookahead = document.createElement('span')
+        lookahead.className = 'ocr-lookahead'
+        lookahead.textContent = ahead[index]
+        text.append(current, lookahead)
+        element.append(text)
+
+        if (simple && element.cloneNode) template = { element, box, run, className }
+      }
+      Object.defineProperty(element, 'renderKey', wordKeyProperty)
       element.renderText = box.text
       // Whether the box ends in a word the line broke (`boxBreaks`), drawn apart from its text.
       element.renderBreak = split
       element.renderBox = { x: box.x, y: box.y, width: box.width, height: box.height }
-      this.attachInteraction(element, index)
+      element.ocrIndex = index
       this.words.push({
         element,
         text,
         current,
+        lookahead,
         // How the box's text is laid over the source, for placing its characters (`charRects`).
         runs,
         // The box's text as a lookup reads it: without the hyphen a line broke a word with.
@@ -1333,17 +1472,13 @@ export class TextOverlayRenderer {
         centerY: box.y + box.height / 2,
         box
       })
-      fragment.append(element)
     })
-
-    return fragment
   }
 
   // --- grouped mode ---------------------------------------------------------
 
-  renderGroups(annotations, info, origin, grouping, opacity, scanning, bounds) {
+  renderGroups(annotations, info, origin, grouping, opacity, scanning, bounds, reuse) {
     const groups = groupTextAnnotations(annotations, grouping.proximityThreshold ?? 100, grouping.language)
-    const fragment = document.createDocumentFragment()
     // Each line or word goes where OCR found it, fitted to it, every row at one size, the
     // same way word mode lays its boxes; see text-layout.js.
     const partsOf = groups.map((group) =>
@@ -1386,6 +1521,16 @@ export class TextOverlayRenderer {
       )
 
       const vertical = group.orientation === 'vertical'
+      const className = `ocr-group${vertical ? ' ocr-vertical' : ''}${
+        group.annotations[0]?.typeface === 'manga' ? ' ocr-manga' : ''
+      }`
+      const runs = runsOf[index]
+      const makeKey = () => JSON.stringify([this.mode, text, rect, runSignature(runs), opacity, group.orientation])
+      const retained = !scanning && reuse(makeKey, text, rect, className, index)
+      if (retained) {
+        this.regions.push(retained)
+        return
+      }
       const lines = text.split('\n')
       // A line's length in ems: near-square glyphs at CHAR_ASPECT_RATIO each, or proportional
       // text measured in its font.
@@ -1411,9 +1556,7 @@ export class TextOverlayRenderer {
       )
 
       const element = document.createElement('div')
-      element.className = `ocr-group${vertical ? ' ocr-vertical' : ''}${
-        group.annotations[0]?.typeface === 'manga' ? ' ocr-manga' : ''
-      }`
+      element.className = className
       element.dataset.ocrWordBox = 'true'
       Object.assign(element.style, {
         left: `${rect.x - GROUP_PADDING_X}px`,
@@ -1450,11 +1593,9 @@ export class TextOverlayRenderer {
           )
         }
         element.append(stack)
-        fragment.append(element)
         return
       }
 
-      const runs = runsOf[index]
       const body = document.createElement('span')
       body.className = 'ocr-runs'
       // The card's padding box, which its text is laid in. The runs are inline, one flow from
@@ -1479,10 +1620,10 @@ export class TextOverlayRenderer {
       body.append(lookahead)
       element.append(body)
 
-      element.renderKey = JSON.stringify([this.mode, text, rect, runSignature(runs), opacity, group.orientation])
+      element.renderKey = makeKey()
       element.renderText = text
       element.renderBox = rect
-      this.attachInteraction(element, index)
+      element.ocrIndex = index
       // A shared box over the cluster: highlighted at rest and lit on hover, as a word box is.
       const region = {
         x: rect.x - GROUP_PADDING_X,
@@ -1497,37 +1638,10 @@ export class TextOverlayRenderer {
         centerX: region.x + region.width / 2,
         centerY: region.y + region.height / 2
       })
-      fragment.append(element)
     })
-
-    return fragment
   }
 
   // --- interaction ----------------------------------------------------------
-
-  attachInteraction(element, index) {
-    element.ocrIndex = index
-    element.addEventListener('mouseenter', () => {
-      // Close whatever is open before offering a new lookup, and hold the
-      // scanner still while the pointer is over text.
-      dispatchEscape()
-      this.hooks.onActivity?.()
-    })
-    element.addEventListener('mousemove', () => this.hooks.onActivity?.())
-    element.addEventListener('click', (event) => {
-      event.preventDefault()
-      event.stopPropagation()
-      this.hooks.onActivity?.()
-      if (this.lastLookupIndex === element.ocrIndex) {
-        dispatchEscape()
-        this.lastLookupIndex = null
-        return
-      }
-      this.hooks.onLookupStart?.()
-      dispatchLookup(event.currentTarget, event.clientX, event.clientY)
-      this.lastLookupIndex = element.ocrIndex
-    })
-  }
 
   scheduleProximityUpdate() {
     if (this.hoverables().length === 0 || this.frame !== null) return
@@ -1537,21 +1651,23 @@ export class TextOverlayRenderer {
     })
   }
 
-  updateProximity() {
+  updateProximity(litOnly = false) {
     const far = { x: -100000, y: -100000 }
     const mouse = this.quiet ? far : this.mouse
+    const hasConsumed = this.consumedIndices.size > 0
+    const hasSelection = this.selectionIndices.size > 0
     for (const word of this.hoverables()) {
       const { box } = word
-      const consumed = this.consumedIndices.has(word.index)
+      const consumed = hasConsumed && this.consumedIndices.has(word.index)
       const hovering =
         !this.quiet &&
         !consumed &&
-        (this.selectionIndices.has(word.index) ||
+        ((hasSelection && this.selectionIndices.has(word.index)) ||
           (this.mouse.x >= box.x &&
             this.mouse.x <= box.x + box.width &&
             this.mouse.y >= box.y &&
             this.mouse.y <= box.y + box.height))
-      const style = proximityStyle(mouse, word.centerX, word.centerY, hovering)
+
       // Lit, the box turns into its card and shows its text (`[data-lit]`, overlay-text.css), and
       // moves and resizes nothing: the text stays exactly over the source it was read from (an
       // extended box only grows past its end, over the boxes it hides). At rest its highlight
@@ -1559,12 +1675,20 @@ export class TextOverlayRenderer {
       // `render` matches a nudged box on its class name.
       // Only mutate the DOM when lit/near actually changed so stationary/distant boxes never
       // invalidate styles or repaint on mouse movement.
-      const lit = Boolean(style.lit)
+      const lit = hovering
       if (word._lit !== lit) {
         word._lit = lit
         if (lit) word.element.dataset.lit = ''
         else delete word.element.dataset.lit
       }
+      if (litOnly) continue
+      if (
+        word._near === 0 &&
+        (Math.abs(mouse.x - word.centerX) >= PROXIMITY_MAX_DISTANCE ||
+          Math.abs(mouse.y - word.centerY) >= PROXIMITY_MAX_DISTANCE)
+      )
+        continue
+      const style = proximityStyle(mouse, word.centerX, word.centerY, hovering)
       if (word._near !== style.near) {
         word._near = style.near
         word.element.style.setProperty('--ocr-near', String(style.near))
@@ -1580,6 +1704,11 @@ export class TextOverlayRenderer {
   applySelectionMarks() {
     for (const word of this.words) {
       const extension = this.extension?.index === word.index ? this.extension.text : ''
+      const consumed = this.consumedIndices.has(word.index)
+      if ((word.extended ?? '') === extension && Boolean(word.consumed) === consumed) continue
+      this.invalidateHitRects()
+      word.extended = extension
+      word.consumed = consumed
       if (extension) {
         word.current.dataset.ext = extension
         word.element.dataset.extended = ''
@@ -1587,7 +1716,7 @@ export class TextOverlayRenderer {
         delete word.current.dataset.ext
         delete word.element.dataset.extended
       }
-      if (this.consumedIndices.has(word.index)) word.element.dataset.consumed = ''
+      if (consumed) word.element.dataset.consumed = ''
       else delete word.element.dataset.consumed
     }
   }

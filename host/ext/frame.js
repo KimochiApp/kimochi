@@ -193,13 +193,18 @@ export async function checkPersistence(win, { descriptor, upstream, report }) {
   if (!descriptor.persistence) return null
   const marker = storeMarker(win, () => randomId('S'))
   try {
-    const { claimed } = await within(
+    const { claimed, tag } = await within(
       upstream.call('persistenceClaims'),
       15000,
       'the hub did not answer the storage check'
     )
     const probe = await probeClaims(win, descriptor.persistence.probe, Array.isArray(claimed) ? claimed : [])
     if (probe.error) report({ check: 'ext-host-storage-probe-failed', error: probe.error, checked: probe.checked })
+    // Steady state: this store already owns the tag and every claimed item is present, so the
+    // hub's reconcile would be a no-op; skip the extra round-trip before starting background.js.
+    if (marker.id && !marker.fresh && tag === marker.id && !probe.error && probe.missing.length === 0) {
+      return { action: 'in-sync', tag, store: marker.id, fresh: false, checked: probe.checked, missing: 0, error: null }
+    }
     return await within(
       upstream.call('persistenceReport', { store: marker.id, fresh: marker.fresh, ...probe }),
       15000,

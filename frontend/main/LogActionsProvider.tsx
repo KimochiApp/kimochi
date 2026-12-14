@@ -3,8 +3,8 @@
  * asks first, in the same words: what goes, how much of it, and that it cannot be undone.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { onDemand } from '../shell/onDemand'
 import { Button, ConfirmDialog, Dialog, DialogClose, DialogContent, Input, Textarea } from '@kit'
-import { SessionManagerModal } from '@texthooker/components/SessionManagerModal'
 import { clearLines, lineCount } from '@texthooker/lib/store'
 import { resetStats } from '@texthooker/lib/stats'
 import {
@@ -16,6 +16,10 @@ import {
   updateSessionDescription
 } from '@texthooker/lib/sessions'
 import { LogActionsContext, type LogActions } from './logActions'
+
+const LazySessionManagerModal = onDemand(async () => ({
+  default: (await import('@texthooker/components/SessionManagerModal')).SessionManagerModal
+}))
 
 type Pending = 'clear' | 'stats' | 'delete' | null
 
@@ -115,12 +119,14 @@ export function LogActionsProvider({ children }: { children: ReactNode }): React
         onConfirm={() => void run(() => deleteSession(subject.id))}
       />
       <SessionDetailsDialog open={editing} onOpenChange={setEditing} />
-      <SessionManagerModal
-        activeId={manifest.activeId}
-        open={managing}
-        onOpenChange={setManaging}
-        sessions={manifest.sessions}
-      />
+      {managing && (
+        <LazySessionManagerModal
+          activeId={manifest.activeId}
+          open={managing}
+          onOpenChange={setManaging}
+          sessions={manifest.sessions}
+        />
+      )}
     </LogActionsContext.Provider>
   )
 }

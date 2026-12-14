@@ -1,5 +1,5 @@
 import { writeTextFile } from './files'
-import { inProfile } from './profile'
+import { inProfile, type BootFileRead } from './profile'
 import { BaseDirectory, exists, mkdir, readTextFile } from '@tauri-apps/plugin-fs'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { getSettings, updateSettings } from '../lib/settings'
@@ -55,11 +55,13 @@ export function getPresetsState(): PresetsFile {
   return state
 }
 
+let dirEnsured = false
+
 async function ensureDir() {
+  if (dirEnsured) return
   try {
-    if (!(await exists(inProfile(''), { baseDir: DIR }))) {
-      await mkdir(inProfile(''), { baseDir: DIR, recursive: true })
-    }
+    await mkdir(inProfile(''), { baseDir: DIR, recursive: true })
+    dirEnsured = true
   } catch {
     /* best-effort */
   }
@@ -100,12 +102,22 @@ function sanitize(raw: unknown): PresetsFile {
   return { version: 1, active, presets }
 }
 
-export async function loadPresets(): Promise<PresetsFile> {
-  await ensureDir()
+export async function loadPresets(preloaded?: BootFileRead): Promise<PresetsFile> {
+  let raw: string | null = null
+  if (preloaded?.status === 'ok') {
+    raw = preloaded.text
+  } else if (preloaded?.status === 'missing') {
+    raw = null
+  } else {
+    try {
+      raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
+    } catch (error) {
+      if (await exists(inProfile(FILE), { baseDir: DIR })) throw error
+      raw = null
+    }
+  }
   try {
-    const present = await exists(inProfile(FILE), { baseDir: DIR })
-    if (present) {
-      const raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
+    if (raw !== null) {
       state = sanitize(JSON.parse(raw))
     } else {
       // Seed the file with the user's current settings + replacements as

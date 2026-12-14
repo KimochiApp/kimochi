@@ -15,7 +15,7 @@ import { loadSettings, getSettings } from './lib/settings'
 import { loadLanguage } from './core/language'
 import { acceptSnapshot, setLocalHost, type ReaderSnapshot } from './bridge'
 import { matchedSession, sourceKey, type SourceName } from './source-sessions'
-import { loadProfileRoot, setWritesPaused } from './core/profile'
+import { decodeBootBundle, seedProfileRoot, loadProfileRoot, setWritesPaused } from './core/profile'
 import { gameKey, type HookGames } from '../../ui/hook-games'
 
 /** What a Sync merge changed on disk (`sync_core::Changed`). */
@@ -79,16 +79,26 @@ async function holdForSync(id: number): Promise<void> {
   await flush()
 }
 let startup: Promise<void> | null = null
+let coreStartup: Promise<void> | null = null
+let coreReady = false
 let queue: Promise<unknown> = Promise.resolve()
 let currentSource: SourceName | null = null
 let bindings: Record<string, string> = {}
 let seen: string[] = []
+/** Whether another WebView window (e.g. standalone Settings) has connected over `reader:request`. */
+let hasExternalClient = false
+let lastEmittedSession: string | null = null
+let lastEmittedLineId = 0
 /** The game whose session was last settled (`linkHookedGame`), until it is unhooked. */
 let linkedGame: string | null = null
 /** The game hooked now, while Text hooking is off too (its session waits for it to come back on). */
 let hookedExe: string | null = null
 export const enqueue = <T>(fn: () => Promise<T>): Promise<T> => {
-  const result = queue.then(fn)
+  // Never mutate an incompletely loaded profile, even after a failed startup.
+  const result = queue.then(async () => {
+    await startup
+    return fn()
+  })
   queue = result.catch(() => undefined)
   return result
 }
@@ -102,10 +112,30 @@ const snapshot = (): ReaderSnapshot => ({
   replacements: replacements.getReplacements(),
   dirtyPreset: presets.isDirty()
 })
-function broadcast(): void {
+function broadcast(boot = false): void {
   const value = snapshot()
   acceptSnapshot(value)
-  void emit('reader:snapshot', value)
+  // Settings hides on close and stays subscribed. Once a remote client has
+  // connected it needs full snapshots for the rest of this window's lifetime.
+  if (hasExternalClient) {
+    void emit('reader:snapshot', value)
+    return
+  }
+  // CLI watch starts from disk and only consumes session switches and higher
+  // line ids. Sync may reorder lines, so use the maximum, not the last element.
+  const switched = value.sessions.activeId !== lastEmittedSession
+  let latest: ReaderSnapshot['lines'][number] | undefined
+  const added = []
+  for (const line of value.lines) {
+    if (!latest || line.id > latest.id) latest = line
+    if (!boot && !switched && line.id > lastEmittedLineId) added.push(line)
+  }
+  lastEmittedSession = value.sessions.activeId
+  lastEmittedLineId = latest?.id ?? 0
+  if (!boot && (switched || added.length)) {
+    const lines = switched && latest ? [latest] : added
+    void emit('reader:snapshot', { sessions: value.sessions, lines })
+  }
 }
 async function flush(): Promise<void> {
   await store.flushLines()
@@ -138,7 +168,7 @@ async function selectSource(source: SourceName | null, force = false): Promise<v
   if (match) await sessions.switchSession(match)
   else await sessions.createSession(source.name || source.appName)
   bindings[sourceKey(source)!] = sessions.getActiveSession().id
-  await setSetting('texthookerSourceSessions', bindings)
+  await setSetting('texthookerSourceSessions', { ...bindings })
 }
 /**
  * A hooked game and its session go together (Settings → Text Hooker): the game's lines go to its
@@ -162,7 +192,7 @@ async function linkHookedGame(exe: string): Promise<boolean> {
     const windowKey = sourceKey(currentSource)
     if (windowKey && bindings[windowKey] !== session.id) {
       bindings[windowKey] = session.id
-      await setSetting('texthookerSourceSessions', bindings)
+      await setSetting('texthookerSourceSessions', { ...bindings })
     }
   }
   game.exe = exe
@@ -200,6 +230,7 @@ function repeatsLastReading(texts: string[]): boolean {
   return previous.length === texts.length && previous.every((text, i) => text === texts[i])
 }
 async function ingestHistory(entries: ScanEntry[]): Promise<void> {
+  if (!entries.length) return
   // Every new entry is logged before anything is written: a refresh of Auto OCR arrives as one
   // change (`history_add_many`), and writing the session after each of its lines held the rest
   // back, so they came in a line at a time. Lines reach disk before the acknowledgment, as they
@@ -339,7 +370,7 @@ function handle(module: string, method: string, args: unknown[], sessionId?: str
       value = await target[method](...args)
       if (module === 'sessions' && ['switchSession', 'createSession'].includes(method) && sourceKey(currentSource)) {
         bindings[sourceKey(currentSource)!] = sessions.getActiveSession().id
-        await setSetting('texthookerSourceSessions', bindings)
+        await setSetting('texthookerSourceSessions', { ...bindings })
       }
       await flush()
       pokeSync()
@@ -348,42 +379,23 @@ function handle(module: string, method: string, args: unknown[], sessionId?: str
     return value
   })
 }
+export function isHostCoreReady(): boolean {
+  return coreReady
+}
+/**
+ * Starts the Log host and resolves as soon as sessions and lines are ready to paint,
+ * while notebook, presets and event listeners finish hydrating immediately after.
+ */
+export function startHostForLog(): Promise<void> {
+  void startHost().catch(() => undefined)
+  return coreStartup!
+}
 export function startHost(): Promise<void> {
-  if (!startup)
-    startup = (async () => {
-      // Which account's Log this is: every file path starts with its profile folder.
-      await loadProfileRoot()
-      await loadSettings()
-      // The language being read, which ingest's line filter needs before the first line.
-      await loadLanguage()
-      await sessions.migrateIfNeeded()
-      await sessions.loadSessions()
-      // Each is its own file in the profile (the lines and notebook in the active session's), so
-      // they load together: one after another they were most of the Log's wait at launch.
-      await Promise.all([stats.loadStats(), presets.loadPresets(), store.loadLines(), notebook.loadNotebook()])
-      // Scans that repeat a line already logged are dropped upstream (the history merge and the
-      // automatic scanners remember what they published). Once the log is cleared, or another
-      // session's lines are loaded in its place, that line may no longer be there, so they must
-      // forget it too, or scanning it again shows nothing.
-      store.subscribe((event) => {
-        if (event.type === 'clear' || event.type === 'load') void invoke('history_merge_reset').catch(reportError)
-      })
-      ;[bindings, seen] = await Promise.all([
-        getSetting<typeof bindings>('texthookerSourceSessions', {}),
-        getSetting<typeof seen>('texthookerIngestedHistory', [])
-      ])
-      store.onLinesFlushed(pokeSync)
-      // The browser extension's session menus follow the sessions (browser_bridge.rs).
-      const tellBrowser = (manifest: ReturnType<typeof sessions.getManifest>): void => {
-        void invoke('browser_sessions', {
-          sessions: manifest.sessions.map(({ id, name }) => ({ id, name })),
-          active: manifest.activeId
-        }).catch(() => undefined)
-      }
-      tellBrowser(sessions.getManifest())
-      sessions.subscribeSessions(tellBrowser)
+  if (!startup) {
+    // Register all event listeners in parallel with disk reads instead of serially after them.
+    const listenersReady = Promise.all([
       // A tab asks for a session to be made (its first reading, or New session) or renamed.
-      await listen<{ request: number; op: 'create' | 'rename'; id?: string; name?: string | null }>(
+      listen<{ request: number; op: 'create' | 'rename'; id?: string; name?: string | null }>(
         'browser-session',
         (e) => {
           const { request, op, id, name } = e.payload
@@ -405,24 +417,20 @@ export function startHost(): Promise<void> {
             }
           }).catch(reportError)
         }
-      )
-      await listen<{ id: number; changed: SyncChanged }>('sync:release', (e) => {
+      ),
+      listen<{ id: number; changed: SyncChanged }>('sync:release', (e) => {
         releases.get(e.payload.id)?.(e.payload.changed)
         releases.delete(e.payload.id)
-      })
-      await listen<{ id: number }>('sync:hold', (e) => {
+      }),
+      listen<{ id: number }>('sync:hold', (e) => {
         void enqueue(async () => {
           await holdForSync(e.payload.id)
           broadcast()
         }).catch(reportError)
-      })
-      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function')
-        window.addEventListener('focus', () => {
-          void invoke('sync_local_changed', { reason: 'focus' }).catch(() => undefined)
-        })
+      }),
       // Another window's request, over events; the Log's own window calls `handle` directly
       // (bridge.ts `setLocalHost`), in order, without a round trip through native.
-      await listen<{
+      listen<{
         id: string
         module: string
         method: string
@@ -430,13 +438,15 @@ export function startHost(): Promise<void> {
         sessionId?: string
       }>('reader:request', (e) => {
         const { id, module, method, args, sessionId } = e.payload
+        // One-shot CLI calls (`cli-*`) only wait for `reader:response`; an external panel window
+        // uses UUID ids and relies on `reader:snapshot` updates while open.
+        if (!id.startsWith('cli-')) hasExternalClient = true
         handle(module, method, args, sessionId).then(
           (value) => emit('reader:response', { id, value }),
           (error) => emit('reader:response', { id, error: String(error) })
         )
-      })
-      setLocalHost(handle)
-      await listen<{ source?: SourceName; sessionSource?: SourceName | null }>('state', (e) => {
+      }),
+      listen<{ source?: SourceName; sessionSource?: SourceName | null }>('state', (e) => {
         // Gaming Mode with the screen chosen: the game being played names the session.
         const source = e.payload.sessionSource ?? e.payload.source
         if (source && sourceKey(source) !== sourceKey(currentSource))
@@ -444,8 +454,8 @@ export function startHost(): Promise<void> {
             await selectSource(source)
             broadcast()
           }).catch(reportError)
-      })
-      await listen<{ phase?: string; exe?: string | null }>('texthook-status', (e) => {
+      }),
+      listen<{ phase?: string; exe?: string | null }>('texthook-status', (e) => {
         const { phase, exe } = e.payload
         if (phase !== 'hooked' || !exe) {
           linkedGame = null
@@ -460,6 +470,62 @@ export function startHost(): Promise<void> {
           if (await linkHookedGame(exe)) broadcast()
         }).catch(reportError)
       })
+    ])
+
+    const manifestReady = Promise.all([
+      invoke<ArrayBuffer | number[]>('boot_log_bundle')
+        .then(decodeBootBundle)
+        .catch(() => null)
+        .then(async (bundle) => {
+          if (bundle) seedProfileRoot(bundle.profileRoot)
+          else await loadProfileRoot()
+          return bundle
+        }),
+      loadSettings(),
+      loadLanguage(),
+      getSetting<typeof bindings>('texthookerSourceSessions', {}),
+      getSetting<typeof seen>('texthookerIngestedHistory', [])
+    ]).then(async ([bundle, , , loadedBindings, loadedSeen]) => {
+      bindings = { ...loadedBindings }
+      seen = loadedSeen
+      const manifest = await sessions.loadSessions(bundle?.sessionsJson)
+      return manifest.activeId === bundle?.activeSessionId ? bundle : null
+    })
+    coreStartup = manifestReady.then(async (bundle) => {
+      await store.loadLines(bundle?.linesJson)
+      setLocalHost(handle)
+      broadcast(true)
+      coreReady = true
+    })
+    startup = Promise.all([
+      coreStartup,
+      listenersReady,
+      manifestReady.then((bundle) => notebook.loadNotebook(bundle?.notebookJson)),
+      manifestReady.then((bundle) => presets.loadPresets(bundle?.presetsJson)),
+      manifestReady.then((bundle) => stats.loadStats(bundle?.statsJson))
+    ]).then(async () => {
+      // Scans that repeat a line already logged are dropped upstream (the history merge and the
+      // automatic scanners remember what they published). Once the log is cleared, or another
+      // session's lines are loaded in its place, that line may no longer be there, so they must
+      // forget it too, or scanning it again shows nothing.
+      store.subscribe((event) => {
+        if (event.type === 'clear' || event.type === 'load') void invoke('history_merge_reset').catch(reportError)
+      })
+      store.onLinesFlushed(pokeSync)
+      // The browser extension's session menus follow the sessions (browser_bridge.rs).
+      const tellBrowser = (manifest: ReturnType<typeof sessions.getManifest>): void => {
+        void invoke('browser_sessions', {
+          sessions: manifest.sessions.map(({ id, name }) => ({ id, name })),
+          active: manifest.activeId
+        }).catch(() => undefined)
+      }
+      tellBrowser(sessions.getManifest())
+      sessions.subscribeSessions(tellBrowser)
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function')
+        window.addEventListener('focus', () => {
+          void invoke('sync_local_changed', { reason: 'focus' }).catch(() => undefined)
+        })
+
       let previousInput = getSettings().inputSource
       onSettingsChange((key, value) => {
         if (key === 'superTexthooker') {
@@ -489,14 +555,17 @@ export function startHost(): Promise<void> {
             broadcast()
           }).catch(reportError)
       })
-      await ingestHistory(await getSetting<ScanEntry[]>('scannedTextHistory', []))
-      await selectSource(await getSetting('lastSelectedSource', null))
+      // Read after subscribing so scans during disk I/O aren't missed.
+      const [history, source] = await Promise.all([
+        getSetting<ScanEntry[]>('scannedTextHistory', []),
+        getSetting<SourceName | null>('lastSelectedSource', null)
+      ])
+      await ingestHistory(history)
+      await selectSource(source)
+      // subscribeStats immediately publishes the fully hydrated snapshot.
       stats.subscribeStats(() => broadcast())
-      broadcast()
-    })().catch((error) => {
-      startup = null
-      throw error
     })
+  }
   return startup
 }
 function reportError(error: unknown): void {

@@ -74,7 +74,7 @@ export default defineConfig({
     outDir: here('dist/app'),
     emptyOutDir: true,
     target: 'safari17',
-    sourcemap: true,
+    sourcemap: process.env.KIMOCHI_SOURCEMAPS === '1',
     rollupOptions: {
       input: {
         panel: here('frontend/panel.html'),

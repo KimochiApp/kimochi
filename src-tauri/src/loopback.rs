@@ -577,14 +577,16 @@ fn serve_on(app: &tauri::AppHandle, listener: TcpListener, port: u16) -> Result<
                 return;
             }
         };
-        let router = axum::Router::new().fallback(handle).with_state(server);
+        // Every path uses the same admission checks and handler.
+        use axum::handler::Handler;
+        let service = handle.with_state(server).into_make_service();
         // Small writes go out at once: a relay link (relay_link.rs) carries short request/reply
         // frames, and Nagle would hold one back behind an unacknowledged write.
         use axum::serve::ListenerExt;
         let listener = listener.tap_io(|tcp| {
             let _ = tcp.set_nodelay(true);
         });
-        if let Err(error) = axum::serve(listener, router).await {
+        if let Err(error) = axum::serve(listener, service).await {
             eprintln!("kimochi: hachidori loopback server stopped: {error}");
         }
     });
@@ -597,26 +599,21 @@ async fn handle(
 ) -> axum::response::Response {
     use axum::http::{header, Method, StatusCode};
     let headers = request.headers();
-    let text = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let text = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok());
     let refuse = |status: StatusCode| {
         axum::response::Response::builder().status(status).body(axum::body::Body::empty()).unwrap_or_default()
     };
-    let echo = match admit(
-        text(header::HOST).as_deref(),
-        text(header::ORIGIN).as_deref(),
-        text(header::REFERER).as_deref(),
-        server.port,
-        &server.allowed,
-    ) {
-        Ok(echo) => echo,
-        Err(why) => {
-            report(
-                &server.app,
-                json!({ "check": "hachidori-loopback-refused", "why": why, "path": request.uri().path() }),
-            );
-            return refuse(StatusCode::FORBIDDEN);
-        }
-    };
+    let echo =
+        match admit(text(header::HOST), text(header::ORIGIN), text(header::REFERER), server.port, &server.allowed) {
+            Ok(echo) => echo,
+            Err(why) => {
+                report(
+                    &server.app,
+                    json!({ "check": "hachidori-loopback-refused", "why": why, "path": request.uri().path() }),
+                );
+                return refuse(StatusCode::FORBIDDEN);
+            }
+        };
     if request.uri().path() == crate::relay_link::PATH {
         // Hachidori's link to a sharing relay: only from Hachidori's own pages on this origin.
         if echo.as_deref() != Some(origin_of(server.port).as_str()) {
@@ -630,13 +627,25 @@ async fn handle(
         return crate::relay_link::bridge(request, move |value| report(&app, value)).await;
     }
     let method = request.method().clone();
-    let mut builder = axum::response::Response::builder()
-        .header(header::CACHE_CONTROL, "no-store")
-        .header(header::VARY, "Origin")
-        .header("X-Content-Type-Options", "nosniff");
-    for (name, value) in crate::extensions::isolation_headers(ENGINE, true) {
-        builder = builder.header(name, value);
-    }
+    // Only the invariant headers are shared. CORS, validators and length depend on
+    // this request or representation and must never leak into another response.
+    static BASE: OnceLock<axum::http::HeaderMap> = OnceLock::new();
+    let base = BASE.get_or_init(|| {
+        use axum::http::HeaderValue;
+        let mut headers = axum::http::HeaderMap::with_capacity(10);
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+        headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        for (name, value) in crate::extensions::isolation_headers(ENGINE, true) {
+            headers.insert(
+                header::HeaderName::from_bytes(name.as_bytes()).expect("isolation header"),
+                HeaderValue::from_static(value),
+            );
+        }
+        headers
+    });
+    let mut builder = axum::response::Response::builder();
+    *builder.headers_mut().unwrap() = base.clone();
     if let Some(origin) = &echo {
         builder = builder.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.as_str());
     }
@@ -651,18 +660,37 @@ async fn handle(
     if method != Method::GET && method != Method::HEAD {
         return refuse(StatusCode::METHOD_NOT_ALLOWED);
     }
-    let path = request.uri().path().to_string();
-    let app = server.app.clone();
-    let found = tauri::async_runtime::spawn_blocking(move || crate::extensions::lookup(&app, ENGINE, &path))
-        .await
-        .ok()
-        .flatten();
+    let path = request.uri().path();
+    // No disk access on a hit, so the async worker can answer directly.
+    let cached = match crate::extensions::target(path) {
+        Some(crate::extensions::Target::File(rel)) => crate::extension_store::cached(ENGINE, &rel),
+        _ => None,
+    };
+    let found = if cached.is_some() {
+        cached
+    } else {
+        let path = path.to_string();
+        let app = server.app.clone();
+        tauri::async_runtime::spawn_blocking(move || crate::extensions::lookup(&app, ENGINE, &path))
+            .await
+            .ok()
+            .flatten()
+    };
     match found {
-        Some((mime, bytes)) => builder
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::CONTENT_LENGTH, bytes.len())
-            .body(if method == Method::HEAD { axum::body::Body::empty() } else { axum::body::Body::from(bytes) })
-            .unwrap_or_default(),
+        Some(asset) => {
+            if crate::extensions::revalidate(&mut builder, headers, asset.etag.as_ref()) {
+                return builder.status(StatusCode::NOT_MODIFIED).body(axum::body::Body::empty()).unwrap_or_default();
+            }
+            builder
+                .header(header::CONTENT_TYPE, asset.mime)
+                .header(header::CONTENT_LENGTH, asset.length)
+                .body(if method == Method::HEAD {
+                    axum::body::Body::empty()
+                } else {
+                    axum::body::Body::from(asset.bytes)
+                })
+                .unwrap_or_default()
+        }
         None => builder.status(StatusCode::NOT_FOUND).body(axum::body::Body::empty()).unwrap_or_default(),
     }
 }

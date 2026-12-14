@@ -17,52 +17,70 @@ const subs = new Set<(s: Settings) => void>()
 const emit = (): void => {
   for (const fn of subs) fn(current)
 }
-const mergeDictionary = async (): Promise<void> => {
-  const dictionary = await getSetting<{
-    popupType: string
-    customApiUrl: string
-  }>('yomitanSettings', {
-    popupType: 'builtin',
-    customApiUrl: SETTINGS_DEFAULTS.yomitanApiUrl
-  })
+const applyDictionary = (dictionary: { popupType?: string; customApiUrl?: string } | null | undefined): void => {
+  const popupType = dictionary?.popupType ?? 'builtin'
+  const customApiUrl = dictionary?.customApiUrl ?? SETTINGS_DEFAULTS.yomitanApiUrl
   current = {
     ...current,
-    dictionaryMode: dictionary.popupType === 'custom-api' ? 'custom-api' : 'builtin',
+    dictionaryMode: popupType === 'custom-api' ? 'custom-api' : 'builtin',
     // Empty means the helper's default address (127.0.0.1:19633).
-    yomitanApiUrl: resolveYomitanApiUrl(dictionary.customApiUrl)
+    yomitanApiUrl: resolveYomitanApiUrl(customApiUrl)
   }
 }
-onNativeChange((key, value) => {
-  if (key === 'superTexthooker') {
-    // Gone (removed, or another account's settings loaded without it): the defaults.
-    const stored = (value ?? {}) as Partial<Settings>
-    current = {
-      ...SETTINGS_DEFAULTS,
-      ...stored,
-      inputSource: usableInputSource(inputSourceOf(stored), systemOs()),
-      alwaysOnTop: current.alwaysOnTop,
-      dictionaryMode: current.dictionaryMode,
-      yomitanApiUrl: current.yomitanApiUrl
+// The demo imports this module before installing its native mocks. Only the Log
+// and reader settings clients need these listeners, once they start loading.
+let listening = false
+function listenForChanges(): void {
+  if (listening) return
+  listening = true
+  onNativeChange((key, value) => {
+    if (key === 'superTexthooker') {
+      // Gone (removed, or another account's settings loaded without it): the defaults.
+      const stored = (value ?? {}) as Partial<Settings>
+      current = {
+        ...SETTINGS_DEFAULTS,
+        ...stored,
+        inputSource: usableInputSource(inputSourceOf(stored), systemOs()),
+        alwaysOnTop: current.alwaysOnTop,
+        dictionaryMode: current.dictionaryMode,
+        yomitanApiUrl: current.yomitanApiUrl
+      }
+      emit()
     }
-    emit()
-  }
-  if (key === 'yomitanSettings') void mergeDictionary().then(emit)
-})
+    if (key === 'yomitanSettings') {
+      applyDictionary(value as { popupType?: string; customApiUrl?: string } | null | undefined)
+      emit()
+    }
+  })
+  void listen<{ label: string; pinned?: boolean }>('panel:state', (e) => {
+    if (e.payload.label === 'log' && typeof e.payload.pinned === 'boolean') {
+      current = { ...current, alwaysOnTop: e.payload.pinned }
+      emit()
+    }
+  }).catch((error) => console.error('[reader] panel subscription failed:', error))
+}
 export function loadSettings(): Promise<Settings> {
   // A reopened Settings view needs the live snapshot, not the initial load's resolved value.
   if (loaded) return Promise.resolve(current)
+  listenForChanges()
   if (!loading)
     loading = (async () => {
-      const saved = await getSetting<Partial<Settings>>('superTexthooker', {})
+      const [saved, pins, dictionary] = await Promise.all([
+        getSetting<Partial<Settings>>('superTexthooker', {}),
+        getSetting<Record<string, boolean>>('nativeWindowPinned', {}),
+        getSetting<{ popupType: string; customApiUrl: string }>('yomitanSettings', {
+          popupType: 'builtin',
+          customApiUrl: SETTINGS_DEFAULTS.yomitanApiUrl
+        })
+      ])
       current = {
         ...SETTINGS_DEFAULTS,
         ...saved,
         // A Text Hooker input is OCR where games can't be hooked (`usableInputSource`).
-        inputSource: usableInputSource(inputSourceOf(saved), systemOs())
+        inputSource: usableInputSource(inputSourceOf(saved), systemOs()),
+        alwaysOnTop: pins.log ?? true
       }
-      const pins = await getSetting<Record<string, boolean>>('nativeWindowPinned', {})
-      current.alwaysOnTop = pins.log ?? true
-      await mergeDictionary()
+      applyDictionary(dictionary)
       loaded = true
       emit()
       return current
@@ -91,10 +109,3 @@ export function onSettingsChange(fn: (s: Settings) => void): () => void {
     subs.delete(fn)
   }
 }
-
-void listen<{ label: string; pinned?: boolean }>('panel:state', (e) => {
-  if (e.payload.label === 'log' && typeof e.payload.pinned === 'boolean') {
-    current = { ...current, alwaysOnTop: e.payload.pinned }
-    emit()
-  }
-})

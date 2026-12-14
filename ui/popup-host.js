@@ -53,28 +53,6 @@ if (!host) {
   throw new Error('The popup host needs the extension host shim injected by native.')
 }
 
-// The extension host fetches the manifest as it starts, and `Application.main` reads
-// it on its first line. Starting before it is ready fails there rather than here.
-await host.hub.ready
-
-const [{ Application }, { PopupFactory }, { Popup }] = await Promise.all([
-  import('/js/application.js'),
-  import('/js/app/popup-factory.js'),
-  import('/js/app/popup.js')
-])
-
-// Fail at startup rather than at the first lookup. If a Yomitan update renames either
-// of these, the popup would still open — positioned against this small window instead
-// of against the screen, or left wherever the window happened to be — and a popup in
-// the wrong place is a worse failure than a window that refuses to start. `_frame` is
-// assigned in the constructor, so it can only be checked on a real popup; `frameOf`
-// does that.
-for (const seam of ['_getViewport', '_getPosition']) {
-  if (typeof Popup.prototype[seam] !== 'function') {
-    throw new Error(`The popup host relies on Popup#${seam}, which this Yomitan build does not have.`)
-  }
-}
-
 /** Desktop rectangle each visible popup has been placed at. */
 const placed = new Map()
 const popupSources = new Map()
@@ -88,31 +66,69 @@ let anchors = []
 let displays = []
 let windowRect = null
 
+function displaysFromGnomeMonitors(monitors) {
+  return monitors.map((m, id) => ({ id, bounds: m, work_area: m.workArea, scale_factor: 1 }))
+}
+
 async function refreshDisplays() {
   try {
-    displays = await invoke('displays')
     if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
-      const status = await invoke('gnome_overlay', { operation: 'status', payload: null })
+      const [nativeDisplays, status] = await Promise.all([
+        invoke('displays'),
+        invoke('gnome_overlay', { operation: 'status', payload: null }).catch((error) => ({ error }))
+      ])
+      displays = nativeDisplays
+      if (status.error) throw status.error
       gnomeBridge = Boolean(status.available && status.desktopPopup)
       if (gnomeBridge) {
         if (status.sharedOverlay) window.__kimochiFrameBands.overlay = 0
-        displays = status.monitors.map((m, id) => ({ id, bounds: m, work_area: m.workArea, scale_factor: 1 }))
+        displays = displaysFromGnomeMonitors(status.monitors)
       }
+    } else {
+      displays = await invoke('displays')
     }
   } catch (error) {
     report({ check: 'popup-host-displays-failed', error: String(error?.message ?? error) })
   }
 }
-await refreshDisplays()
-// Kimochi's appearance, for a lookup that does not say which theme its page has (desktop OCR on
-// GNOME). Every other lookup brings its page's theme, and the popup frame follows that.
-try {
-  appearance = (await invoke('settings_all')).appearance ?? 'system'
-  await window.__TAURI__?.event?.listen('settings:changed', ({ payload }) => {
+
+// Start independent startup work in parallel with `host.hub.ready` and module imports:
+// display geometry, appearance setting, settings listener, and popup-bridge import.
+const displaysReady = refreshDisplays()
+const appearanceReady = Promise.all([
+  invoke('settings_get', { key: 'appearance' }).then((value) => {
+    if (typeof value === 'string' && value) appearance = value
+  }),
+  window.__TAURI__?.event?.listen('settings:changed', ({ payload }) => {
     if (payload.key === 'appearance') appearance = payload.value
   })
-} catch (error) {
+]).catch((error) => {
   report({ check: 'popup-host-appearance-failed', error: String(error?.message ?? error) })
+})
+
+// The extension host fetches the manifest as it starts, and `Application.main` reads
+// it on its first line. Starting before it is ready fails there rather than here.
+await host.hub.ready
+
+const [{ Application }, { PopupFactory }, { Popup }, popupBridge] = await Promise.all([
+  import('/js/application.js'),
+  import('/js/app/popup-factory.js'),
+  import('/js/app/popup.js'),
+  import('/spike/popup-bridge.js'),
+  displaysReady,
+  appearanceReady
+])
+
+// Fail at startup rather than at the first lookup. If a Yomitan update renames either
+// of these, the popup would still open — positioned against this small window instead
+// of against the screen, or left wherever the window happened to be — and a popup in
+// the wrong place is a worse failure than a window that refuses to start. `_frame` is
+// assigned in the constructor, so it can only be checked on a real popup; `frameOf`
+// does that.
+for (const seam of ['_getViewport', '_getPosition']) {
+  if (typeof Popup.prototype[seam] !== 'function') {
+    throw new Error(`The popup host relies on Popup#${seam}, which this Yomitan build does not have.`)
+  }
 }
 
 // The viewport Yomitan positions within: the work area of the display the scanned
@@ -463,7 +479,7 @@ Popup.prototype.hide = function (changeFocus) {
 // The Display's own resize handle. Original code all the way down: the popup asks its
 // parent frame to resize it, which is this window.
 // Build the popup's frame ahead of the first lookup rather than during it.
-const { prewarmPopups, replayIntoPopup, stylePopupFrames, trackPopupHover } = await import('/spike/popup-bridge.js')
+const { prewarmPopups, replayIntoPopup, stylePopupFrames, trackPopupHover } = popupBridge
 // This page is transparent, which Yomitan would read as a light site: each frame takes its
 // content's theme instead (the scanned window's), else Kimochi's appearance.
 stylePopupFrames(Popup, { fallbackTheme: resolvedTheme })
@@ -486,7 +502,7 @@ Popup.prototype.setFrameSize = async function (width, height) {
 /** The pop-up frame the pointer is over (`trackPopupHover`), and whether the Log was told it is. */
 let hovered = null
 let toldOver = false
-await window.__TAURI__?.event?.listen('popup-host:pointer', ({ payload }) => {
+const pointerListenReady = window.__TAURI__?.event?.listen('popup-host:pointer', ({ payload }) => {
   const origin = windowOrigin()
   if (!origin || typeof payload?.x !== 'number') return
   // Native sends one last sample with `over: false` as the pointer leaves this window.
@@ -523,17 +539,24 @@ await window.__TAURI__?.event?.listen('popup-host:pointer', ({ payload }) => {
 // On Windows the mouse hook (mouseguard.rs) consumes every press on this window's region before
 // the window sees it, and sends it here instead. Without this listener a click on the popup — its
 // Anki buttons, audio, links — reaches nothing at all.
-if (window.__KIMOCHI_PLATFORM__?.os === 'windows') {
-  const { installWindowsPointer } = await import('/spike/windows-pointer.js')
-  await installWindowsPointer(window, () => placed.keys())
-}
+const windowsPointerReady =
+  window.__KIMOCHI_PLATFORM__?.os === 'windows'
+    ? import('/spike/windows-pointer.js').then(({ installWindowsPointer }) =>
+        installWindowsPointer(window, () => placed.keys())
+      )
+    : null
 
 // A monitor added, removed or rearranged changes which work area a popup belongs in.
-await window.__TAURI__?.event?.listen('display-layout', () => void refreshDisplays())
+const displayLayoutListenReady = window.__TAURI__?.event?.listen('display-layout', () => void refreshDisplays())
 
 // The single backend lives in the overlay, which may still be starting. Ask rather
 // than assume: `Application.main` fails outright against a backend that is not ready.
-const reachable = await host.hub.waitForBackend(30000)
+const [reachable] = await Promise.all([
+  host.hub.waitForBackend(30000),
+  pointerListenReady,
+  windowsPointerReady,
+  displayLayoutListenReady
+])
 if (!reachable.ready) {
   report({ check: 'popup-host-backend-unavailable', error: reachable.error })
 }
@@ -612,6 +635,11 @@ await Application.main(false, async (application) => {
         if (serial !== generation) return
         const current = await invoke('gnome_overlay', { operation: 'status', payload: null })
         if (current.suspended || current.serial !== payload.serial) return
+        if (Array.isArray(current.monitors) && current.monitors.length > 0) {
+          displays = displaysFromGnomeMonitors(current.monitors)
+        } else if (displays.length === 0) {
+          await refreshDisplays()
+        }
         await invoke('gnome_overlay', {
           operation: 'highlight',
           payload: {
@@ -621,10 +649,10 @@ await Application.main(false, async (application) => {
           }
         })
         if (!result.dictionaryEntries.length) {
+          if (serial !== generation) return
           desktopPopup?.hide(false)
           return
         }
-        await refreshDisplays()
         desktopPopup ??= await factory.getOrCreatePopup({
           frameId: application.frameId,
           depth: 0,

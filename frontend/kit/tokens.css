@@ -7,7 +7,8 @@
  * roles are drawn from Radix Themes' slate + indigo scales, which already carry light and dark.
  */
 @import '@fontsource-variable/figtree/wght.css';
-@import '@fontsource-variable/noto-sans-jp/wght.css';
+/* Noto Sans JP Variable is loaded dynamically in `frontend/entries/jpFont.ts` on platforms
+   without a system Japanese font ahead of it in `--k-font-jp` (macOS uses Hiragino Sans). */
 
 :root {
   --ui-scale: 1;

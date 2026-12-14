@@ -1,19 +1,19 @@
 /** One settings page by name, for the Settings window and the main window's Settings view. */
-import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
+import { onDemand } from '../../shell/onDemand'
 import type { SettingsTabName } from '../../bridge/tauri'
 import { loadedSettingsPage, loadSettingsPage, preloadAllSettingsPagesWhenIdle } from './settingsPages'
-// The page scroller's styles. Imported here, not only by the Settings window's shell, because the
-// main window hosts pages too and must not depend on the (lazy) Settings window to bring them.
+// The page scroller's and settings panel's styles. Imported here, not eagerly in MainPanel,
+// so the Log's initial bundle only pays for them when Settings is opened.
+import '../settings-panel.css'
 import './settings-shell.css'
 
-// A page that has already arrived (preloaded, or shown before) renders at once: `lazy` alone would
-// suspend for a tick and swap the old page for an empty pane. The choice is made once per mount.
 function page(tab: SettingsTabName): ComponentType {
-  const Lazy = lazy(() => loadSettingsPage(tab))
-  return function SettingsPage(): ReactNode {
-    const [Ready] = useState(() => loadedSettingsPage(tab))
-    return Ready ? <Ready /> : <Lazy />
-  }
+  return onDemand(
+    () => loadSettingsPage(tab),
+    PageLoading,
+    () => loadedSettingsPage(tab)
+  )
 }
 const PAGES: Record<SettingsTabName, ComponentType> = {
   general: page('general'),
@@ -64,10 +64,8 @@ function PageLoaded({ children }: { children: ReactNode }): ReactNode {
 export function SettingsPageFor({ tab }: { tab: SettingsTabName }): ReactNode {
   const Page = PAGES[tab]
   return (
-    <Suspense fallback={<PageLoading />}>
-      <PageLoaded>
-        <Page />
-      </PageLoaded>
-    </Suspense>
+    <PageLoaded>
+      <Page />
+    </PageLoaded>
   )
 }

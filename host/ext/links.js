@@ -547,9 +547,11 @@ export async function serveRelay(hub, { tauri, label, engine, report }) {
   }
   lane.listen((payload, from) => onCall(payload, from, 'bc'))
   wsLane.listen((payload, from) => onCall(payload, from, 'ws'))
-  // Answer nothing until the fast lanes are open (or known not to be), so a window saying hello
-  // finds a fast lane if there is one, instead of settling on `ext_relay` for the whole session.
-  await Promise.all([lane.ready.catch(() => false), wsLane.ready.catch(() => false)])
+  // A partitioned or stalled iframe must not hold up a working WebSocket (and vice versa).
+  const opened = async (ready) => {
+    if (!(await ready)) throw Error('Fast lane unavailable')
+  }
+  await Promise.any([opened(lane.ready), opened(wsLane.ready)]).catch(() => {})
   await listenRelay(tauri, label, (payload, from) => onCall(payload, from, 'relay'), report)
   return {
     broadcast: (payload) => send(null, { kind: 'ext', engine, ...payload }).catch(() => {})
@@ -591,6 +593,11 @@ export function connectRelay(router, { tauri, label, engine, report, onNavigate,
     } else if (transport === 'ws') {
       sentOverLane = wsLane.send('overlay', payload)
     }
+    // A relay reply to a failed probe would incorrectly promote a closed lane.
+    if (!sentOverLane && op === 'hello' && transport !== 'relay') {
+      pending.delete(id)
+      throw Error('Fast lane closed')
+    }
     if (!sentOverLane) {
       void send('overlay', payload).catch((error) => {
         pending.get(id)?.reject(error)
@@ -601,24 +608,37 @@ export function connectRelay(router, { tauri, label, engine, report, onNavigate,
     return within(answer, timeoutMs, 'The overlay did not answer').finally(() => pending.delete(id))
   }
 
-  /** Say hello over BroadcastChannel, then loopback WebSocket, then `ext_relay`. */
+  // A dictionary hello consumes the pending navigation. Never race two hellos for it.
+  // Give a local socket a short head start when BC opens first, then take whichever is
+  // available. A live relay after a BC timeout means storage may be partitioned. Leave
+  // retries to the idle upgrade loop instead of taxing each startup status poll.
+  let skipChannel = false
+  const socketReady = wsLane.ready.catch(() => false)
+  const channelReady = lane.ready.catch(() => false)
   const helloOnce = async (timeoutMs) => {
-    if (await lane.ready.catch(() => false)) {
+    // When BC is ready, bound how long a slow socket may hold it up.
+    const socket = Promise.race([
+      socketReady,
+      channelReady.then((ok) => (ok && !skipChannel ? sleep(25).then(() => false) : socketReady))
+    ])
+    const order = activeTransport === 'bc' ? ['bc', 'ws'] : ['ws', 'bc']
+    let channelFailed = false
+    for (const transport of order) {
+      if (transport === 'bc') {
+        if (skipChannel || !(await channelReady)) continue
+      } else if (!(await socket)) continue
       try {
-        return { reply: await rawCall('hello', { node }, Math.min(LANE_HELLO_MS, timeoutMs), 'bc'), transport: 'bc' }
+        const reply = await rawCall('hello', { node }, Math.min(LANE_HELLO_MS, timeoutMs), transport)
+        return { reply, transport }
       } catch (error) {
-        // No hub on BroadcastChannel (yet, or this webview partitions third-party storage).
-        report({ check: 'ext-host-lane-hello', window: label, ok: false, error: describe(error) })
+        if (transport === 'bc') channelFailed = true
+        const check = transport === 'bc' ? 'ext-host-lane-hello' : 'ext-host-ws-lane-hello'
+        report({ check, window: label, ok: false, error: describe(error) })
       }
     }
-    if (await wsLane.ready.catch(() => false)) {
-      try {
-        return { reply: await rawCall('hello', { node }, Math.min(LANE_HELLO_MS, timeoutMs), 'ws'), transport: 'ws' }
-      } catch (error) {
-        report({ check: 'ext-host-ws-lane-hello', window: label, ok: false, error: describe(error) })
-      }
-    }
-    return { reply: await rawCall('hello', { node }, timeoutMs, 'relay'), transport: 'relay' }
+    const reply = await rawCall('hello', { node }, timeoutMs, 'relay')
+    if (channelFailed && activeTransport === 'relay') skipChannel = true
+    return { reply, transport: 'relay' }
   }
 
   const adopt = ({ reply, transport }) => {
@@ -632,6 +652,7 @@ export function connectRelay(router, { tauri, label, engine, report, onNavigate,
     // the lane was lost while it started (two hellos can be under way at once).
     const keepLane = wasLane && !overLane && reply.hub === hubInstance
     if (transport !== activeTransport && !keepLane) {
+      if (transport === 'bc') skipChannel = false
       activeTransport = transport
       status.lane = overLane
       report({
@@ -662,9 +683,9 @@ export function connectRelay(router, { tauri, label, engine, report, onNavigate,
   let upgrading = null
   const upgrade = () => {
     upgrading ??= (async () => {
-      const [bcReady, wsReady] = await Promise.all([lane.ready.catch(() => false), wsLane.ready.catch(() => false)])
+      const [bcReady, wsReady] = await Promise.all([channelReady, socketReady])
       if (!bcReady && !wsReady) return
-      const candidates = [bcReady ? 'bc' : null, wsReady ? 'ws' : null].filter(Boolean)
+      const candidates = [wsReady ? 'ws' : null, bcReady ? 'bc' : null].filter(Boolean)
       for (let attempt = 0; attempt < LANE_UPGRADE_TRIES && activeTransport === 'relay'; attempt += 1) {
         await sleep(LANE_UPGRADE_MS)
         if (activeTransport !== 'relay' || [...pending.values()].some((entry) => entry.op !== 'hello')) continue

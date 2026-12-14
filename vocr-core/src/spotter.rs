@@ -331,6 +331,33 @@ fn floor_div(a: i64, b: i64) -> i64 {
     a.div_euclid(b) // b > 0: Python's //
 }
 
+/// Each 2x2 cell in a map comes from four separate head channels.
+/// Interleave a pair of channels in one pass so writes stay contiguous.
+fn unpack(head: &[i8], hn: usize, wn: usize, t: usize, mh: usize, mw: usize) -> Vec<i8> {
+    let planes = 4 + t;
+    let mut out = vec![0i8; planes * mh * mw];
+    for p in 0..planes {
+        let channel = |q| if p < 4 { 4 * q + p } else { 16 + t * q + (p - 4) };
+        for y in 0..mh.min(hn * 2) {
+            let q = 2 * (y % 2);
+            let row = |ch: usize| {
+                let start = (ch * hn + y / 2) * wn;
+                &head[start..start + wn]
+            };
+            let (even, odd) = (row(channel(q)), row(channel(q + 1)));
+            let offset = (p * mh + y) * mw;
+            let (pairs, tail) = out[offset..offset + mw.min(2 * wn)].as_chunks_mut::<2>();
+            for (pair, (&left, &right)) in pairs.iter_mut().zip(even.iter().zip(odd)) {
+                *pair = [left, right];
+            }
+            if let [last] = tail {
+                *last = even[pairs.len()];
+            }
+        }
+    }
+    out
+}
+
 impl Spotter {
     pub fn load(path: &Path, threads: usize) -> Result<Self, Error> {
         let session = onnx::session(path, threads)?;
@@ -362,7 +389,8 @@ impl Spotter {
     }
 
     /// The decode's maps, (4 + T) planes of ceil(h / 4) x ceil(w / 4), from a network input.
-    fn maps(&mut self, x: &Grey) -> Result<(Vec<i64>, usize, usize), Error> {
+    /// Kept as `i8` (1 byte/cell instead of `i64`'s 8 bytes) while preserving exact `i64` decode math.
+    fn maps(&mut self, x: &Grey) -> Result<(Vec<i8>, usize, usize), Error> {
         let input = TensorRef::from_array_view(([1usize, 1, x.height, x.width], x.data.as_slice()))?;
         let outputs = self.session.run(ort::inputs!["grey" => input])?;
         let (shape, head) = outputs["head"].try_extract_tensor::<i8>()?;
@@ -372,30 +400,7 @@ impl Spotter {
             return Err(Error::Model(format!("spotter head has {c} channels")));
         }
         let (mh, mw) = (x.height.div_ceil(4), x.width.div_ceil(4));
-        let planes = 4 + t;
-        let mut out = vec![0i64; planes * mh * mw];
-        for dy in 0..2 {
-            for dx in 0..2 {
-                let q = 2 * dy + dx;
-                for p in 0..planes {
-                    let ch = if p < 4 { 4 * q + p } else { 16 + t * q + (p - 4) };
-                    for r in 0..hn {
-                        let row = 2 * r + dy;
-                        if row >= mh {
-                            continue;
-                        }
-                        for cc in 0..wn {
-                            let col = 2 * cc + dx;
-                            if col >= mw {
-                                continue;
-                            }
-                            out[(p * mh + row) * mw + col] = head[(ch * hn + r) * wn + cc] as i64;
-                        }
-                    }
-                }
-            }
-        }
-        Ok((out, mh, mw))
+        Ok((unpack(head, hn, wn, t, mh, mw), mh, mw))
     }
 
     /// Boxes on a frame or region (1 to 2048 px a side). `frame_size` is the frame the region was cut
@@ -420,19 +425,20 @@ impl Spotter {
         Ok(self.decode(&maps, mh, mw, f as i64, g))
     }
 
-    fn decode(&self, maps: &[i64], mh: usize, mw: usize, f: i64, g: &Grey) -> Spots {
+    fn decode(&self, maps: &[i8], mh: usize, mw: usize, f: i64, g: &Grey) -> Spots {
         let s = self.stride;
         let plane = |p: usize| &maps[p * mh * mw..(p + 1) * mh * mw];
         let (kmap, omap, a1map, a2map) = (plane(0), plane(1), plane(2), plane(3));
         let (w_, h_) = (g.width as i64, g.height as i64);
         let mask: Vec<bool> = kmap.iter().map(|&v| v > 0).collect();
         let mut cands: Vec<(Key, Raw)> = Vec::new();
+        let mut scores = Vec::with_capacity(1 + self.tags);
         for cells in components(&mask, mh, mw) {
             let n = cells.len();
             if n < self.min_cells {
                 continue;
             }
-            let at = |m: &[i64], (r, c): (usize, usize)| m[r * mw + c];
+            let at = |m: &[i8], (r, c): (usize, usize)| m[r * mw + c] as i64;
             let conf = floor_div(cells.iter().map(|&p| at(kmap, p)).sum(), n as i64);
             if conf < self.conf_min {
                 continue;
@@ -463,7 +469,8 @@ impl Spotter {
             if x1 <= x0 || y1 <= y0 {
                 continue;
             }
-            let mut scores = vec![0i64];
+            scores.clear();
+            scores.push(0i64);
             scores.extend((0..self.tags).map(|t| cells.iter().map(|&p| at(plane(4 + t), p)).sum::<i64>()));
             let mut tag = 0;
             for c in 1..scores.len() {
@@ -499,6 +506,25 @@ impl Spotter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpack_keeps_signed_values_and_odd_map_edges() {
+        let (hn, wn, t) = (3, 4, 2);
+        let head: Vec<_> = (0..(16 + 4 * t) * hn * wn).map(|i| i as i8).collect();
+        for (mh, mw) in [(6, 8), (5, 7), (1, 1), (7, 9)] {
+            let mut expected = vec![0; (4 + t) * mh * mw];
+            for p in 0..4 + t {
+                for y in 0..mh.min(2 * hn) {
+                    for x in 0..mw.min(2 * wn) {
+                        let q = (y % 2) * 2 + x % 2;
+                        let ch = if p < 4 { 4 * q + p } else { 16 + t * q + p - 4 };
+                        expected[(p * mh + y) * mw + x] = head[(ch * hn + y / 2) * wn + x / 2];
+                    }
+                }
+            }
+            assert_eq!(unpack(&head, hn, wn, t, mh, mw), expected);
+        }
+    }
 
     #[test]
     fn halve_rounds_and_repeats_the_edge() {

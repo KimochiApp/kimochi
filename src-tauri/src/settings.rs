@@ -285,30 +285,37 @@ impl Settings {
             }
         }
         let mut doc = self.doc.lock().unwrap();
-        let snapshot = doc.clone();
+        // Move displaced values into an undo log. Record intermediate nodes too:
+        // writing a.b can replace a scalar a or create a previously absent parent.
+        let mut undo = Vec::with_capacity(updates.len());
         for (path, value) in updates {
             let mut cursor = &mut *doc;
-            for part in &path[..path.len() - 1] {
-                if !cursor.get(*part).is_some_and(Value::is_object) {
-                    cursor[*part] = json!({});
+            for (index, &part) in path[..path.len() - 1].iter().enumerate() {
+                if !cursor.get(part).is_some_and(Value::is_object) {
+                    let old = cursor.as_object_mut().unwrap().insert(part.into(), json!({}));
+                    undo.push((&path[..=index], old));
                 }
-                cursor = cursor.get_mut(*part).unwrap();
+                cursor = cursor.get_mut(part).unwrap();
             }
             let leaf = path[path.len() - 1];
-            match value {
-                // Null removes a map entry rather than storing a null, so a cleared
-                // crop leaves no residue behind.
-                Value::Null => {
-                    if let Some(object) = cursor.as_object_mut() {
-                        object.remove(leaf);
-                    }
-                }
-                value => cursor[leaf] = value.clone(),
-            }
+            let object = cursor.as_object_mut().unwrap();
+            let old = if value.is_null() { object.remove(leaf) } else { object.insert(leaf.into(), value.clone()) };
+            undo.push((*path, old));
         }
         if let Err(e) = self.persist(&doc) {
-            // Roll the in-memory document back so it never disagrees with disk.
-            *doc = snapshot;
+            // Reverse order restores overlapping paths and repeated writes to one key.
+            for (path, old) in undo.into_iter().rev() {
+                let (leaf, parents) = path.split_last().unwrap();
+                let mut cursor = &mut *doc;
+                for &part in parents {
+                    cursor = &mut cursor[part];
+                }
+                if let Some(value) = old {
+                    cursor[*leaf] = value;
+                } else {
+                    cursor.as_object_mut().unwrap().remove(*leaf);
+                }
+            }
             return Err(e);
         }
         Ok(())
@@ -749,6 +756,24 @@ mod tests {
         s.set_path(&["cropRegions", "Safari"], Value::Null).unwrap();
         let regions = s.get("cropRegions").unwrap().unwrap();
         assert!(regions.get("Safari").is_none());
+    }
+
+    #[test]
+    fn failed_batch_restores_overlapping_paths() {
+        let mut s = store();
+        s.set("a", json!({"b": 1, "c": 2})).unwrap();
+        let before = s.all();
+        s.path = s.path.join("not-a-directory");
+        assert!(s
+            .set_many(&[
+                (&["a", "b", "nested"], json!(3)),
+                (&["a", "c"], Value::Null),
+                (&["a"], json!(4)),
+                (&["new", "key"], json!(true)),
+                (&["new", "key"], json!(false)),
+            ])
+            .is_err());
+        assert_eq!(s.all(), before);
     }
 
     #[test]

@@ -25,8 +25,52 @@ type Listener = (key: string, value: unknown) => void
 
 const listeners = new Set<Listener>()
 let subscribed: Promise<void> | null = null
-// Share concurrent reads (including StrictMode mounts), never cache a settled value.
+// Share concurrent reads (including StrictMode mounts), never cache a settled value unless
+// the whole store has been seeded and `settings:changed` is subscribed to keep it current.
 const pendingReads = new Map<string, Promise<unknown>>()
+// Only top-level keys with live notifications can stay cached. Native window placement
+// and pin/source commands also write directly to disk, without a settings event.
+let seeded: Map<string, unknown> | null = null
+interface EarlySettings {
+  changes: { key: string; value: unknown }[]
+  receive?: Listener
+  ready: Promise<boolean>
+  snapshot?: Promise<Record<string, unknown> | null>
+}
+const early = (globalThis as { __kimochiSettings?: EarlySettings }).__kimochiSettings
+let seeding: Map<string, unknown> | null = early ? new Map() : null
+
+function shapeValue(key: string, value: unknown): unknown {
+  return Object.hasOwn(SETTINGS_DEFAULTS, key) ? withDefaults(key as keyof Settings, value) : value
+}
+
+function updateSeeded(key: string, value: unknown): void {
+  const top = key.split('.')[0]
+  // Native announces the whole parent after dotted settings writes. Other native events
+  // (browserExtension.pages) may only announce a leaf, so invalidate until then.
+  for (const cache of [seeding, seeded]) {
+    if (!cache) continue
+    if (key === top) cache.set(key, value)
+    else cache.set(top, INVALID)
+  }
+}
+const INVALID = Symbol('invalid')
+
+export function hasSeed(key: string): boolean {
+  return (
+    seeded !== null &&
+    !key.includes('.') &&
+    key !== 'nativeWindowBounds' &&
+    key !== 'nativeWindowPinned' &&
+    key !== 'lastSelectedSource' &&
+    seeded.get(key) !== INVALID
+  )
+}
+
+export function seededValue<T>(key: string, fallback?: T): T {
+  if (!seeded?.has(key)) return (Object.hasOwn(SETTINGS_DEFAULTS, key) ? shapeValue(key, undefined) : fallback) as T
+  return (Object.hasOwn(SETTINGS_DEFAULTS, key) ? seeded.get(key) : (seeded.get(key) ?? fallback)) as T
+}
 
 function readStored(key: string): Promise<unknown> {
   const pending = pendingReads.get(key)
@@ -49,16 +93,49 @@ function notify(key: string, value: unknown): void {
   }
 }
 
-function ensureSubscribed(): void {
-  if (subscribed) return
-  subscribed = onSettingsChanged((key, value) => {
+function ensureSubscribed(): Promise<void> {
+  if (subscribed) return subscribed
+  const receive: Listener = (key, value) => {
     pendingReads.clear()
     // Shaped like a read: a value set elsewhere (another window, `kimochi settings set`) is
     // checked here too, not only when it is loaded.
-    const usable = key in SETTINGS_DEFAULTS ? withDefaults(key as keyof Settings, value) : value
+    const usable = shapeValue(key, value)
+    updateSeeded(key, usable)
     notify(key, usable)
-  }).then(() => undefined)
-  subscribed.catch((error) => console.error('[settings] change subscription failed:', error))
+  }
+  const subscribe = () => onSettingsChanged(receive).then(() => undefined)
+  const pending = early
+    ? early.ready.then((ok) => {
+        if (!ok) return subscribe()
+        early.receive = receive
+        for (const { key, value } of early.changes) receive(key, value)
+        early.changes.length = 0
+      })
+    : subscribe()
+  pending.catch((error) => {
+    seeded = null
+    if (subscribed === pending) subscribed = null
+    console.error('[settings] change subscription failed:', error)
+  })
+  subscribed = pending
+  return pending
+}
+
+/** Reuse only the subscribed HTML snapshot. Events received during the read win. */
+export async function seedSettings(): Promise<void> {
+  await ensureSubscribed()
+  const changes = seeding ?? new Map<string, unknown>()
+  seeding = changes
+  try {
+    const all = (await early?.snapshot) ?? (await settingsAll())
+    for (const [key, value] of Object.entries(all)) {
+      if (!changes.has(key)) changes.set(key, shapeValue(key, value))
+    }
+    seeded = changes
+  } finally {
+    if (early) delete early.snapshot
+    seeding = null
+  }
 }
 
 /**
@@ -66,6 +143,7 @@ function ensureSubscribed(): void {
  * value written before a field existed does not leave that field undefined.
  */
 export async function getSetting<T>(key: string, fallback?: T): Promise<T> {
+  if (hasSeed(key)) return seededValue(key, fallback)
   const stored = await readStored(key)
   if (key in SETTINGS_DEFAULTS) return withDefaults(key as keyof Settings, stored) as T
   if (stored !== null && stored !== undefined) return stored as T
@@ -76,13 +154,15 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
   pendingReads.clear()
   await settingsSet(key, value)
   pendingReads.clear()
+  const usable = shapeValue(key, value)
+  updateSeeded(key, usable)
   // The backend broadcasts to every window including this one, but notifying locally first keeps
   // the writing window responsive if the round trip is slow.
-  notify(key, value)
+  notify(key, usable)
 }
 
 export function onSettingsChange(listener: Listener): () => void {
-  ensureSubscribed()
+  void ensureSubscribed()
   listeners.add(listener)
   return () => listeners.delete(listener)
 }

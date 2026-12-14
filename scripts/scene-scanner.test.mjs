@@ -504,3 +504,137 @@ test('pointing at the text does not hold back a new line, only re-reads of what 
   assert.equal(state.scenes.at(-1), '明日は雨だそうです')
   assert.ok(scanner.requestsHeld, 'still within the hold')
 })
+
+// Model the native store separately from the scanner's reference counts. Record
+// standalone IPCs so even a redundant pin or a release of an absent frame is visible.
+function batchedCapture() {
+  const pins = new Set()
+  const calls = []
+  const retains = []
+  const releases = []
+  const state = { pins, calls, retains, releases }
+  const scanner = new SceneScanner({
+    now: () => 1000,
+    generation: () => 1,
+    onScene: async () => {},
+    recognize: async () => null,
+    retainFrame(frame) {
+      retains.push(frame)
+      pins.add(frame)
+    },
+    releaseFrame(frame) {
+      releases.push(frame)
+      pins.delete(frame)
+    },
+    async captureFrame(options = {}) {
+      calls.push(options)
+      if (state.fail) throw new Error('busy: capture failed')
+      const releasedPrev = pins.delete(options.releasePrev)
+      const frame = calls.length
+      const pinned = options.pin === true && !state.full
+      if (pinned) pins.add(frame)
+      state.duringCapture?.()
+      return {
+        frame,
+        pinned,
+        releasedPrev,
+        observation: { text: '', lines: [] },
+        generation: 1,
+        contentFingerprint: 'same',
+        ...state.sample
+      }
+    }
+  })
+  return { scanner, state }
+}
+
+test('steady captures batch pins and release only frames past the rescue window', async () => {
+  const { scanner, state } = batchedCapture()
+  for (let i = 1; i <= 20; i++) {
+    await scanner.tick()
+    const call = state.calls[i - 1]
+    assert.equal(call.pin, true)
+    assert.equal(call.releasePrev, i > 2 ? i - 2 : undefined)
+    assert.deepEqual([...state.pins], i === 1 ? [1] : [i - 1, i])
+  }
+  assert.equal(scanner.stats().pinFailures, 0)
+  assert.deepEqual(state.retains, [])
+  assert.deepEqual(state.releases, [])
+  scanner.stop()
+  await scanner.pinsSettled()
+  assert.equal(state.pins.size, 0)
+  assert.equal(state.releases.length, 2)
+})
+
+for (const operation of ['reset', 'pause', 'stop']) {
+  test(operation + ' during batched capture releases the unused pin exactly once', async () => {
+    const { scanner, state } = batchedCapture()
+    await scanner.tick()
+    await scanner.tick()
+    state.duringCapture = () => scanner[operation]()
+    await scanner.tick()
+    assert.equal(state.calls[2].releasePrev, 1)
+    assert.equal(state.pins.has(3), false)
+    scanner.stop()
+    await scanner.pinsSettled()
+    assert.equal(state.pins.size, 0)
+    assert.deepEqual(state.releases.sort(), [2, 3])
+  })
+}
+
+test('a full store reports a refused capture pin without retrying or releasing it', async () => {
+  const { scanner, state } = batchedCapture()
+  state.full = true
+  await scanner.tick()
+  assert.equal(scanner.stats().pinFailures, 1)
+  scanner.stop()
+  await scanner.pinsSettled()
+  assert.deepEqual(state.retains, [])
+  assert.deepEqual(state.releases, [])
+})
+
+test('a failed capture flushes the deferred release and keeps the latest usable frame', async () => {
+  const { scanner, state } = batchedCapture()
+  await scanner.tick()
+  await scanner.tick()
+  state.fail = true
+  assert.equal(await scanner.tick(), 'error')
+  assert.deepEqual(state.releases, [1])
+  assert.deepEqual([...state.pins], [2])
+  scanner.stop()
+  await scanner.pinsSettled()
+  assert.equal(state.pins.size, 0)
+})
+
+test('skipped and busy observer frames share one deferred pin slot', async () => {
+  const { scanner, state } = batchedCapture()
+  state.sample = { observerSkipped: true, observation: null }
+  assert.equal(await scanner.tick(), 'observed')
+  assert.deepEqual([...state.pins], [1])
+  state.sample = { observerBusy: true, observation: null }
+  assert.equal(await scanner.tick(), 'backoff')
+  assert.equal(state.calls[1].releasePrev, 1)
+  assert.deepEqual([...state.pins], [2])
+  scanner.stop()
+  await scanner.pinsSettled()
+  assert.equal(state.pins.size, 0)
+  assert.deepEqual(state.releases, [2])
+})
+
+test('identical captures still settle text and advance the rolling look cost', async () => {
+  const { scanner, state, step } = harness({ screen: () => DIALOGUE, recognise: (frame) => reading(frame.lines) })
+  state.pixels = true
+  state.lookMs = 2000
+  await step()
+  assert.equal(state.recognitions, 0)
+  const window = []
+  for (const cost of [25, 30, 30, 20, 55, 60, 10, 10, 5, 25, 70, 30, 90, 45, 45, 45, 45, 45]) {
+    state.lookMs = cost
+    await step()
+    window.push(cost)
+    if (window.length > 9) window.shift()
+    assert.equal(scanner.lookCostMs, [...window].sort((a, b) => a - b)[Math.floor(window.length / 2)])
+  }
+  assert.equal(state.reads, 1)
+  assert.equal(state.recognitions, 1)
+})

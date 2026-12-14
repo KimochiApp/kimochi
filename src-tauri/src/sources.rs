@@ -117,6 +117,31 @@ pub fn capture_whole(service: &Service, source_id: &str) -> Result<kimochi_captu
     capture_isolated(service, source_id)
 }
 
+/// For integer ratios the same N × N block covers each output pixel.
+/// Use the common 720p, 1080p, 1440p and 4K ratios for a 640px preview.
+fn shrink<const N: usize>(pixels: &[u8], width: usize) -> Vec<u8> {
+    const { assert!(N > 0 && N * N * 255 <= u16::MAX as usize) };
+    let stride = width * 4;
+    let mut out = Vec::with_capacity(pixels.len() / (N * N));
+    for strip in pixels.chunks_exact(stride * N) {
+        for x in (0..stride).step_by(4 * N) {
+            let mut sums = 0u64;
+            for row in 0..N {
+                let start = row * stride + x;
+                let block = &strip[start..start + N * 4];
+                for pixel in block.chunks_exact(4) {
+                    // Four 16-bit lanes. Even 6 x 6 opaque white fits without carrying.
+                    let rgba = u64::from(u32::from_le_bytes(pixel.try_into().unwrap()));
+                    sums += (rgba & 0x00ff00ff) | ((rgba & 0xff00ff00) << 24);
+                }
+            }
+            let channel = |shift: u32| (((sums >> shift) & 0xffff) / (N * N) as u64) as u8;
+            out.extend_from_slice(&[channel(0), channel(32), channel(16), channel(48)]);
+        }
+    }
+    out
+}
+
 /// Box-average downscale of tightly packed RGBA. Averaging rather than dropping
 /// pixels keeps small text legible in a thumbnail instead of aliasing it away.
 fn downscale(pixels: &[u8], width: u32, height: u32, edge: u32) -> (Vec<u8>, u32, u32) {
@@ -126,6 +151,18 @@ fn downscale(pixels: &[u8], width: u32, height: u32, edge: u32) -> (Vec<u8>, u32
     }
     let target_w = (width * edge / longest).max(1);
     let target_h = (height * edge / longest).max(1);
+    if width.is_multiple_of(target_w) && height.is_multiple_of(target_h) && width / target_w == height / target_h {
+        let scaled = match width / target_w {
+            2 => Some(shrink::<2>(pixels, width as usize)),
+            3 => Some(shrink::<3>(pixels, width as usize)),
+            4 => Some(shrink::<4>(pixels, width as usize)),
+            6 => Some(shrink::<6>(pixels, width as usize)),
+            _ => None,
+        };
+        if let Some(out) = scaled {
+            return (out, target_w, target_h);
+        }
+    }
     let mut out = Vec::with_capacity(target_w as usize * target_h as usize * 4);
     for ty in 0..target_h {
         let y0 = (ty * height / target_h) as usize;
@@ -212,12 +249,28 @@ fn entry(source: &Source, space: Option<&String>) -> Value {
 /// Kimochi's own windows are excluded: selecting the picker or the overlay would
 /// capture our own interface, and scanning it would feed OCR its own output.
 pub fn catalog() -> Result<Vec<Value>, String> {
-    // Bounds in desktop points, like every rectangle the UI sees.
+    catalog_entries(false)
+}
+
+/// Auto-hook only needs ids and kinds. Preserve picker order and eligibility
+/// (including windows on other macOS Spaces) without building full entries.
+pub fn catalog_entries(quiet: bool) -> Result<Vec<Value>, String> {
+    #[cfg(target_os = "macos")]
+    let mut spaces = std::collections::HashMap::new();
+    // macOS already reports desktop points.
+    #[cfg(target_os = "macos")]
+    let mut sources =
+        if quiet { platform::desktop_picker_sources()? } else { platform::picker_sources_with_spaces(&mut spaces)? };
+    #[cfg(not(target_os = "macos"))]
     let mut sources = platform::desktop_picker_sources()?;
     sources.sort_by(|a, b| {
         let rank = |s: &Source| u8::from(s.kind != "display");
         rank(a).cmp(&rank(b)).then_with(|| a.app.cmp(&b.app)).then_with(|| a.name.cmp(&b.name))
     });
+    if quiet {
+        return Ok(sources.iter().map(|s| json!({"id":s.id,"kind":s.kind})).collect());
+    }
+    #[cfg(not(target_os = "macos"))]
     let spaces = platform::source_spaces(&sources);
     let result: Vec<_> = sources.iter().map(|s| entry(s, spaces.get(&s.id))).collect();
     Ok(result)
@@ -295,10 +348,10 @@ pub fn hover_preview(service: &Shared, source_id: &str) -> Result<Value, String>
     }))
 }
 
-/// A fresh, uncached thumbnail of the chosen source for the main window's sidebar, which
+/// A fresh thumbnail of the chosen source for the main window's sidebar, which
 /// refreshes it every few seconds. It shares the source's running stream with scans and
 /// the hover preview, so it is a copy and a shrink rather than a capture of its own.
-pub fn live_thumbnail(service: &Shared, source_id: &str) -> Result<Value, String> {
+pub fn live_thumbnail(service: &Shared, source_id: &str, last_token: Option<&str>) -> Result<Value, String> {
     // Behind the game in Gaming Mode nobody sees the preview: skip the capture, shrink and
     // PNG encode (on the Deck they cost more than everything else Kimochi does while idle).
     #[cfg(target_os = "linux")]
@@ -309,15 +362,43 @@ pub fn live_thumbnail(service: &Shared, source_id: &str) -> Result<Value, String
     crate::platform::gnome::refresh_identity(service, source_id);
     let frame = capture_isolated(service, source_id)?;
     let (small, width, height) = downscale(&frame.pixels, frame.info.width, frame.info.height, LIVE_THUMBNAIL_EDGE);
-    let png = encode_png(&small, width, height)?;
-    Ok(json!({
-        "url": format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(&png)
-        ),
-        "width": width,
-        "height": height,
-    }))
+    live_preview(small, width, height, last_token)
+}
+
+/// A token identifies one exact scaled image in this process. Compare pixels
+/// and dimensions before acknowledging it, even for two frames of the same source.
+/// A new sidebar or an evicted token always gets a complete image.
+fn live_preview(pixels: Vec<u8>, width: u32, height: u32, last_token: Option<&str>) -> Result<Value, String> {
+    struct Preview {
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+        token: String,
+        url: String,
+    }
+    impl Preview {
+        fn response(&self, last_token: Option<&str>) -> Value {
+            if last_token == Some(self.token.as_str()) {
+                return json!({"unchanged": true, "token": self.token});
+            }
+            json!({"url":self.url, "width":self.width, "height":self.height, "token":self.token})
+        }
+    }
+    static LAST: std::sync::Mutex<Option<Preview>> = std::sync::Mutex::new(None);
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    if let Some(last) = LAST.lock().unwrap().as_ref() {
+        if last.width == width && last.height == height && last.pixels == pixels {
+            return Ok(last.response(last_token));
+        }
+    }
+    let png = encode_png(&pixels, width, height)?;
+    let mut url = String::from("data:image/png;base64,");
+    base64::engine::general_purpose::STANDARD.encode_string(png, &mut url);
+    let token = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string();
+    let preview = Preview { width, height, pixels, token, url };
+    let response = preview.response(None);
+    *LAST.lock().unwrap() = Some(preview);
+    Ok(response)
 }
 
 /// Select a source and keep the region saved for it, if any: what picking a source in the source
@@ -330,7 +411,7 @@ pub fn select_keeping_crop(service: &Shared, source_id: &str) -> Result<Value, S
     select_step("chosen", &source, Value::Null);
     let key = selection_crop_key(service, source.kind, &source.name, source.app.as_deref());
     let (crop, persist) = saved_or_content_crop(service, &key, &source.id);
-    commit_with_key(service, source_id, crop, Some(key), persist)
+    commit_with_key(service, source_id, crop, Some((source, key)), persist)
 }
 
 /// One step of choosing a source, recorded as it starts whether or not verbose logging is on: a
@@ -399,6 +480,8 @@ fn content_crop(source_id: &str) -> Option<Crop> {
 /// and stays whole). The scan on screen was read with the old crop and goes. Whether a crop was
 /// saved.
 pub fn adopt_content_crop(service: &Service, source_id: &str) -> bool {
+    // Even an already decided crop can have a different full-screen Anki key.
+    service.view.notify_state();
     if service.selection.lock().unwrap().as_deref() != Some(source_id) {
         return false;
     }
@@ -438,11 +521,11 @@ fn commit_with_key(
     service: &Shared,
     source_id: &str,
     crop: Option<Crop>,
-    saved_key: Option<String>,
+    resolved: Option<(Source, String)>,
     persist_crop: bool,
 ) -> Result<Value, String> {
     let had_crop = crop.is_some();
-    let result = commit_with_key_inner(service, source_id, crop, saved_key, persist_crop);
+    let result = commit_with_key_inner(service, source_id, crop, resolved, persist_crop);
     crate::debug_report::record_now(json!({
         "check": "source-select-step",
         "step": "committed",
@@ -477,20 +560,30 @@ fn commit_with_key_inner(
     service: &Shared,
     source_id: &str,
     crop: Option<Crop>,
-    saved_key: Option<String>,
+    resolved: Option<(Source, String)>,
     persist_crop: bool,
 ) -> Result<Value, String> {
-    let source = {
-        let mut backend = service.backend.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        backend.enumerate().map_err(err)?.into_iter().find(|s| s.id == source_id).ok_or_else(|| closed(source_id))?
+    let (source, key) = match resolved {
+        Some(pair) => pair,
+        None => {
+            let source = service
+                .backend
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .enumerate()
+                .map_err(err)?
+                .into_iter()
+                .find(|s| s.id == source_id)
+                .ok_or_else(|| closed(source_id))?;
+            let key = selection_crop_key(service, source.kind, &source.name, source.app.as_deref());
+            (source, key)
+        }
     };
     if let Some(crop) = crop {
         // Reuse capture-core's validation rather than re-deriving the rules here.
         crop_rect(Some(crop), crop.reference_width, crop.reference_height)
             .map_err(|e| format!("invalid: {}", e.message))?;
     }
-    let key =
-        saved_key.unwrap_or_else(|| selection_crop_key(service, source.kind, &source.name, source.app.as_deref()));
     let previous = saved_crop_for_key(service, &key);
     let crop_value = match crop {
         Some(crop) => serde_json::to_value(crop).unwrap(),
@@ -529,6 +622,7 @@ fn commit_with_key_inner(
             view.revision += 1;
         }
     }
+    service.view.notify_state();
     #[cfg(target_os = "linux")]
     platform::gnome::refresh_identity(service, &source.id);
     Ok(json!({ "sourceId": source.id, "crop": crop, "key": key }))
@@ -554,6 +648,7 @@ pub fn commit_anki(service: &Shared, source_id: &str, crop: Option<Crop>) -> Res
     };
     // Literal segments: an application name may contain a dot.
     service.settings.set_many(&[(&["ankiCropRegions", key.as_str()], value)])?;
+    service.view.notify_state();
     Ok(json!({ "sourceId": source.id, "crop": crop, "key": key }))
 }
 
@@ -947,6 +1042,46 @@ mod tests {
         let (out, w, h) = downscale(&pixels, 2, 1, 1);
         assert_eq!((w, h), (1, 1));
         assert_eq!(&out[..3], &[127, 127, 127]);
+    }
+
+    #[test]
+    fn integer_preview_ratios_average_each_channel_independently() {
+        for n in [2, 3, 4, 6] {
+            let (w, h) = (5 * n, 3 * n);
+            let input: Vec<u8> = (0..w * h * 4).map(|i| (i * 37 + i / 3) as u8).collect();
+            let (pixels, width, height) = downscale(&input, w, h, 5);
+            assert_eq!((width, height), (5, 3));
+            for y in 0..height {
+                for x in 0..width {
+                    for channel in 0..4 {
+                        let mut sum = 0;
+                        for row in y * n..(y + 1) * n {
+                            for col in x * n..(x + 1) * n {
+                                sum += u32::from(input[((row * w + col) * 4 + channel) as usize]);
+                            }
+                        }
+                        assert_eq!(pixels[((y * width + x) * 4 + channel) as usize], (sum / (n * n)) as u8);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn live_preview_reuses_only_identical_images() {
+        let frame = live_preview(solid(4, 3, 42), 4, 3, None).unwrap();
+        let token = frame["token"].as_str();
+        assert!(token.is_some());
+        let same = live_preview(solid(4, 3, 42), 4, 3, token).unwrap();
+        assert_eq!(same, json!({"unchanged":true,"token":token}));
+        assert!(same.to_string().len() < 100);
+        assert_eq!(frame, live_preview(solid(4, 3, 42), 4, 3, None).unwrap());
+        assert_eq!(frame, live_preview(solid(4, 3, 42), 4, 3, Some("stale")).unwrap());
+        assert_ne!(frame["url"], live_preview(solid(4, 3, 42), 3, 4, token).unwrap()["url"]);
+        let next = live_preview(solid(4, 3, 43), 4, 3, token).unwrap();
+        assert_ne!(frame["token"], next["token"]);
+        assert_ne!(frame["url"], next["url"]);
+        assert_eq!(frame["url"], live_preview(solid(4, 3, 42), 4, 3, token).unwrap()["url"]);
     }
 
     #[test]

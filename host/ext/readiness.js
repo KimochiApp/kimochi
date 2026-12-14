@@ -101,6 +101,9 @@ function tentenPhase(state) {
   }
 }
 
+/** Steady-state safety-net poll once Hachidori is ready (re-triggered immediately on changes). */
+const READY_POLL_MS = 60000
+
 /** One observer per hub; a normal content context uses the same APIs as the settings pages. */
 export function watchReadiness({ win, engine, chrome, publish, subscribe = () => {} }) {
   let stopped = false
@@ -109,15 +112,36 @@ export function watchReadiness({ win, engine, chrome, publish, subscribe = () =>
   let last = ''
   let engineStatus = null
   let installation = null
+  let polling = false
+  let repoll = false
+  let wasReady = false
   const send = (status) => {
     if (stopped || JSON.stringify(status) === last) return
     last = JSON.stringify(status)
     publish(status)
   }
   const schedule = (job, delay = 2000) => {
-    if (!stopped) timer = win.setTimeout(job, delay)
+    if (stopped) return
+    if (timer !== null) win.clearTimeout(timer)
+    timer = win.setTimeout(job, delay)
+  }
+  const triggerPoll = () => {
+    if (stopped || engine !== 'hachidori') return
+    if (polling) {
+      repoll = true
+      return
+    }
+    if (timer !== null) {
+      win.clearTimeout(timer)
+      timer = null
+    }
+    void poll()
   }
   const poll = async () => {
+    if (stopped) return
+    polling = true
+    repoll = false
+    timer = null
     let delay = 2000
     try {
       const reply = await chrome.runtime.sendMessage({
@@ -131,14 +155,26 @@ export function watchReadiness({ win, engine, chrome, publish, subscribe = () =>
       // Loading an installed engine is brief. Do not hide its completion behind
       // the idle poll interval; actual download progress comes through setup events.
       if (!installation && (status.phase === 'starting' || status.phase === 'installing')) delay = 250
+      // Confirm readiness once at the normal interval, then rely on change events
+      // with a one-minute safety poll.
+      else if (status.phase === 'ready' && wasReady) delay = READY_POLL_MS
+      wasReady = status.phase === 'ready'
     } catch {
+      wasReady = false
       send({
         phase: 'starting',
         message: 'Waiting for Hachidori’s dictionary engine. Its settings remain available.'
       })
+    } finally {
+      polling = false
     }
-    schedule(poll, delay)
+    if (repoll) triggerPoll()
+    else schedule(poll, delay)
   }
+  const onStorageChanged = (changes, area) => {
+    if (area === 'local' && changes && 'dictionaryState' in changes) triggerPoll()
+  }
+  if (engine === 'hachidori') chrome.storage?.onChanged?.addListener?.(onStorageChanged)
   const connect = () => {
     try {
       port = chrome.runtime.connect({ name: 'options' })
@@ -163,12 +199,14 @@ export function watchReadiness({ win, engine, chrome, publish, subscribe = () =>
     if (installation?.runId === message.runId && installation.sequence >= message.sequence) return
     installation = message
     send(hachidoriReadiness(engineStatus, installation))
+    if (message.finished !== false || wasReady) triggerPoll()
   })
   if (engine === 'tenten') connect()
   else void poll()
   const stop = () => {
     stopped = true
     win.clearTimeout(timer)
+    if (engine === 'hachidori') chrome.storage?.onChanged?.removeListener?.(onStorageChanged)
     port?.disconnect()
   }
   win.addEventListener('pagehide', stop, { once: true })

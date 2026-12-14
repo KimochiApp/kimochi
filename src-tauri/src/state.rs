@@ -810,6 +810,203 @@ impl HoverIntent {
     }
 }
 
+/// One pending notification is enough: the receiver reads the latest view.
+/// A write while it is emitting stays pending for the next pass.
+pub struct ViewStore {
+    inner: Mutex<(View, BroadcastState)>,
+    changed: OnceLock<std::sync::mpsc::SyncSender<()>>,
+    cursor: OnceLock<std::thread::Thread>,
+}
+
+impl ViewStore {
+    pub fn new(view: View) -> Self {
+        let previous = BroadcastState::new(&view);
+        Self { inner: Mutex::new((view, previous)), changed: OnceLock::new(), cursor: OnceLock::new() }
+    }
+
+    pub fn subscribe(&self) -> std::sync::mpsc::Receiver<()> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.changed.set(tx).expect("one state broadcaster");
+        rx
+    }
+
+    pub fn register_cursor(&self) {
+        self.cursor.set(std::thread::current()).expect("one cursor poll");
+    }
+
+    pub fn notify_state(&self) {
+        if let Some(tx) = self.changed.get() {
+            let _ = tx.try_send(());
+        }
+    }
+
+    pub fn lock(&self) -> std::sync::LockResult<ViewGuard<'_>> {
+        let wrap = |view| ViewGuard { view, store: self, changed: false, idle: false };
+        self.inner.lock().map(wrap).map_err(|e| std::sync::PoisonError::new(wrap(e.into_inner())))
+    }
+}
+
+/// All writers, including hotkeys and background OCR, go through this guard.
+/// Read-only locks never signal. Capture input availability before the first write.
+pub struct ViewGuard<'a> {
+    view: std::sync::MutexGuard<'a, (View, BroadcastState)>,
+    store: &'a ViewStore,
+    changed: bool,
+    idle: bool,
+}
+
+impl std::ops::Deref for ViewGuard<'_> {
+    type Target = View;
+    fn deref(&self) -> &View {
+        &self.view.0
+    }
+}
+
+impl std::ops::DerefMut for ViewGuard<'_> {
+    fn deref_mut(&mut self) -> &mut View {
+        if !self.changed {
+            self.idle = self.view.0.regions.is_empty() && !self.view.0.dictionary;
+            self.changed = true;
+        }
+        &mut self.view.0
+    }
+}
+
+impl Drop for ViewGuard<'_> {
+    fn drop(&mut self) {
+        if self.changed {
+            if self.idle && (!self.view.0.regions.is_empty() || self.view.0.dictionary) {
+                if let Some(cursor) = self.store.cursor.get() {
+                    cursor.unpark();
+                }
+            }
+            let (view, previous) = &mut *self.view;
+            if previous.update(view) {
+                self.store.notify_state();
+            }
+        }
+    }
+}
+
+/// Exactly the view fields watched by the panel broadcaster. Comparing here
+/// keeps pointer movement, region updates and repeated writes off its queue.
+/// Strings retain their buffers and only copy when the content changes.
+pub struct BroadcastState {
+    flags: BroadcastFlags,
+    status: String,
+    frontmost: Option<String>,
+}
+
+#[derive(PartialEq)]
+struct BroadcastFlags {
+    revision: u64,
+    action_seq: u64,
+    scanning: bool,
+    auto_ocr: bool,
+    overlays: (bool, bool, bool),
+    dictionary: bool,
+    dismiss: u64,
+    logs: usize,
+    focus: SourceFocus,
+    throttled: bool,
+}
+
+impl BroadcastFlags {
+    fn new(v: &View) -> Self {
+        Self {
+            revision: v.revision,
+            action_seq: v.action_seq,
+            scanning: v.scanning,
+            auto_ocr: v.auto_ocr,
+            overlays: (v.overlay_visible, v.text_overlay_visible, v.debug_overlay_visible),
+            dictionary: v.dictionary,
+            dismiss: v.dismiss,
+            logs: v.logs.len(),
+            focus: v.source_focus,
+            throttled: v.overlay_throttled,
+        }
+    }
+}
+
+impl BroadcastState {
+    pub fn new(v: &View) -> Self {
+        Self { flags: BroadcastFlags::new(v), status: v.status.clone(), frontmost: v.frontmost_app.clone() }
+    }
+
+    pub fn update(&mut self, v: &View) -> bool {
+        let flags = BroadcastFlags::new(v);
+        let mut changed = self.flags != flags;
+        self.flags = flags;
+        if self.status != v.status {
+            self.status.clone_from(&v.status);
+            changed = true;
+        }
+        if self.frontmost != v.frontmost_app {
+            self.frontmost.clone_from(&v.frontmost_app);
+            changed = true;
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod notification_tests {
+    use super::*;
+
+    #[test]
+    fn pointer_and_repeated_writes_do_not_wake_the_broadcaster() {
+        let store = ViewStore::new(View::default());
+        let changes = store.subscribe();
+        for i in 0..1000 {
+            let mut v = store.lock().unwrap();
+            v.interactive = i % 2 == 0;
+            v.shift_gate = !v.interactive;
+            v.regions.insert("overlay".into(), vec![Region::default()]);
+            v.status = String::new();
+        }
+        assert!(changes.try_recv().is_err());
+        store.lock().unwrap().dismiss += 1;
+        assert!(changes.try_recv().is_ok());
+    }
+
+    #[test]
+    fn only_writes_wake_the_broadcaster_and_bursts_coalesce() {
+        let store = ViewStore::new(View::default());
+        let changes = store.subscribe();
+        assert_eq!(store.lock().unwrap().revision, 0);
+        assert!(changes.try_recv().is_err());
+        store.lock().unwrap().status = "reading".into();
+        store.lock().unwrap().revision += 1;
+        assert!(changes.try_recv().is_ok());
+        assert!(changes.try_recv().is_err());
+        store.notify_state();
+        assert!(changes.try_recv().is_ok());
+    }
+
+    #[test]
+    fn publishing_input_wakes_a_parked_cursor() {
+        for dictionary in [false, true] {
+            let store = Arc::new(ViewStore::new(View::default()));
+            let worker = store.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let poll = std::thread::spawn(move || {
+                worker.register_cursor();
+                tx.send(()).unwrap();
+                std::thread::park_timeout(Duration::from_secs(5));
+                tx.send(()).unwrap();
+            });
+            rx.recv().unwrap();
+            if dictionary {
+                store.lock().unwrap().dictionary = true;
+            } else {
+                store.lock().unwrap().regions.insert("overlay".into(), vec![Region::default()]);
+            }
+            rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            poll.join().unwrap();
+        }
+    }
+}
+
 pub struct Service {
     pub backend: Mutex<Box<dyn CaptureBackend>>,
     /// The local first-pass text observer, behind its own lock.
@@ -820,7 +1017,7 @@ pub struct Service {
     pub observer: Mutex<crate::text_observer::Observers>,
     pub images: Mutex<Images>,
     pub settings: Arc<Settings>,
-    pub view: Mutex<View>,
+    pub view: ViewStore,
     /// The committed source id. Session-scoped and never persisted directly; a
     /// descriptive record is persisted instead and resolved on restart.
     pub selection: Mutex<Option<String>>,

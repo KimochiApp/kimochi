@@ -457,10 +457,15 @@ async fn warm(base_url: String, texts: Vec<String>, lane: Arc<Lane>, ticket: u64
             if !current() {
                 return false;
             }
-            if lane.gate.available_permits() > 0 && lane.quiet_for() >= WARM_IDLE {
+            let remaining = WARM_IDLE.saturating_sub(lane.quiet_for());
+            if !remaining.is_zero() {
+                tokio::time::sleep(remaining).await;
+            } else if lane.gate.available_permits() > 0 {
                 return true;
+            } else {
+                // Do not queue ahead of interactive requests on the semaphore.
+                tokio::time::sleep(Duration::from_millis(40)).await;
             }
-            tokio::time::sleep(Duration::from_millis(40)).await;
         }
     };
     let mut seen = std::collections::HashSet::new();

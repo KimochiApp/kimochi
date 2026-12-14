@@ -23,6 +23,10 @@ const LOG_REPLY: Duration = Duration::from_secs(15);
 /// How long a request waits for the Log window to finish loading (a cold start).
 const LOG_READY: Duration = Duration::from_secs(30);
 
+// A quick quit can race the startup worker. Serialize publication with endpoint
+// removal, including when exit runs before the worker has even started.
+static STOPPED: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+
 /// Start listening and publish the endpoint. Failures are recorded, never fatal: the app runs
 /// the same without its command line.
 pub fn start(app: &tauri::AppHandle) -> Result<Value, String> {
@@ -38,7 +42,12 @@ pub fn start(app: &tauri::AppHandle) -> Result<Value, String> {
     };
     let path = endpoint::endpoint_path(endpoint::FLAVOR).ok_or("no data folder")?;
     let bytes = serde_json::to_vec_pretty(&endpoint).map_err(|e| e.to_string())?;
+    let stopped = STOPPED.lock().unwrap_or_else(|e| e.into_inner());
+    if *stopped {
+        return Err("shutting down".into());
+    }
     crate::account::write_private(&path, Some(&bytes))?;
+    drop(stopped);
     let app = app.clone();
     let token = endpoint.token.clone();
     std::thread::Builder::new()
@@ -57,6 +66,7 @@ pub fn start(app: &tauri::AppHandle) -> Result<Value, String> {
 
 /// Remove the endpoint file at exit, if it is still ours (a newer launch may have replaced it).
 pub fn stop() {
+    *STOPPED.lock().unwrap_or_else(|e| e.into_inner()) = true;
     let Some(path) = endpoint::endpoint_path(endpoint::FLAVOR) else { return };
     let ours = std::fs::read(&path)
         .ok()
