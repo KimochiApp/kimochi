@@ -49,6 +49,7 @@ mod manga_ocr;
 mod meiki_ocr;
 mod model_store;
 mod mouse_buttons;
+mod ocr_resize;
 mod ocr_result;
 #[cfg(target_os = "windows")]
 #[path = "platform/windows/oneocr.rs"]

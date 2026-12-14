@@ -331,6 +331,33 @@ fn floor_div(a: i64, b: i64) -> i64 {
     a.div_euclid(b) // b > 0: Python's //
 }
 
+/// Each 2x2 cell in a map comes from four separate head channels.
+/// Interleave a pair of channels in one pass so writes stay contiguous.
+fn unpack(head: &[i8], hn: usize, wn: usize, t: usize, mh: usize, mw: usize) -> Vec<i8> {
+    let planes = 4 + t;
+    let mut out = vec![0i8; planes * mh * mw];
+    for p in 0..planes {
+        let channel = |q| if p < 4 { 4 * q + p } else { 16 + t * q + (p - 4) };
+        for y in 0..mh.min(hn * 2) {
+            let q = 2 * (y % 2);
+            let row = |ch: usize| {
+                let start = (ch * hn + y / 2) * wn;
+                &head[start..start + wn]
+            };
+            let (even, odd) = (row(channel(q)), row(channel(q + 1)));
+            let offset = (p * mh + y) * mw;
+            let (pairs, tail) = out[offset..offset + mw.min(2 * wn)].as_chunks_mut::<2>();
+            for (pair, (&left, &right)) in pairs.iter_mut().zip(even.iter().zip(odd)) {
+                *pair = [left, right];
+            }
+            if let [last] = tail {
+                *last = even[pairs.len()];
+            }
+        }
+    }
+    out
+}
+
 impl Spotter {
     pub fn load(path: &Path, threads: usize) -> Result<Self, Error> {
         let session = onnx::session(path, threads)?;
@@ -373,28 +400,7 @@ impl Spotter {
             return Err(Error::Model(format!("spotter head has {c} channels")));
         }
         let (mh, mw) = (x.height.div_ceil(4), x.width.div_ceil(4));
-        let planes = 4 + t;
-        let mut out = vec![0i8; planes * mh * mw];
-        for p in 0..planes {
-            let plane_out = &mut out[p * mh * mw..(p + 1) * mh * mw];
-            for dy in 0..2 {
-                let max_r = mh.saturating_sub(dy).div_ceil(2).min(hn);
-                for dx in 0..2 {
-                    let max_c = mw.saturating_sub(dx).div_ceil(2).min(wn);
-                    let q = 2 * dy + dx;
-                    let ch = if p < 4 { 4 * q + p } else { 16 + t * q + (p - 4) };
-                    let ch_base = ch * hn * wn;
-                    for r in 0..max_r {
-                        let src_row = &head[ch_base + r * wn..ch_base + r * wn + max_c];
-                        let dst_row = &mut plane_out[(2 * r + dy) * mw..];
-                        for (cc, &val) in src_row.iter().enumerate() {
-                            dst_row[2 * cc + dx] = val;
-                        }
-                    }
-                }
-            }
-        }
-        Ok((out, mh, mw))
+        Ok((unpack(head, hn, wn, t, mh, mw), mh, mw))
     }
 
     /// Boxes on a frame or region (1 to 2048 px a side). `frame_size` is the frame the region was cut
@@ -500,6 +506,25 @@ impl Spotter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpack_keeps_signed_values_and_odd_map_edges() {
+        let (hn, wn, t) = (3, 4, 2);
+        let head: Vec<_> = (0..(16 + 4 * t) * hn * wn).map(|i| i as i8).collect();
+        for (mh, mw) in [(6, 8), (5, 7), (1, 1), (7, 9)] {
+            let mut expected = vec![0; (4 + t) * mh * mw];
+            for p in 0..4 + t {
+                for y in 0..mh.min(2 * hn) {
+                    for x in 0..mw.min(2 * wn) {
+                        let q = (y % 2) * 2 + x % 2;
+                        let ch = if p < 4 { 4 * q + p } else { 16 + t * q + p - 4 };
+                        expected[(p * mh + y) * mw + x] = head[(ch * hn + y / 2) * wn + x / 2];
+                    }
+                }
+            }
+            assert_eq!(unpack(&head, hn, wn, t, mh, mw), expected);
+        }
+    }
 
     #[test]
     fn halve_rounds_and_repeats_the_edge() {

@@ -287,9 +287,9 @@ impl CharLm {
             );
             let hyps_len = sc.hyps.len();
             sc.ranked.extend(sc.new.iter().enumerate().filter(|(_, e)| e.2 > NEG).map(|(j, e)| (e.2, hyps_len + j)));
-            sc.ranked.sort_unstable_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));
+            keep_best(&mut sc.ranked, s.beam);
             sc.next.clear();
-            for &(_, idx) in sc.ranked.iter().take(s.beam) {
+            for &(_, idx) in &sc.ranked {
                 if idx < hyps_len {
                     sc.next.push((sc.hyps[idx].0, sc.stay[idx][0], sc.stay[idx][1]));
                 } else {
@@ -349,8 +349,19 @@ fn find_in_levels(levels: &[Level], k: usize, parent: i64, t: i64) -> i64 {
 }
 
 /// (log P(t | state) in Q10, the next state): `vocr_lm.c` lm_score.
+#[inline]
 fn score_levels(order: usize, levels: &[Level], state: &State, t: i64) -> (i64, State) {
-    let n = order;
+    // The shipped trigram model has two context slots. A constant bound
+    // lets the compiler unroll both loops and the state copy.
+    if order == 3 {
+        score(3, levels, state, t)
+    } else {
+        score(order, levels, state, t)
+    }
+}
+
+#[inline(always)]
+fn score(n: usize, levels: &[Level], state: &State, t: i64) -> (i64, State) {
     let mut e = [NONE; MAX_ORDER];
     for k in 1..n {
         let p = state[k - 1];
@@ -378,6 +389,16 @@ fn score_levels(order: usize, levels: &[Level], state: &State, t: i64) -> (i64, 
     next[0] = t;
     next[1..(n - 1)].copy_from_slice(&e[1..(n - 1)]);
     (lp, next)
+}
+
+/// The original candidate index breaks ties even at the beam boundary.
+fn keep_best(ranked: &mut Vec<(i64, usize)>, beam: usize) {
+    let rank = |x: &(i64, usize), y: &(i64, usize)| y.0.cmp(&x.0).then(x.1.cmp(&y.1));
+    if ranked.len() > beam {
+        ranked.select_nth_unstable_by(beam, rank);
+        ranked.truncate(beam);
+    }
+    ranked.sort_unstable_by(rank);
 }
 
 fn same_prefix(par: &[i64], cls: &[i64], mut x: i64, mut y: i64) -> bool {
@@ -459,6 +480,18 @@ fn bracket_next(st: u32, r: u8) -> (u32, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_ranking_matches_full_sort_including_ties() {
+        for beam in [0, 1, 8, 64, 100] {
+            let mut candidates: Vec<_> = (0..64).map(|i| ((i * 37 % 5) as i64, i)).collect();
+            let mut expected = candidates.clone();
+            expected.sort_by_key(|&(score, idx)| (std::cmp::Reverse(score), idx));
+            expected.truncate(beam);
+            keep_best(&mut candidates, beam);
+            assert_eq!(candidates, expected);
+        }
+    }
 
     #[test]
     fn margins_and_brackets() {

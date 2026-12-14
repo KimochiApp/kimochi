@@ -311,18 +311,34 @@ struct Grey {
 
 impl Grey {
     /// `height` rows of `width` RGB (`channels` 3) or RGBA (4) pixels, `stride` bytes apart,
-    /// converted to 1-channel grey first and scaled down by `scale` when it is below 1.
+    /// scaled in colour before rounding to grey, as in the original pipeline.
     fn of(data: &[u8], width: u32, height: u32, stride: usize, channels: usize, scale: f64) -> Self {
-        let pixels = wire::grey_pixels(data, width as usize, height as usize, stride, channels);
         if scale == 1. {
+            let mut pixels = Vec::with_capacity(width as usize * height as usize);
+            for row in data.chunks(stride).take(height as usize) {
+                // Keep the pixel stride constant in the inner loop for vectorization.
+                let row = &row[..width as usize * channels];
+                match channels {
+                    3 => pixels.extend(row.as_chunks::<3>().0.iter().map(|&[r, g, b]| wire::grey(r, g, b))),
+                    4 => pixels.extend(row.as_chunks::<4>().0.iter().map(|&[r, g, b, _]| wire::grey(r, g, b))),
+                    _ => unreachable!("RGB or RGBA"),
+                }
+            }
             return Self { pixels, width, height };
         }
-        let new_width = ((f64::from(width) * scale).floor() as u32).max(1);
-        let new_height = ((f64::from(height) * scale).floor() as u32).max(1);
-        // Area averaging preserves thin strokes without resizing four colour channels.
-        let resized = kimochi_vocr::Grey::new(width as usize, height as usize, pixels)
-            .resize_area(new_width as usize, new_height as usize);
-        Self { pixels: resized.data, width: new_width, height: new_height }
+        let size = |n| ((f64::from(n) * scale).floor() as u32).max(1);
+        let target = (size(width), size(height));
+        let filter = crate::ocr_resize::Filter::Triangle;
+        let pixels = match channels {
+            3 => crate::ocr_resize::resize(data, (width, height), stride, target, filter, |[r, g, b]| {
+                [wire::grey(r, g, b)]
+            }),
+            4 => crate::ocr_resize::resize(data, (width, height), stride, target, filter, |[r, g, b, _]| {
+                [wire::grey(r, g, b)]
+            }),
+            _ => unreachable!("RGB or RGBA"),
+        };
+        Self { pixels, width: target.0, height: target.1 }
     }
 
     fn request(&self) -> Request {
@@ -630,6 +646,15 @@ mod tests {
             let from_rgb = Grey::of(&rgb, width, height, width as usize * 3, 3, scale);
             let from_rgba = Grey::of(&rgba, width, height, stride, 4, scale);
             assert_eq!(from_rgb.pixels, from_rgba.pixels);
+            let original = image::RgbImage::from_raw(width, height, rgb.clone()).unwrap();
+            let resized = image::imageops::resize(
+                &original,
+                from_rgb.width,
+                from_rgb.height,
+                image::imageops::FilterType::Triangle,
+            );
+            let expected: Vec<_> = resized.pixels().map(|p| wire::grey(p[0], p[1], p[2])).collect();
+            assert_eq!(from_rgb.pixels, expected);
             assert_eq!((from_rgb.width, from_rgb.height), (from_rgba.width, from_rgba.height));
             assert_eq!(from_rgb.rows().count(), from_rgb.height as usize);
             assert_eq!(from_rgb.request().pixel_bytes().unwrap(), from_rgb.pixels.len());

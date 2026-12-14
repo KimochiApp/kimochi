@@ -48,6 +48,17 @@ impl Grey {
         if w == self.width && h == self.height {
             return self.clone();
         }
+        // Exact box averages for common whole-frame reductions. A 3x3 mean
+        // is at least 1/18 from a half-integer, well beyond f32 rounding
+        // error. Halves and quarters in a 2x2 mean are exactly representable.
+        if w > 0 && h > 0 {
+            if self.width == 3 * w && self.height == 3 * h {
+                return self.reduce::<3>(w, h);
+            }
+            if self.width == 2 * w && self.height == 2 * h {
+                return self.reduce::<2>(w, h);
+            }
+        }
         let ys = spans(self.height, h);
         // Horizontal pass into f32 rows, then vertical with `x` innermost for cache locality
         // and SIMD auto-vectorization.
@@ -92,6 +103,25 @@ impl Grey {
             let dst_row = &mut data[y * w..(y + 1) * w];
             for (d, &v) in dst_row.iter_mut().zip(&acc) {
                 *d = v.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        Grey { width: w, height: h, data }
+    }
+
+    fn reduce<const N: usize>(&self, w: usize, h: usize) -> Grey {
+        let mut data = vec![0; w * h];
+        let area = (N * N) as u16;
+        for (src, dst) in self.data.chunks_exact(self.width * N).zip(data.chunks_exact_mut(w)) {
+            let rows: [&[[u8; N]]; N] =
+                std::array::from_fn(|r| src[r * self.width..(r + 1) * self.width].as_chunks::<N>().0);
+            for (x, pixel) in dst.iter_mut().enumerate() {
+                let mut sum = 0u16;
+                for row in rows {
+                    for v in row[x] {
+                        sum += u16::from(v);
+                    }
+                }
+                *pixel = ((sum + area / 2) / area) as u8;
             }
         }
         Grey { width: w, height: h, data }
@@ -274,6 +304,21 @@ mod tests {
         }
         let (inv, _) = preprocess(&g, true, 32, 8, 1024);
         assert_eq!(inv[0], 255);
+    }
+
+    #[test]
+    fn integer_reductions_round_at_the_original_boundaries() {
+        for n in [2usize, 3] {
+            let area = n * n;
+            for sum in 0..=255 * area {
+                let pixels = (0..area).map(|i| sum.saturating_sub(i * 255).min(255) as u8).collect();
+                let g = Grey::new(n, n, pixels);
+                let k = 1.0 / n as f32;
+                let reference: f32 =
+                    g.data.chunks_exact(n).map(|row| row.iter().map(|&v| v as f32 * k).sum::<f32>() * k).sum();
+                assert_eq!(g.resize_area(1, 1).data, [reference.round() as u8]);
+            }
+        }
     }
 
     #[test]

@@ -32,7 +32,6 @@ const API_KEY: &str = "AIzaSyDr2UxVnv_U85AbhhY8XSHSIavUW0DC-sY";
 /// Larger images are scaled down to this many pixels before upload, keeping the aspect ratio
 /// (owocr's limit).
 const MAX_PIXELS: u64 = 3_000_000;
-const JPEG_QUALITY: u8 = 88;
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// `lens.Platform.PLATFORM_WEB`, `lens.Surface.SURFACE_CHROMIUM`,
 /// `lens.LensOverlayFilterType.AUTO_FILTER`.
@@ -207,7 +206,7 @@ pub(crate) mod proto {
     }
 }
 
-/// The image as it is uploaded: encoded image bytes (JPEG/PNG) and their dimensions.
+/// The image as it is uploaded: PNG bytes and their dimensions.
 struct Upload {
     bytes: Vec<u8>,
     width: u32,
@@ -287,33 +286,23 @@ fn dimensions(png: &[u8]) -> Result<(u32, u32), String> {
         .map_err(|e| format!("native: unreadable capture: {e}"))
 }
 
-fn encode_jpeg(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
-    let mut out = Vec::with_capacity((width as usize * height as usize) / 4);
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY);
-    encoder
-        .encode(rgb, width, height, image::ExtendedColorType::Rgb8)
+/// Preserve the original Lanczos3 filter, including alpha, and send a lossless PNG.
+fn prepare_rgba(rgba: &[u8], width: u32, height: u32, stride: usize, size: (u32, u32)) -> Result<Upload, String> {
+    use image::ImageEncoder;
+    let pixels = crate::ocr_resize::resize::<4, 4>(
+        rgba,
+        (width, height),
+        stride,
+        size,
+        crate::ocr_resize::Filter::Lanczos3,
+        |p| p,
+    );
+    let (width, height) = size;
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut bytes)
+        .write_image(&pixels, width, height, image::ExtendedColorType::Rgba8)
         .map_err(|e| format!("native: could not encode the capture: {e}"))?;
-    Ok(out)
-}
-
-/// Average each colour plane over the source pixels it covers, including partial
-/// pixels at the edges. Drop the capture's alpha and any padding between rows.
-fn prepare_rgba(rgba: &[u8], width: u32, height: u32, stride: usize, (w, h): (u32, u32)) -> Result<Upload, String> {
-    let mut rgb = vec![0u8; w as usize * h as usize * 3];
-    let rows = || rgba.chunks(stride).take(height as usize).map(|row| &row.as_chunks::<4>().0[..width as usize]);
-    // Process one plane at a time to bound temporary storage on large displays.
-    for channel in 0..3 {
-        let mut plane = Vec::with_capacity(width as usize * height as usize);
-        for row in rows() {
-            plane.extend(row.iter().map(|p| p[channel]));
-        }
-        let resized =
-            kimochi_vocr::Grey::new(width as usize, height as usize, plane).resize_area(w as usize, h as usize);
-        for (pixel, value) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(resized.data) {
-            pixel[channel] = value;
-        }
-    }
-    Ok(Upload { bytes: encode_jpeg(&rgb, w, h)?, width: w, height: h })
+    Ok(Upload { bytes, width, height })
 }
 
 /// Keep small encoded captures intact. Large captures use the same filter as raw frames.
@@ -739,23 +728,26 @@ mod tests {
     }
 
     #[test]
-    fn scaled_request_carries_a_jpeg_without_row_padding() {
-        let mut row = [40u8, 120, 200, 255].repeat(20);
-        row.extend([255; 8]);
-        let solid = row.repeat(20);
-        let size = (12, 12);
-        let large = prepare_rgba(&solid, 20, 20, row.len(), size).unwrap();
+    fn scaled_request_matches_lanczos_png_without_row_padding() {
+        let original = image::RgbaImage::from_fn(67, 39, |x, y| {
+            image::Rgba([(x * y) as u8, (x * 13) as u8, (y * 29) as u8, (x + y) as u8])
+        });
+        let mut padded = Vec::new();
+        for row in original.chunks_exact(67 * 4) {
+            padded.extend_from_slice(row);
+            padded.extend([255; 5]);
+        }
+        let size = (41, 23);
+        let large = prepare_rgba(&padded, 67, 39, 67 * 4 + 5, size).unwrap();
         assert_eq!((large.width, large.height), size);
         let message = request(large, 1, [0; 16], crate::language::get("ja"));
         let wire = prost::Message::encode_to_vec(&message);
         let message: proto::ServerRequest = prost::Message::decode(wire.as_slice()).unwrap();
         let payload = message.objects_request.unwrap().image_data.unwrap().payload.unwrap();
-        assert_eq!(&payload.image_bytes[..2], &[0xff, 0xd8]);
-        let decoded = image::load_from_memory(&payload.image_bytes).unwrap().into_rgb8();
-        assert_eq!(decoded.dimensions(), size);
-        for (&value, expected) in decoded.get_pixel(11, 11).0.iter().zip([40, 120, 200]) {
-            assert!(value.abs_diff(expected) <= 2);
-        }
+        let decoded =
+            image::load_from_memory_with_format(&payload.image_bytes, image::ImageFormat::Png).unwrap().into_rgba8();
+        let expected = image::imageops::resize(&original, size.0, size.1, image::imageops::FilterType::Lanczos3);
+        assert_eq!(decoded, expected);
     }
 
     /// One real request, run by hand: `KIMOCHI_LENS_IMAGE=path/to.png cargo test --

@@ -44,6 +44,7 @@ crc32fast = "1.5"
 # Unpacks the Agent engine's injector, which Frida publishes xz-compressed only (text_hook/store.rs).
 lzma-rs = "0.3"
 png = "0.18"
+rayon = "1"
 # Google Lens OCR (google_lens.rs): its request and response are protobuf, declared by hand with
 # prost's derive. Already in the lock file.
 prost = "0.14"
