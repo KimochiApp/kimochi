@@ -572,6 +572,18 @@ pub async fn show_popover(
         })
     });
 
+    // Start autoplay media alongside the fields, before waiting for placement.
+    // Only the media continuation awaits this task, never the definition path.
+    let first_media = (fetch_media && fields.is_some()).then(|| {
+        let (base_url, term) = (base_url.clone(), term.clone());
+        tokio::spawn(async move {
+            if LOOKUP_GEN[level].load(Ordering::Relaxed) != gen {
+                return None;
+            }
+            yomitan::ankifields_media_cached(&base_url, &term, 1).await.ok()
+        })
+    });
+
     prepare_level(&app, level);
     if tokio::time::timeout(std::time::Duration::from_secs(5), wait_until_ready(level)).await.is_err() {
         return Err("Dictionary popup is still loading; retry shortly".into());
@@ -779,7 +791,7 @@ pub async fn show_popover(
     // Four steps:
     //   1. the first entries, no media (tens of ms), usually already shown above
     //   2. every entry, no media, when the first answer may not have had them all
-    //   3. the first entry's media (after 1), put on that entry as soon as it lands, so
+    //   3. the first entry's media (started with 1), put on that entry as soon as it lands, so
     //      its audio plays at once
     //   4. every entry's fields + media (audio downloads can take seconds) → re-emit with
     //      audio/dictionary media attached; the frontend reconciles in place.
@@ -838,20 +850,17 @@ pub async fn show_popover(
             }
         };
 
-        // Start autoplay only once the first fields are delivered. A single-threaded
-        // helper must never put an audio download ahead of the first definition.
-        if fetch_media && is_current() {
+        if let Some(first_media) = first_media {
             let (shown, emit) = (shown.clone(), emit.clone());
-            let (base_url, term) = (base_url.clone(), term2.clone());
             tauri::async_runtime::spawn(async move {
-                let Ok(v) = yomitan::ankifields_media_cached(&base_url, &term, 1).await else { return };
-                let Some(first) = extract_entries(&v).into_iter().next() else { return };
-                let mut s = shown.lock().unwrap_or_else(|p| p.into_inner());
-                if s.all_media || !s.entries.first().is_some_and(|e| same_entry(&first, e)) {
+                let Ok(Some(v)) = first_media.await else { return };
+                if !is_current() {
                     return;
                 }
+                let Some(first) = extract_entries(&v).into_iter().next() else { return };
                 let audio = extract_media(&v, "audioMedia");
                 let dictionary = extract_media(&v, "dictionaryMedia");
+                let mut s = shown.lock().unwrap_or_else(|p| p.into_inner());
                 let update = apply_first_media_update(gen, &mut s, first, audio, dictionary);
                 emit(&s, update);
             });
@@ -1004,6 +1013,11 @@ fn apply_first_media_update(
     audio: Vec<MediaItem>,
     dictionary: Vec<MediaItem>,
 ) -> MediaUpdate {
+    // The full result may have won the race, or the lookup may have changed
+    // its first match while this request was in flight.
+    if shown.all_media || !shown.entries.first().is_some_and(|e| same_entry(&first, e)) {
+        return MediaUpdate::Unchanged;
+    }
     let update = media_update(lookup_id, shown, std::slice::from_ref(&first), audio, dictionary);
     shown.entries[0] = first;
     update
@@ -1333,6 +1347,20 @@ mod tests {
             apply_all_media_update(42, &mut shown, all_with_media, vec![a0, a2], vec![]),
             MediaUpdate::Unchanged
         ));
+    }
+
+    #[test]
+    fn first_media_ignores_duplicate_mismatched_and_late_results() {
+        let entry = serde_json::json!({"expression":"猫","audio":"full"});
+        let mut shown = Shown { entries: vec![entry.clone()], ..Default::default() };
+        let early = serde_json::json!({"expression":"猫","audio":"early"});
+        for (all_media, first) in
+            [(false, entry.clone()), (false, serde_json::json!({"expression":"犬"})), (true, early)]
+        {
+            shown.all_media = all_media;
+            assert!(matches!(apply_first_media_update(42, &mut shown, first, vec![], vec![]), MediaUpdate::Unchanged));
+            assert_eq!(shown.entries[0], entry);
+        }
     }
 
     #[test]
