@@ -132,7 +132,12 @@ impl Stream {
                 &mut err,
             )
         };
-        (!raw.is_null()).then_some(Self { raw, api })
+        // Only an opened stream owns a handle. Dropping a null handle calls
+        // pa_simple_free(NULL), which aborts the process.
+        if raw.is_null() {
+            return None;
+        }
+        Some(Self { raw, api })
     }
 
     fn write(&self, chunk: &[u8]) -> bool {
@@ -278,6 +283,36 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_connection_never_frees_a_null_stream() {
+        static FREES: AtomicU64 = AtomicU64::new(0);
+        unsafe extern "C" fn unavailable(
+            _: *const c_char,
+            _: *const c_char,
+            _: c_int,
+            _: *const c_char,
+            _: *const c_char,
+            _: *const PaSampleSpec,
+            _: *const c_void,
+            _: *const c_void,
+            _: *mut c_int,
+        ) -> *mut c_void {
+            std::ptr::null_mut()
+        }
+        unsafe extern "C" fn write(_: *mut c_void, _: *const c_void, _: usize, _: *mut c_int) -> c_int {
+            -1
+        }
+        unsafe extern "C" fn unused(_: *mut c_void, _: *mut c_int) -> c_int {
+            -1
+        }
+        unsafe extern "C" fn free(_: *mut c_void) {
+            FREES.fetch_add(1, Ordering::Relaxed);
+        }
+        static UNAVAILABLE: Api = Api { new: unavailable, write, drain: unused, flush: unused, free };
+        assert!(Stream::open(&UNAVAILABLE, 48_000, 1).is_none());
+        assert_eq!(FREES.load(Ordering::Relaxed), 0);
+    }
 
     #[test]
     fn chunk_bytes_stays_frame_aligned() {
