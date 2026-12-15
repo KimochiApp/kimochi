@@ -135,8 +135,10 @@ impl Stream {
         // Only an opened stream owns a handle. Dropping a null handle calls
         // pa_simple_free(NULL), which aborts the process.
         if raw.is_null() {
+            crate::debug_report::count("audio-stream-failed");
             return None;
         }
+        crate::debug_report::count("audio-stream-open");
         Some(Self { raw, api })
     }
 
@@ -162,6 +164,7 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
+        crate::debug_report::count("audio-stream-free");
         unsafe { (self.api.free)(self.raw) };
     }
 }
@@ -241,6 +244,7 @@ fn worker(q: &'static Queue) {
                 break;
             }
             if !stream.write(chunk) {
+                crate::debug_report::count("audio-write-failed");
                 failed = true;
                 break;
             }
@@ -260,6 +264,7 @@ pub fn play_pcm(pcm: Vec<u8>, sample_rate: u32, channels: u8) -> Result<bool, St
         return Ok(false);
     }
     validate_pcm(&pcm, sample_rate, channels)?;
+    crate::debug_report::count("audio-clip");
     let gen = PLAY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let q = queue();
     if let Ok(mut pending) = q.pending.lock() {

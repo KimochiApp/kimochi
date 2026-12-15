@@ -543,6 +543,7 @@ pub(crate) mod backend {
             region: [u32; 4],
             order: PixelOrder,
         ) {
+            crate::counters::PW_BYTES.add(data.len() as u64);
             let mut raw = self.raw.lock().unwrap();
             let mut bytes = raw.take().map(|r| r.bytes).unwrap_or_default();
             bytes.clear();
@@ -600,6 +601,7 @@ pub(crate) mod backend {
                 [left.checked_add(x)?, top.checked_add(y)?, w, h],
                 frame.order,
             )?;
+            crate::counters::CONVERSIONS.add(1);
             let latest = Arc::new(LatestFrame { pixels, width: w, height: h });
             if (w, h) == (fw, fh) {
                 *converted = Some((generation, latest.clone()));
@@ -1406,6 +1408,9 @@ pub(crate) mod backend {
                     })
                 });
                 data.negotiated |= data.format.is_some();
+                if data.format.is_some() {
+                    crate::counters::PW_FORMATS.add(1);
+                }
                 if data.shared.report {
                     let negotiated = data.format.map(|f| {
                         let memory = if f.modifier.is_some() { "dmabuf" } else { "shm" };
@@ -1434,8 +1439,10 @@ pub(crate) mod backend {
                 let Some(mut buffer) = stream.dequeue_buffer() else {
                     return;
                 };
+                crate::counters::PW_BUFFERS.add(1);
                 // Only the newest matters; older ones go straight back.
                 while let Some(newer) = stream.dequeue_buffer() {
+                    crate::counters::PW_BUFFERS.add(1);
                     buffer = newer;
                 }
                 let crop = buffer
@@ -1477,6 +1484,7 @@ pub(crate) mod backend {
                         })
                         .collect::<Option<Vec<_>>>();
                     if let Some(bytes) = planes.and_then(|planes| reader.read(fourcc, modifier, w, h, &planes)) {
+                        crate::counters::PW_DMABUF_FRAMES.add(1);
                         data.publish(bytes, 0, w as i32 * 4, (w, h), region, order);
                     }
                     return;
@@ -1509,6 +1517,7 @@ pub(crate) mod backend {
                 };
                 let valid = &bytes[..bytes.len().min(offset.saturating_add(size))];
                 if plane_layout(valid.len(), offset, stride, w, h, region).is_some() {
+                    crate::counters::PW_SHM_FRAMES.add(1);
                     data.publish(valid, offset, stride, (w, h), region, format.order);
                 }
             })
@@ -1525,9 +1534,11 @@ pub(crate) mod backend {
         ready: Ready,
         dmabuf: super::Dmabuf,
     ) {
+        crate::counters::PW_THREADS.add(1);
         if let Err(e) = pipewire_main(fd, &nodes, &shared, &ready, dmabuf) {
             let _ = ready.send(Err(e));
         }
+        crate::counters::PW_THREADS.sub(1);
         for (_, slot) in &nodes {
             slot.end();
         }

@@ -1590,9 +1590,25 @@ text.
 Every 5 s a `vitals` record (`src-tauri/src/vitals.rs`) gives `gapMs` (time since the last one;
 well over 5000 means Kimochi or the machine stalled) and `counts` (how often, since the last
 one, the overlay switched click-through on or off, had its input region set, was placed or
-shown, and Kimochi raised, focused or activated a window). On Linux it adds Kimochi's own and
+shown, and Kimochi raised, focused or activated a window, a dictionary pop-up was shown or hidden
+(`popover-show`, `popover-hide`), and Linux's native pop-up audio took a clip, opened, freed or
+failed a PulseAudio stream (`audio-clip`, `audio-stream-open`, `audio-stream-free`,
+`audio-stream-failed`, `audio-write-failed`)). On Linux it adds Kimochi's own and
 its child processes' CPU (% of one core), memory and threads, the system's free memory and
-swap, memory/CPU/IO pressure (`avg10`) and load. The file is flushed to disk after each one.
+swap, memory/CPU/IO pressure (`avg10`) and load. Kimochi's own entry also has `memory` (resident
+memory by kind, MB: `anonMb` heap and anonymous, `fileMb` mapped files, `shmemMb` shared memory such
+as Wayland and PipeWire buffers, `swapMb`) and `busiest` (its threads by name with their CPU since
+the last record, a pool summed with its count `n`). `capture` is what the capture threads did since
+the last record (`kimochi_capture::counters`): `pwBuffers` taken from PipeWire, `pwShmFrames` and
+`pwDmabufFrames` kept, `frameBytes` copied, `pwFormats` negotiated, `conversions` to RGBA for a
+capture, and `pwThreads` running now. Between records Kimochi's resident memory is checked every
+second; growth of 256 MB or more since the last `memory-surge` (or the lowest reading since)
+records another at once (#420) (at most 60 per run): `rssMb`, `grewMb`, the `counts` so far, `memory`, `busiest`, `capture`,
+`malloc` (glibc's heap: `inUseMb` allocated and not freed, `freeMb` kept for reuse, `arenaMb`,
+`mmapMb`) and `mappings` (the dozen largest resident groups from `/proc/self/smaps`, swap included:
+`[heap]`, `[anon]`, `memfd:…` shared buffers, `/dev/dri/…` GPU memory, files by name). Growth in
+`inUseMb` is memory allocated and never freed; growth outside it is GPU or shared buffers. The
+file is flushed to disk after each `vitals`.
 The bundle carries the last 2 MB of each log.
 The shared `ocr_frame` path records `scan` phases `started`, `complete` and `failed`, with
 engine, frame id, dimensions, elapsed milliseconds, annotation/line counts and backend where
