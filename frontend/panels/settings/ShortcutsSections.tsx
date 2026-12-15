@@ -1,4 +1,7 @@
-/** Settings → Shortcuts & Controls, first half: global keyboard shortcuts and their gamepad chords. */
+/**
+ * Settings → Shortcuts & Controls, first half: every command (ui/commands.js) in its group, with
+ * its keys and controller buttons, then how words are looked up.
+ */
 import type { ReactNode } from 'react'
 import { Badge, Callout, SettingsRow, SettingsSection } from '@kit'
 import { useHotkeys } from '../../bridge/useHotkeys'
@@ -11,6 +14,9 @@ import { useCapabilities } from '../../bridge/capabilities'
 import { HotkeyRow } from './HotkeyRow'
 import { NiriShortcutsSection } from './NiriShortcutsSection'
 import { HoverLookupRow } from './HoverLookupRow'
+import { LookupButtonRow } from './GamepadSections'
+import { COMMAND_GROUPS, commandLabel, commandsIn } from '@ui/commands.js'
+import type { GamepadSettings } from '../../vendor/shared-types'
 import { LookupKeyRecorder } from './LookupKeyRecorder'
 import {
   effectiveLookupKey,
@@ -127,27 +133,11 @@ function LookupKeyRow(): ReactNode {
   )
 }
 
-/**
- * Display order. The native side returns the bindings keyed alphabetically. Pause game and its
- * two companions are radial menu items too, but their shortcuts are wanted on their own (they work
- * whether or not the items are in the menu), so they are listed here as well; the radial menu
- * editor shows the same bindings.
- */
-const ORDER: HotkeyName[] = [
-  'triggerScan',
-  'quickShot',
-  'openControllerMenu',
-  'menuPause',
-  'menuPauseScan',
-  'menuPauseReadAlong'
-]
-
 export function ShortcutsSections(): ReactNode {
   const [hotkeys, , hotkeyFailures] = useHotkeys()
   const capabilities = useCapabilities()
   const keyPlatform = keyPlatformOf(capabilities)
-
-  const entries = ORDER.filter((name) => hotkeys[name]).map((name) => [name, hotkeys[name]] as const)
+  const [gamepad] = useSetting<GamepadSettings>('gamepadSettings', { enabled: true })
 
   return (
     <>
@@ -161,25 +151,34 @@ export function ShortcutsSections(): ReactNode {
           {hotkeyFailures.length === 1 ? 'This shortcut' : 'These shortcuts'} could not be registered, usually because
           another application already owns the combination:{' '}
           {hotkeyFailures
-            .map((failure) =>
+            .map((failure) => {
+              const name = commandLabel(failure.name, failure.name)
               // A mouse button fails for its own reason (no hook here, or no Accessibility).
-              isMouseAccelerator(failure.accelerator ?? '')
-                ? `${failure.name} (${formatAccelerator(failure.accelerator, keyPlatform)}: ${failure.error})`
-                : `${failure.name} (${formatAccelerator(failure.accelerator, keyPlatform)})`
-            )
+              return isMouseAccelerator(failure.accelerator ?? '')
+                ? `${name} (${formatAccelerator(failure.accelerator, keyPlatform)}: ${failure.error})`
+                : `${name} (${formatAccelerator(failure.accelerator, keyPlatform)})`
+            })
             .join(', ')}
         </Callout>
       )}
-      <SettingsSection
-        title="Shortcuts"
-        description="Work while another app is in front. Each can also have a gamepad button or combination."
-      >
-        {entries.length === 0 && <SettingsRow label="No hotkeys configured." />}
-        {entries.map(([name]) => (
-          <HotkeyRow key={name} name={name} />
-        ))}
+      {/* Every command, by what it does; each works anywhere, in the radial menu or not. */}
+      {COMMAND_GROUPS.map((group) => {
+        const names = commandsIn(group.id)
+          .map((entry) => entry.hotkey as HotkeyName)
+          .filter((name) => hotkeys[name])
+        if (names.length === 0) return null
+        return (
+          <SettingsSection key={group.id} title={group.title}>
+            {names.map((name) => (
+              <HotkeyRow key={name} name={name} />
+            ))}
+          </SettingsSection>
+        )
+      })}
+      <SettingsSection title="Look up">
         <LookupKeyRow />
         <HoverLookupRow />
+        <LookupButtonRow disabled={!gamepad.enabled} />
       </SettingsSection>
       <NiriShortcutsSection />
     </>

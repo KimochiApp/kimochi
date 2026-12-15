@@ -576,7 +576,7 @@ fn default_hotkeys_for(steam_deck: bool) -> Map<String, Value> {
         json!({
             "name": "Scan",
             "accelerator": DEFAULT_KEYS.0,
-            "description": "Trigger OCR scan on current source",
+            "description": "Read the text on the source",
             "enabled": true,
             "gamepadButtons": []
         }),
@@ -586,7 +586,7 @@ fn default_hotkeys_for(steam_deck: bool) -> Map<String, Value> {
         json!({
             "name": "Quick Shot",
             "accelerator": QUICK_SHOT_KEY,
-            "description": "Draw an area anywhere on screen and read it",
+            "description": "Draw an area anywhere and read it",
             "enabled": true,
             "gamepadButtons": []
         }),
@@ -596,7 +596,7 @@ fn default_hotkeys_for(steam_deck: bool) -> Map<String, Value> {
         json!({
             "name": "Radial menu",
             "accelerator": DEFAULT_KEYS.1,
-            "description": "Open the radial menu over your source",
+            "description": "Open the radial menu",
             "enabled": true,
             "gamepadButtons": menu_chord
         }),

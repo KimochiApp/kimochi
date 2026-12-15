@@ -446,7 +446,9 @@ export function createController(context) {
         icon: ICONS.pauseReadAlong,
         enabled: !hooked || status.hasText,
         unavailable: 'No line yet'
-      }
+      },
+      // Quick Shot draws over the whole screen, whatever the source.
+      'quick-shot': { id: 'quick-shot', label: 'Quick Shot', icon: ICONS.quickShot, enabled: true }
     }
   }
 

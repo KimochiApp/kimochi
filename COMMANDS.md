@@ -79,7 +79,7 @@ Keys and defaults mirror `src/main/settings.ts`:
 account and synced), `windowPositions.<id>`, `nativeWindowBounds.<label>`,
 `nativeWindowPinned.<label>`, `cropRegions.<appName>`, `cropScanEnabled.<appName>`,
 `ankiCropRegions.<appName>`, `textHookerGames.<exe path>`,
-`hotkeys.<name>.{accelerator,enabled,gamepadButton}`, `controllerMenuItems` (absent: the default menu; the controller menu's item ids in order, clockwise from the top, from `RADIAL_ITEMS` in `ui/radial-items.js`; unknown ids are dropped and an empty list is the default menu), `overlayLookupKey` (`shift`; or `ctrl`, `alt`,
+`hotkeys.<name>.{accelerator,enabled,gamepadButton}`, `controllerMenuItems` (absent: the default menu; the controller menu's item ids in order, clockwise from the top, from `RADIAL_ITEMS` in `ui/radial-items.js`; unknown ids are dropped and an empty list is the default menu; Settings adds no item past `RADIAL_MENU_MAX` (8) shown for either kind of source, and keeps a fuller saved menu as it is), `overlayLookupKey` (`shift`; or `ctrl`, `alt`,
 `meta`: the modifier that opens the overlay's click-through gate, main.rs cursor poll; or a mouse
 button, `MouseMiddle`, `MouseBack` or `MouseForward`, where `keys.lookupButtons` allows one: the
 cursor poll sends it held as `shift` in every sample, and real Shift is then not the lookup key;
@@ -656,7 +656,8 @@ part Electron performed: restoring the overlay for `triggerScan`, `setCropArea`,
 
 **Controller menu items** — `menuScan`, `menuReadAlong`, `menuAutoOcr`, `menuTextHooker`,
 `menuRecentText`, `menuKimochi`, `menuSettings`, `menuPause`, `menuPauseScan`,
-`menuPauseReadAlong` (`actions::MENU_ITEM_ACTIONS`). Bindable, and
+`menuPauseReadAlong` (`actions::MENU_ITEM_ACTIONS`; names and descriptions mirror `COMMANDS` in
+`ui/commands.js`, which Settings shows). The menu's `quick-shot` item runs `quickShot` itself. Bindable, and
 unbound by default (an empty `accelerator` registers nothing). Rust restores the overlay; the
 overlay runs that item of the radial menu without opening it (`controller.runItem`; on GNOME it
 sends `gnome-controller-open` `{item, request}` to the controller host, which answers

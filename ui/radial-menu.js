@@ -80,7 +80,10 @@ export const ICONS = {
   get pauseReadAlong() {
     return withPauseMark(READ_ALONG_ICON)
   },
-  pause: '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>'
+  pause: '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
+  /** Quick Shot's aperture, as on its button in Kimochi's window. */
+  quickShot:
+    '<circle cx="12" cy="12" r="10"/><path d="m14.31 8 5.74 9.94"/><path d="M9.69 8h11.48"/><path d="m7.38 12 5.74-9.94"/><path d="M9.69 16 3.95 6.06"/><path d="M14.31 16H2.83"/><path d="m16.62 12-5.74 9.94"/>'
 }
 
 /** A stick's direction in degrees clockwise from the top, in [0, 360). */

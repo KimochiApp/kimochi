@@ -5,7 +5,7 @@
  * `merged_hotkeys` in `src-tauri/src/settings.rs`, which is what the app actually loads.
  */
 import { HotkeysSettings, HotkeyOverrides } from './shared-types'
-import { RADIAL_ITEMS } from '@ui/radial-items.js'
+import { COMMANDS } from '@ui/commands.js'
 
 /** Shift+F8/F9 on Windows and Linux (Ctrl makes visual novels skip text, #16); ⌘⇧8/⌘⇧Space on macOS. */
 const MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
@@ -14,7 +14,7 @@ export const DEFAULT_HOTKEYS: HotkeysSettings = {
   triggerScan: {
     name: 'Scan',
     accelerator: MAC ? 'CommandOrControl+Shift+8' : 'Shift+F8',
-    description: 'Trigger OCR scan on current source',
+    description: 'Read the text on the source.',
     enabled: true,
     gamepadButtons: []
   },
@@ -22,24 +22,24 @@ export const DEFAULT_HOTKEYS: HotkeysSettings = {
   quickShot: {
     name: 'Quick Shot',
     accelerator: MAC ? 'CommandOrControl+Shift+9' : 'Shift+F7',
-    description: 'Draw an area anywhere on screen and read it',
+    description: 'Draw an area anywhere and read it.',
     enabled: true,
     gamepadButtons: []
   },
   openControllerMenu: {
     name: 'Radial menu',
     accelerator: MAC ? 'CommandOrControl+Shift+Space' : 'Shift+F9',
-    description: 'Open the radial menu over the game',
+    description: 'Open the radial menu.',
     enabled: true,
     // LS + RS: both stick clicks, which few games use together. A placeholder until the native
     // hotkeys load: on a Steam Deck the native default is the R4 back grip (settings.rs).
     gamepadButtons: [10, 11]
   },
-  // The controller menu's items, each run without the menu by its own keys or buttons.
+  // The controller menu's items, each run without the menu by its own keys or buttons: unbound.
   ...Object.fromEntries(
-    RADIAL_ITEMS.map((item) => [
-      item.hotkey,
-      { name: item.label, accelerator: '', description: item.description, enabled: true, gamepadButtons: [] }
+    COMMANDS.filter((entry) => entry.hotkey.startsWith('menu')).map((entry) => [
+      entry.hotkey,
+      { name: entry.label, accelerator: '', description: entry.description, enabled: true, gamepadButtons: [] }
     ])
   )
 }

@@ -67,18 +67,18 @@ pub const HOTKEY_ACTIONS: &[&str] = &[
 
 /// The controller menu's items, by action, with the name and description Settings shows: each
 /// runs that item without opening the menu (the overlay's `controller.runItem`). Unbound by
-/// default. Mirrored by `RADIAL_ITEMS` in ui/radial-items.js.
+/// default. Names and descriptions mirror `COMMANDS` in ui/commands.js (scripts/radial-items.test.mjs).
 pub const MENU_ITEM_ACTIONS: &[(&str, &str, &str)] = &[
-    ("menuScan", "Scan", "Scan the game, then read along with the new text"),
-    ("menuReadAlong", "Read along", "Step through the text word by word with the dictionary"),
+    ("menuScan", "Scan & read along", "Scan, then step through the new text"),
+    ("menuReadAlong", "Read along", "Step through the text word by word"),
     ("menuAutoOcr", "Auto OCR", "Turn automatic scanning on or off"),
-    ("menuTextHooker", "Text Hooker", "The hooked text and the card's settings"),
-    ("menuRecentText", "Recent text", "Lines read earlier, to read along with again"),
+    ("menuTextHooker", "Text Hooker", "The hooked text and its card"),
+    ("menuRecentText", "Recent text", "Read lines from earlier again"),
     ("menuKimochi", "Kimochi", "Open Kimochi's window"),
-    ("menuSettings", "Settings", "Open Kimochi's settings"),
-    ("menuPause", "Pause game", "Pause the game so a pop-up stays up while you read it; again, Escape or B to resume"),
-    ("menuPauseScan", "Pause & scan", "Pause the game, then scan it and read along with the new text"),
-    ("menuPauseReadAlong", "Pause & read along", "Pause the game, then step through its text with the dictionary"),
+    ("menuSettings", "Settings", "Open Settings, at OCR with an OCR source"),
+    ("menuPause", "Pause game", "Pause the game in front, or resume it"),
+    ("menuPauseScan", "Pause & scan", "Pause the game, then scan it"),
+    ("menuPauseReadAlong", "Pause & read along", "Pause the game, then read along"),
 ];
 
 /// Whether `name` is a controller menu item's own action.

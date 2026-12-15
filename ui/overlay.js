@@ -927,6 +927,7 @@ controller = createController({
   },
   run: async (id) => {
     if (id === 'auto') return void onAction('toggleAutoOcr')
+    if (id === 'quick-shot') return void onAction('quickShot')
     if (id === 'pause') return void setManualPause(!manualPause, 'reader')
     // With the Text Hooker there is nothing to scan: Pause & scan reads along the hooked line.
     if (id === 'pause-scan') return pauseThen(hookMode() ? 'dictionary' : 'scan')
@@ -7337,7 +7338,7 @@ if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
             sayUnavailable(String(p.label ?? ''), String(p.reason ?? ''))
             break
           }
-          if (p.name !== 'toggleAutoOcr') throw new Error('Invalid controller action')
+          if (p.name !== 'toggleAutoOcr' && p.name !== 'quickShot') throw new Error('Invalid controller action')
           await onAction(p.name)
           break
         case 'dictionary':
