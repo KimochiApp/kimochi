@@ -8,6 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 🖼️ Card screenshots now lose the **black bars** around a game that doesn't fill the screen: letterbox bars above and below, pillarbox bars beside a 4:3 game, or both, as around a 3DS game's two screens. Dark scenes and fades stay whole. It's on by default; turn it off with **Crop black bars** in Settings → Anki → Card enhancement. Thanks to 7.hoshi for the idea!
 - 🎮 On Windows, Kimochi now reads the **DualSense** directly over USB and Bluetooth, including while Steam is running or a game has focus. You can bind the touchpad click and, when the controller sends it, the mic button. Thanks to @Zureteiru!
 - 🐧 On Niri and Hyprland, the overlay follows more game windows when you move them, including Niri windows in Flatpak. On older Niri versions, switch the game to a floating window to see the overlay.
 - 🪝 In CatSystem2 visual novels (カミカゼ☆エクスプローラー！ and others), a line with furigana over more than one word no longer loses the text between them when hooked: a name with a reading over each half, like 速瀬慶司, now comes through whole. Kimochi now uses LunaHook 12.1.4.9, which includes the fix.

@@ -1881,13 +1881,15 @@ cut to the OCR crop area), and keeps it as JPEG (longest edge 1920) in
 `<app local data>/screenshots/`, indexed by `shots.json`, the newest `cardScreenshot.kept` (0–500,
 default 50) (`src-tauri/src/screenshots.rs`). A Quick Shot's source is its display. Each Log line
 finds its scan's screenshot by `ocr.scanId` (or, for a scan read as one text, its ingest id).
-Setting `cardScreenshot`: `{enabled (default on), field (default Picture), kept}`;
+Setting `cardScreenshot`: `{enabled (default on), field (default Picture), kept, cropBars (default on)}`;
 `screenshotAnnotations` (default on) is the viewer's eye. The image retention control is in
 Settings → Log & Sessions. Setting `kept` to 0 removes retained screenshots and skips capturing,
 encoding and saving new screenshots for retention, and skips the diagnostic `last-ocr-frame.png` write.
 
 The `capture:` protocol serves `shot/<scan>` (the kept JPEG) and `shot/<scan>/card` (a card's
-picture: the source's Anki crop area, from `ankiCropRegions`, when it has one; longest edge 1280).
+picture: the source's Anki crop area, from `ankiCropRegions`, when it has one; then, with `cropBars`,
+without black letterbox or pillarbox bars (`src-tauri/src/letterbox.rs`: only plain, even bars that
+end at a lit edge, so dark scenes and fades stay whole); longest edge 1280).
 `capture_frame_source` (Hachidori's `tabs.captureVisibleTab`) answers with `shot/<scan>/card` while
 the scan's screenshot is kept (the newest one without a scan), `id` 0, before falling back to the
 image store's frames.
