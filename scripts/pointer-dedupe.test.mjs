@@ -114,6 +114,44 @@ test('inactive (not Linux) it lets everything through until a touch is seen', ()
   assert.deepEqual(verdicts(filter, [touch('touchstart', 10), touch('touchstart', 10)]), ['pass', 'duplicate'])
 })
 
+test("WebKitGTK's move that does not move (after a scroll) never reaches the page on Linux (#419)", () => {
+  const filter = createPointerFilter()
+  const at = (type, t, extra = {}) => mouse(type, t, { screenX: 900, screenY: 450, buttons: 0, ...extra })
+  assert.deepEqual(
+    verdicts(filter, [
+      at('pointermove', 0),
+      at('mousemove', 0),
+      // The wheel scrolls the page; about 100 ms later the same point comes back, now with the stale
+      // Shift WebKitGTK kept from before.
+      at('pointermove', 120, { shiftKey: true }),
+      at('mousemove', 120, { shiftKey: true }),
+      // And after the next scroll, however long after.
+      at('mousemove', 5000, { shiftKey: true }),
+      // A real move a pixel on is the pointer, Shift and all.
+      at('pointermove', 5100, { clientX: 101, screenX: 901, shiftKey: true }),
+      at('mousemove', 5100, { clientX: 101, screenX: 901, shiftKey: true })
+    ]),
+    ['pass', 'pass', 'stationary', 'stationary', 'stationary', 'pass', 'pass']
+  )
+  // The page's own point moving under a still pointer (a window moved, so the compositor sends a
+  // real motion) is a move; so is pressing a button where the pointer rests.
+  assert.equal(filter.classify(at('mousemove', 5200, { clientX: 140, screenX: 901 })), 'pass')
+  assert.equal(filter.classify(at('mousemove', 5300, { clientX: 140, screenX: 901, buttons: 1 })), 'pass')
+})
+
+test("off Linux a move that does not move is the browser's to send, even after a touch", () => {
+  const filter = createPointerFilter({ active: false })
+  const at = (t) => mouse('mousemove', t, { screenX: 900, screenY: 450, buttons: 0 })
+  assert.deepEqual(verdicts(filter, [at(0), at(200)]), ['pass', 'pass'])
+  filter.classify(touch('touchstart', 1000))
+  assert.deepEqual(verdicts(filter, [at(5000), at(5200)]), ['pass', 'pass'])
+})
+
+test('a touch pointer resting in place is left to the touch rules', () => {
+  const filter = createPointerFilter()
+  assert.deepEqual(verdicts(filter, [pointer('pointermove', 0), pointer('pointermove', 200)]), ['pass', 'pass'])
+})
+
 function target() {
   const listeners = new Map()
   return {

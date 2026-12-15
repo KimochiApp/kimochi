@@ -1,5 +1,6 @@
 /**
- * One press per tap on WebKitGTK touchscreens (the Steam Deck in Gaming Mode).
+ * One press per tap on WebKitGTK touchscreens (the Steam Deck in Gaming Mode), and no lookups from
+ * WebKitGTK's made-up mouse moves.
  *
  * With Gamescope's touch mode at Passthrough, WebKitGTK sees real touches on XWayland, and two
  * things then reach the page twice: GTK hands it every touch-begin and touch-update twice (same
@@ -13,7 +14,22 @@
  *   last one and within `DUPLICATE_MS` of it;
  * - a mouse event that follows a touch pointer on the same spot (`GHOST_MS`, `GHOST_PX`): the
  *   emulated mouse of a tap;
- * - a second `click` on the same spot soon after a touch (`CLICK_MS`).
+ * - a second `click` on the same spot soon after a touch (`CLICK_MS`);
+ * - on Linux, a mouse move that does not move (#419): `mousemove`/`pointermove` at exactly the
+ *   point, on the page and on the screen, of the last one, with the same buttons.
+ *
+ * That last one is WebKitGTK's own. After a scroll (or anything that changes what is under a still
+ * pointer) it dispatches a trusted move at the pointer's last place to update hover, and it takes
+ * that move's modifiers from a copy it keeps per web process
+ * (`PlatformKeyboardEvent::currentStateOfModifierKeys`), refreshed only by key events and by a
+ * window becoming active, not from GDK's state as real moves are. Kimochi's windows hand the
+ * keyboard around without activating (layer-shell pop-ups have none), so that copy can keep a
+ * Shift the reader has let go. Every scroll with a still pointer then sent a "Shift held" move,
+ * and the Log's scanner, the pop-up's nested scan and the dictionary engines (Hachidori, 10ten,
+ * Yomitan) all read the lookup key off the move: the word that scrolled under the pointer was
+ * looked up. Switching windows refreshed the copy, which is why that cleared it. A move that does
+ * not move carries nothing but those modifiers, so none reaches the page; a held key's own
+ * `keydown` still scans the word under a resting pointer.
  *
  * Dropped events are stopped, not cancelled, so their default actions still happen once (a tapped
  * text field takes focus from the emulated mousedown). The exception is an emulated mousedown on
@@ -30,7 +46,7 @@ export const GHOST_MS = 800
 export const GHOST_PX = 32
 export const CLICK_MS = 400
 
-export type PointerVerdict = 'pass' | 'duplicate' | 'ghost'
+export type PointerVerdict = 'pass' | 'duplicate' | 'ghost' | 'stationary'
 
 /** The fields read off a DOM event; a `PointerEvent`, `MouseEvent` or `TouchEvent` all fit. */
 export interface InputEventLike {
@@ -42,6 +58,9 @@ export interface InputEventLike {
   pointerId?: number
   clientX?: number
   clientY?: number
+  screenX?: number
+  screenY?: number
+  buttons?: number
   changedTouches?: ArrayLike<{ identifier: number; clientX: number; clientY: number }>
 }
 
@@ -50,6 +69,10 @@ interface Seen {
   x: number
   y: number
   t: number
+  /** Screen point and held buttons, for mouse moves only (`stationary`). */
+  sx?: number
+  sy?: number
+  buttons?: number
 }
 
 /** The events this filters. Others pass untouched. */
@@ -71,6 +94,9 @@ export const FILTERED = [
 /** The events a diagnostic session reports. */
 export const REPORTED = new Set(['pointerdown', 'pointerup', 'click', 'touchstart', 'touchend', 'mousedown', 'mouseup'])
 
+/** The moves `stationary` applies to. */
+const MOVES = new Set(['mousemove', 'pointermove'])
+
 const isTouch = (event: InputEventLike): boolean =>
   event.type.startsWith('touch') || (event.type.startsWith('pointer') && event.pointerType === 'touch')
 
@@ -83,11 +109,16 @@ export function describe(event: InputEventLike): Seen {
   const touch = event.changedTouches?.[0]
   if (touch) return { id: `touch:${touch.identifier}`, x: touch.clientX, y: touch.clientY, t: event.timeStamp }
   const id = event.type.startsWith('pointer') ? `${event.pointerType ?? ''}:${event.pointerId ?? ''}` : event.type
-  return { id, x: event.clientX ?? 0, y: event.clientY ?? 0, t: event.timeStamp }
+  const seen: Seen = { id, x: event.clientX ?? 0, y: event.clientY ?? 0, t: event.timeStamp }
+  if (MOVES.has(event.type)) Object.assign(seen, { sx: event.screenX, sy: event.screenY, buttons: event.buttons })
+  return seen
 }
 
 const near = (a: Seen, b: Seen, px: number): boolean => Math.abs(a.x - b.x) <= px && Math.abs(a.y - b.y) <= px
 const within = (a: Seen, b: Seen, ms: number): boolean => Math.abs(a.t - b.t) <= ms
+/** The same place on the page and on the screen, with the same buttons held. */
+const unmoved = (a: Seen, b: Seen): boolean =>
+  a.id === b.id && a.x === b.x && a.y === b.y && a.sx === b.sx && a.sy === b.sy && a.buttons === b.buttons
 
 /**
  * The filter's memory and rules, apart from the DOM. `active` false lets everything pass until a
@@ -113,6 +144,9 @@ export function createPointerFilter({ active = true }: { active?: boolean } = {}
       if (previous && previous.id === seen.id && near(previous, seen, 1) && within(previous, seen, DUPLICATE_MS)) {
         return 'duplicate'
       }
+      // Only where the filter is on from the start (Linux, WebKitGTK), never merely after a touch.
+      const still =
+        active && MOVES.has(event.type) && isMouse(event) && previous !== undefined && unmoved(previous, seen)
       last.set(event.type, seen)
       if (isTouch(event)) {
         touch = seen
@@ -127,6 +161,7 @@ export function createPointerFilter({ active = true }: { active?: boolean } = {}
       ) {
         return 'ghost'
       }
+      if (still) return 'stationary'
       if (event.type === 'click') {
         const repeat =
           click &&
@@ -187,12 +222,13 @@ export function installPointerFilter(
   }
 }
 
-let installed = false
-
-/** Once per window, at its entry, before anything else listens. */
+/** Once per document, at its entry, before anything else listens. A window property, since two
+    bundles install it in some windows (the page's own entry, and Yomitan's host at document start). */
 export function installPointerDedupe(win: Window = window): void {
-  if (installed || typeof win === 'undefined') return
-  installed = true
+  if (typeof win === 'undefined') return
+  const mark = win as unknown as { __kimochiPointerFilter?: Document }
+  if (mark.__kimochiPointerFilter === win.document) return
+  mark.__kimochiPointerFilter = win.document
   let debug = false
   try {
     debug = win.localStorage.getItem('kimochi.debugPointer') === '1'

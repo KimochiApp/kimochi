@@ -15,6 +15,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - 📦 Updating the Flatpak no longer leaves you waiting: after **Restart to update**, Kimochi reopens as soon as it has closed, instead of about 20 seconds later.
 - 🐧 On Linux desktops running X11 (Linux Mint's Cinnamon, Xfce, MATE and others), the dictionary pop-up over the game now scrolls with the mouse wheel, and you can select text in it.
 - 🐧 **Niri (Flatpak):** choosing a window or screen in the system picker no longer fails straight away with "The shared screen or window has closed". The Flatpak reads Niri's screen sharing the same way the AppImage already does, and on any other desktop that shares the screen only through the graphics card, capture now adapts instead of failing.
+- 🐧 **Linux:** scrolling a dictionary pop-up or the Log with the mouse wheel no longer opens a lookup of whatever word ends up under the pointer. After you had used Shift once, a scroll with the pointer held still could open pop-up after pop-up until you switched windows.
 - 🐧 **Linux:** when a shared screen or window stops for good, Kimochi now lets it go. The desktop stops sharing straight away, and a shared screen clears back to choosing a source, as a closed window already did, instead of keeping a card whose Scan can't work.
 
 ## [1.4.0] - 2026-12-10
