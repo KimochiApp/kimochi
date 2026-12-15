@@ -9,6 +9,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 ## [Unreleased]
 
 - ⌨️ **Shortcuts & Controls** now lists every command in one place, grouped as Scan, Read, Pause and Open, each with its keys and controller button. Commands that used to be tucked away in the radial menu's editor, like **Read along**, are right there in the list. The radial menu's editor sets the same shortcuts, and **Quick Shot** can now go in the radial menu too. The menu holds up to 8 items, and shows how full it is.
+- 🖼️ Card screenshots now lose the **black bars** around a game that doesn't fill the screen: letterbox bars above and below, pillarbox bars beside a 4:3 game, or both, as around a 3DS game's two screens. Dark scenes and fades stay whole. It's on by default; turn it off with **Crop black bars** in Settings → Anki → Card enhancement. Thanks to 7.hoshi for the idea!
 - 🎮 On Windows, Kimochi now reads the **DualSense** directly over USB and Bluetooth, including while Steam is running or a game has focus. You can bind the touchpad click and, when the controller sends it, the mic button. Thanks to @Zureteiru!
 - 🐧 On Niri and Hyprland, the overlay follows more game windows when you move them, including Niri windows in Flatpak. On older Niri versions, switch the game to a floating window to see the overlay.
 - 🪝 In CatSystem2 visual novels (カミカゼ☆エクスプローラー！ and others), a line with furigana over more than one word no longer loses the text between them when hooked: a name with a reading over each half, like 速瀬慶司, now comes through whole. Kimochi now uses LunaHook 12.1.4.9, which includes the fix.
@@ -16,6 +17,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - 📦 Updating the Flatpak no longer leaves you waiting: after **Restart to update**, Kimochi reopens as soon as it has closed, instead of about 20 seconds later.
 - 🐧 On Linux desktops running X11 (Linux Mint's Cinnamon, Xfce, MATE and others), the dictionary pop-up over the game now scrolls with the mouse wheel, and you can select text in it.
 - 🐧 **Niri (Flatpak):** choosing a window or screen in the system picker no longer fails straight away with "The shared screen or window has closed". The Flatpak reads Niri's screen sharing the same way the AppImage already does, and on any other desktop that shares the screen only through the graphics card, capture now adapts instead of failing.
+- 🐧 **Linux:** scrolling a dictionary pop-up or the Log with the mouse wheel no longer opens a lookup of whatever word ends up under the pointer. After you had used Shift once, a scroll with the pointer held still could open pop-up after pop-up until you switched windows.
 - 🐧 **Linux:** when a shared screen or window stops for good, Kimochi now lets it go. The desktop stops sharing straight away, and a shared screen clears back to choosing a source, as a closed window already did, instead of keeping a card whose Scan can't work.
 
 ## [1.4.0] - 2026-12-10

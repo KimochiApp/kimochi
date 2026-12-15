@@ -2,7 +2,8 @@
  * Settings → Anki → Card enhancement → Screenshot: new cards get the screenshot of the scan their
  * sentence was read in (`cardScreenshot`; src-tauri/src/screenshots.rs). The whole source, or its
  * Anki crop area when the source has one (set from the source's Crop area menu in the main
- * window). The Picture field is found in Anki when it is turned on.
+ * window), without the black bars around a game that doesn't fill it (`cropBars`). The Picture
+ * field is found in Anki when it is turned on.
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import { Info } from 'lucide-react'
@@ -95,6 +96,17 @@ export function ScreenshotSection(): ReactNode {
               <Callout tone="warn">{detection.note}</Callout>
             </div>
           )}
+          <SettingsRow
+            label="Crop black bars"
+            controlId="card-screenshot-crop-bars"
+            description="Cuts the black bars above, below or beside a game that doesn't fill your screen, such as a 4:3 or 3DS game. Dark scenes are left alone."
+          >
+            <Switch
+              id="card-screenshot-crop-bars"
+              checked={config.cropBars}
+              onCheckedChange={(cropBars) => update({ cropBars })}
+            />
+          </SettingsRow>
         </>
       )}
     </SettingsSection>

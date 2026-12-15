@@ -66,6 +66,7 @@ import {
   yomitanRoot
 } from './common.js'
 import { isExtensionPage } from '../page-actions.js'
+import { installPointerDedupe } from '../../ui/pointer-dedupe.js'
 
 install()
 
@@ -79,6 +80,12 @@ function install() {
 
   /** `chrome.runtime.getPlatformInfo()`, from native's `__KIMOCHI_PLATFORM__`, else sniffed. */
   const platformInfo = () => sharedPlatformInfo(window, root)
+
+  // Linux: the pointer filter every app window installs first (ui/pointer-dedupe.ts), here for
+  // Yomitan's own documents too, its pop-up's frames included, before Yomitan listens: WebKitGTK's
+  // move after a scroll under a still pointer can carry a Shift let go long ago, and Yomitan's
+  // scanner would open a nested lookup from it (#419).
+  if (platformInfo().os === 'linux') installPointerDedupe(window, { linux: true })
 
   const tauri = root.__TAURI__
   const OVERLAY = 'overlay'

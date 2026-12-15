@@ -540,6 +540,7 @@ pub async fn show_popover(
 ) -> Result<(), String> {
     // A word scanned inside the pop-up at `level - 1` opens this one on top of it.
     let level = level.unwrap_or(0).min(LEVELS - 1);
+    crate::debug_report::count("popover-show");
     let is_notebook = kind.as_deref() == Some("notebook");
     // This pop-up is now the newest at its level: an older one still waiting for its lookup gives
     // way, and its lookup, if it has not been sent yet, never is (yomitan.rs `Lane`).
@@ -1059,6 +1060,7 @@ fn extract_media(v: &Value, key: &str) -> Vec<MediaItem> {
 }
 
 fn hide_on_main(window: &tauri::WebviewWindow, level: usize) -> Result<(), String> {
+    crate::debug_report::count("popover-hide");
     #[cfg(target_os = "linux")]
     crate::platform::gamescope::hide(window)?;
     #[cfg(not(target_os = "linux"))]

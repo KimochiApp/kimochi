@@ -491,6 +491,8 @@ export interface CardScreenshotSettings {
   field: string
   /** Screenshots kept on disk, 0 to 500; 0 disables saving. */
   kept: number
+  /** Cut black letterbox and pillarbox bars from a card's screenshot (src-tauri/src/letterbox.rs). */
+  cropBars: boolean
 }
 
 export interface CardTagsSettings {
@@ -577,7 +579,7 @@ export const SETTINGS_DEFAULTS: Settings = {
     trim: true
   },
   cardTags: { enabled: true, tags: 'kimochi, {{session-name}}' },
-  cardScreenshot: { enabled: true, field: 'Picture', kept: 50 },
+  cardScreenshot: { enabled: true, field: 'Picture', kept: 50, cropBars: true },
   screenshotAnnotations: true,
   statsApi: { enabled: false, port: 4649, lan: false, apiKey: '' }
 }
