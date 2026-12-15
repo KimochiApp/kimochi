@@ -148,7 +148,7 @@ pub(crate) fn visible_region(frame_width: u32, frame_height: u32, outer: PxRect,
 #[cfg(target_os = "windows")]
 mod wgc {
     use super::{image_stem, visible_region, PxRect};
-    use crate::pixels::{bgra_crop_to_rgba, box_downscale, crop_pixels, fit_within, unpremultiply};
+    use crate::pixels::{bgra_kernel, box_downscale, crop_pixels, fit_within, unpremultiply};
     use crate::win_rules::{hex_handle, listable, owner_hides, parse_hex_handle, WindowMeta};
     use crate::{
         crop_rect, elapsed_ms, Capabilities, CaptureBackend, CaptureError, CaptureRequest, Crop, Frame, FrameInfo,
@@ -166,11 +166,11 @@ mod wgc {
     use ::windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus;
     use ::windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE};
     use ::windows::Win32::Graphics::Direct3D11::{
-        ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
-        D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+        ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D, D3D11_BOX, D3D11_CPU_ACCESS_READ,
+        D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
     };
     use ::windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
-    use ::windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+    use ::windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
     use ::windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
     use ::windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -424,7 +424,7 @@ mod wgc {
                 }
             }
             Target::Display { hmonitor } => {
-                if !monitors()?.contains(&hmonitor) {
+                if monitor_rect(hmonitor).is_none() {
                     return Err(stale_source());
                 }
             }
@@ -434,67 +434,130 @@ mod wgc {
 
     // ----- Sessions -----------------------------------------------------------------
 
-    /// One frame, already converted to tightly packed RGBA (still premultiplied).
+    /// A premultiplied full frame (or already-straight when all pixels are opaque) or a
+    /// straight-alpha display crop.
     struct LatestFrame {
         pixels: Vec<u8>,
+        crop: Option<[u32; 4]>, // width and height below always describe the full texture
+        /// True when pixels are already straight alpha (a straightened crop, or an all-opaque
+        /// full frame), allowing callers to skip a second `unpremultiply` pass.
+        straight: bool,
         width: u32,
         height: u32,
         /// Increases by one per frame; the first is 1.
         generation: u64,
     }
 
-    /// The newest frame as WGC delivered it, copied on the GPU into a texture the CPU
-    /// can map. Reading it back and converting it waits for a capture that asks: a
-    /// game presenting 20 frames a second would otherwise cost a full readback and
-    /// conversion each (about a CPU core at 6880×2880, #40) for frames nobody reads.
+    /// A reusable CPU-mappable staging texture for either full-frame or cropped readbacks.
+    struct StagingTexture {
+        texture: ID3D11Texture2D,
+        width: u32,
+        height: u32,
+    }
+
+    /// For full reads WGC copies directly into staging. For display crops
+    /// keep the complete texture on the device so a later thumbnail can
+    /// still use it, and transfer only the requested rectangle to the CPU.
     struct GpuFrame {
         texture: ID3D11Texture2D,
+        staged: bool,
+        readback: Option<StagingTexture>,
+        device: ID3D11Device,
         context: ID3D11DeviceContext,
+        format: DXGI_FORMAT,
         width: u32,
         height: u32,
         generation: u64,
     }
 
-    // SAFETY: the texture is only touched under `Slot::frames`, and the device's
-    // immediate context is multithread-protected before a frame is kept on the GPU
-    // (`Handler::protected`), so the capture thread may map it.
+    // SAFETY: access is serialized by Slot::frames. Without immediate-context
+    // multithread protection only the WGC callback performs GPU operations.
     unsafe impl Send for GpuFrame {}
 
-    impl GpuFrame {
-        fn read(&self) -> Option<LatestFrame> {
-            let (width, height) = (self.width, self.height);
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            unsafe {
-                self.context.Map(&self.texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).ok()?;
-            }
-            // Mapped staging textures pad rows to the driver's pitch.
-            let stride = mapped.RowPitch as usize;
-            let row_bytes = width as usize * 4;
-            let pixels = (stride >= row_bytes && !mapped.pData.is_null()).then(|| {
-                let len = stride * (height as usize - 1) + row_bytes;
-                let raw = unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, len) };
-                bgra_crop_to_rgba(raw, stride, [0, 0, width, height])
-            });
-            unsafe { self.context.Unmap(&self.texture, 0) };
-            Some(LatestFrame { pixels: pixels?, width, height, generation: self.generation })
+    struct Unmap<'a>(&'a ID3D11DeviceContext, &'a ID3D11Texture2D);
+    impl Drop for Unmap<'_> {
+        fn drop(&mut self) {
+            // SAFETY: created only after Map succeeds, while the slot is locked.
+            unsafe { self.0.Unmap(self.1, 0) };
         }
     }
 
-    fn staging_texture(
+    impl GpuFrame {
+        fn read(&mut self, crop: Option<[u32; 4]>) -> Option<LatestFrame> {
+            let [x, y, w, h] = crop.unwrap_or([0, 0, self.width, self.height]);
+            if w == 0 || h == 0 || x.checked_add(w)? > self.width || y.checked_add(h)? > self.height {
+                return None;
+            }
+            // A change of request can precede the next WGC presentation.
+            // The existing direct staging texture already contains the crop.
+            let (target, rect) = if self.staged {
+                (&self.texture, [x, y, w, h])
+            } else {
+                let (mut tw, mut th) = (w, h);
+                if let Some(prev) = &self.readback {
+                    tw = tw.max(prev.width);
+                    th = th.max(prev.height);
+                }
+                if self.readback.as_ref().is_none_or(|t| t.width < tw || t.height < th) {
+                    let texture = make_texture(&self.device, tw, th, self.format, true).ok()??;
+                    self.readback = Some(StagingTexture { texture, width: tw, height: th });
+                }
+                let target = &self.readback.as_ref()?.texture;
+                if crop.is_some() {
+                    let region = D3D11_BOX { left: x, top: y, front: 0, right: x + w, bottom: y + h, back: 1 };
+                    unsafe { self.context.CopySubresourceRegion(target, 0, 0, 0, 0, &self.texture, 0, Some(&region)) };
+                } else {
+                    unsafe { self.context.CopyResource(target, &self.texture) };
+                }
+                (target, [0, 0, w, h])
+            };
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            unsafe { self.context.Map(target, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).ok()? };
+            let _mapped = Unmap(&self.context, target);
+            let stride = mapped.RowPitch as usize;
+            let bytes = w as usize * 4;
+            if stride < (rect[0] + w) as usize * 4 || mapped.pData.is_null() {
+                return None;
+            }
+            let convert = if crop.is_some() { bgra_kernel::<true>() } else { bgra_kernel::<false>() };
+            let mut pixels = Vec::with_capacity(bytes * h as usize);
+            let mut opaque = true;
+            for row in rect[1]..rect[1] + h {
+                let start = row as usize * stride + rect[0] as usize * 4;
+                // SAFETY: the validated BGRA rectangle fits the mapped texture.
+                // Exclude pitch padding and unused space in a larger staging texture.
+                let src = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(start), bytes) };
+                opaque &= convert(src, &mut pixels);
+            }
+            let straight = crop.is_some() || opaque;
+            Some(LatestFrame {
+                pixels,
+                crop,
+                straight,
+                width: self.width,
+                height: self.height,
+                generation: self.generation,
+            })
+        }
+    }
+
+    fn make_texture(
         device: &ID3D11Device,
-        source: &D3D11_TEXTURE2D_DESC,
+        width: u32,
+        height: u32,
+        format: DXGI_FORMAT,
+        staged: bool,
     ) -> ::windows::core::Result<Option<ID3D11Texture2D>> {
         let desc = D3D11_TEXTURE2D_DESC {
-            Width: source.Width,
-            Height: source.Height,
+            Width: width,
+            Height: height,
             MipLevels: 1,
             ArraySize: 1,
-            Format: source.Format,
+            Format: format,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            Usage: D3D11_USAGE_STAGING,
-            BindFlags: 0,
-            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-            MiscFlags: 0,
+            Usage: if staged { D3D11_USAGE_STAGING } else { D3D11_USAGE_DEFAULT },
+            CPUAccessFlags: if staged { D3D11_CPU_ACCESS_READ.0 as u32 } else { 0 },
+            ..Default::default()
         };
         let mut texture = None;
         unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture))? };
@@ -504,24 +567,149 @@ mod wgc {
     #[derive(Default)]
     struct Frames {
         gpu: Option<GpuFrame>,
-        /// The last frame read back, reused until a newer one arrives.
-        latest: Option<Arc<LatestFrame>>,
+        latest_full: Option<Arc<LatestFrame>>,
+        latest_crop: Option<Arc<LatestFrame>>,
     }
 
     impl Frames {
         fn newest(&self) -> u64 {
-            self.gpu.as_ref().map(|g| g.generation).max(self.latest.as_ref().map(|f| f.generation)).unwrap_or(0)
+            self.gpu
+                .as_ref()
+                .map(|g| g.generation)
+                .max(self.latest_full.as_ref().map(|f| f.generation))
+                .max(self.latest_crop.as_ref().map(|f| f.generation))
+                .unwrap_or(0)
         }
-        /// The newest frame as pixels, reading the GPU copy back if it is newer.
-        fn resolve(&mut self) -> Option<Arc<LatestFrame>> {
-            if let Some(gpu) = &self.gpu {
-                if self.latest.as_ref().is_none_or(|f| f.generation < gpu.generation) {
-                    if let Some(frame) = gpu.read() {
-                        self.latest = Some(Arc::new(frame));
-                    }
+
+        fn cache_crop_from_full(&mut self, full: &LatestFrame, rect: [u32; 4]) -> Arc<LatestFrame> {
+            let mut pixels = crop_pixels(&full.pixels, full.width, rect);
+            if !full.straight {
+                unpremultiply(&mut pixels);
+            }
+            let cached = Arc::new(LatestFrame {
+                pixels,
+                crop: Some(rect),
+                straight: true,
+                width: full.width,
+                height: full.height,
+                generation: full.generation,
+            });
+            self.latest_crop = Some(Arc::clone(&cached));
+            cached
+        }
+
+        /// A cached crop is valid for exactly one generation and rectangle.
+        /// A second distinct crop promotes to the premultiplied full frame.
+        fn resolve(&mut self, display_crop: Option<Crop>) -> Option<Arc<LatestFrame>> {
+            let generation = self.newest();
+            if let Some(cached) = &self.latest_crop {
+                if cached.generation == generation
+                    && display_crop.is_some()
+                    && crop_rect(display_crop, cached.width, cached.height).ok() == cached.crop
+                {
+                    return Some(cached.clone());
                 }
             }
-            self.latest.clone()
+            if self.latest_full.as_ref().is_none_or(|f| f.generation != generation) {
+                let gpu = self.gpu.as_mut()?;
+                if gpu.generation != generation {
+                    return None;
+                }
+                if self.latest_crop.as_ref().is_none_or(|f| f.generation != generation) {
+                    if let Some(rect) = requested_crop(display_crop, gpu.width, gpu.height) {
+                        if let Some(frame) = gpu.read(Some(rect)) {
+                            let frame = Arc::new(frame);
+                            self.latest_crop = Some(frame.clone());
+                            self.latest_full = None;
+                            return Some(frame);
+                        }
+                    }
+                }
+                self.latest_full = Some(Arc::new(gpu.read(None)?));
+            }
+            let full = self.latest_full.clone()?;
+            match requested_crop(display_crop, full.width, full.height) {
+                Some(rect) => Some(self.cache_crop_from_full(&full, rect)),
+                None => Some(full),
+            }
+        }
+    }
+
+    fn requested_crop(crop: Option<Crop>, width: u32, height: u32) -> Option<[u32; 4]> {
+        crop_rect(Some(crop?), width, height).ok().filter(|r| *r != [0, 0, width, height])
+    }
+
+    #[test]
+    fn cached_display_crop_is_never_used_for_another_region_or_straightened_twice() {
+        let pixels = vec![100, 80, 20, 128];
+        let mut frames = Frames {
+            gpu: None,
+            latest_full: None,
+            latest_crop: Some(Arc::new(LatestFrame {
+                width: 3,
+                height: 2,
+                pixels: pixels.clone(),
+                crop: Some([1, 1, 1, 1]),
+                straight: true,
+                generation: 1,
+            })),
+        };
+        let crop = Crop { x: 2, y: 2, width: 2, height: 2, reference_width: 6, reference_height: 4 };
+        assert!(frames.resolve(None).is_none());
+        assert!(frames.resolve(Some(Crop { x: 0, ..crop })).is_none());
+        let located =
+            Located { frame: frames.resolve(Some(crop)).unwrap(), region: [0, 0, 3, 2], bounds: None, matched: true };
+        let timings = Timings { start: Instant::now(), resolve_ms: 0.0, acquisition_ms: 0.0 };
+        let result = compose("display", &located, Some(crop), None, timings).unwrap();
+        assert_eq!(result.info.crop_pixels, [1, 1, 1, 1]);
+        assert_eq!(result.pixels, pixels);
+    }
+
+    #[test]
+    fn crop_cached_from_full_frame_is_straightened_once_and_reused_for_same_rect() {
+        // 2x2 premultiplied full frame; pixel (1,1) is translucent (64, 32, 0, 128) -> straight (128, 64, 0, 128).
+        let full = Arc::new(LatestFrame {
+            width: 2,
+            height: 2,
+            pixels: vec![
+                10, 20, 30, 255, 40, 50, 60, 255, //
+                70, 80, 90, 255, 64, 32, 0, 128,
+            ],
+            crop: None,
+            straight: false,
+            generation: 5,
+        });
+        let mut frames = Frames { gpu: None, latest_full: Some(Arc::clone(&full)), latest_crop: None };
+        let crop = Crop { x: 1, y: 1, width: 1, height: 1, reference_width: 2, reference_height: 2 };
+        let cached = frames.resolve(Some(crop)).unwrap();
+        assert_eq!(cached.crop, Some([1, 1, 1, 1]));
+        assert_eq!(cached.pixels, vec![128, 64, 0, 128]);
+        let resolved = frames.resolve(Some(crop)).unwrap();
+        assert!(Arc::ptr_eq(&resolved, &cached));
+        // A different crop falls back to the full frame rather than returning the wrong cached crop.
+        let other = Crop { x: 0, y: 0, width: 1, height: 1, reference_width: 2, reference_height: 2 };
+        let resolved_other = frames.resolve(Some(other)).unwrap();
+        assert_eq!(resolved_other.pixels, [10, 20, 30, 255]);
+        assert!(Arc::ptr_eq(&frames.resolve(Some(other)).unwrap(), &resolved_other));
+    }
+
+    #[test]
+    fn a_new_full_frame_invalidates_a_matching_old_crop() {
+        let mut frames = Frames::default();
+        let crop = Crop { x: 0, y: 0, width: 1, height: 1, reference_width: 2, reference_height: 1 };
+        for generation in 1..=2 {
+            frames.latest_full = Some(Arc::new(LatestFrame {
+                width: 2,
+                height: 1,
+                generation,
+                crop: None,
+                straight: true,
+                pixels: vec![generation as u8, 0, 0, 255, 0, 0, 0, 255],
+            }));
+            let part = frames.resolve(Some(crop)).unwrap();
+            assert_eq!(part.pixels, [generation as u8, 0, 0, 255]);
+            assert_eq!(part.generation, generation);
+            assert_eq!(frames.resolve(None).unwrap().pixels.len(), 8);
         }
     }
 
@@ -529,6 +717,8 @@ mod wgc {
     #[derive(Default)]
     struct Slot {
         frames: Mutex<Frames>,
+        // A hint for the next presentation. Either texture can satisfy any request.
+        prefer_crop: AtomicBool,
         arrived: Condvar,
         generation: AtomicU64,
         /// The session has stopped, failed, or its item closed: nothing more comes.
@@ -550,7 +740,7 @@ mod wgc {
             self.arrived.notify_all();
         }
         /// The newest frame newer than generation `after`, waiting up to `limit`.
-        fn wait_newer(&self, after: u64, limit: Duration) -> Option<Arc<LatestFrame>> {
+        fn wait_newer(&self, after: u64, limit: Duration, display_crop: Option<Crop>) -> Option<Arc<LatestFrame>> {
             let frames = self.frames.lock().unwrap();
             let (mut frames, _) = self
                 .arrived
@@ -558,10 +748,10 @@ mod wgc {
                     frames.newest() <= after && !self.ended.load(Ordering::SeqCst)
                 })
                 .unwrap();
-            frames.resolve().filter(|f| f.generation > after)
+            frames.resolve(display_crop).filter(|f| f.generation > after)
         }
         fn current(&self) -> Option<Arc<LatestFrame>> {
-            self.frames.lock().unwrap().resolve()
+            self.frames.lock().unwrap().resolve(None)
         }
     }
 
@@ -597,21 +787,36 @@ mod wgc {
             });
             {
                 let mut frames = self.slot.frames.lock().unwrap();
-                // One staging texture per session, replaced when the source resizes.
-                let reuse = frames.gpu.take().filter(|g| (g.width, g.height) == (width, height)).map(|g| g.texture);
-                let texture = match reuse {
-                    Some(texture) => texture,
-                    None => match staging_texture(frame.device(), frame.desc()) {
+                let format = frame.desc().Format;
+                let staged = !protected || !self.slot.prefer_crop.load(Ordering::Relaxed);
+                let reusable = frames
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|g| (g.width, g.height, g.format, g.staged) == (width, height, format, staged));
+                if !reusable {
+                    let texture = match make_texture(frame.device(), width, height, format, staged) {
                         Ok(Some(texture)) => texture,
                         Ok(None) => return Ok(()),
                         Err(e) => return Err(e.to_string()),
-                    },
-                };
-                unsafe { context.CopyResource(&texture, frame.as_raw_texture()) };
-                let generation = self.slot.generation.fetch_add(1, Ordering::SeqCst) + 1;
-                frames.gpu = Some(GpuFrame { texture, context: context.clone(), width, height, generation });
-                if !protected {
-                    frames.resolve();
+                    };
+                    frames.gpu = Some(GpuFrame {
+                        texture,
+                        staged,
+                        readback: None,
+                        device: frame.device().clone(),
+                        context: context.clone(),
+                        format,
+                        width,
+                        height,
+                        generation: 0,
+                    });
+                }
+                let gpu = frames.gpu.as_mut().expect("texture created above");
+                unsafe { context.CopyResource(&gpu.texture, frame.as_raw_texture()) };
+                gpu.generation = self.slot.generation.fetch_add(1, Ordering::SeqCst) + 1;
+                if !protected && frames.resolve(None).is_none() {
+                    // Never retry an unprotected Map from the consumer thread.
+                    frames.gpu = None;
                 }
             }
             self.slot.arrived.notify_all();
@@ -661,8 +866,9 @@ mod wgc {
         }
     }
 
-    fn start_session(target: Target) -> Result<Session> {
+    fn start_session(target: Target, prefer_crop: bool) -> Result<Session> {
         let slot = Arc::new(Slot::default());
+        slot.prefer_crop.store(prefer_crop, Ordering::Relaxed);
         slot.touch();
         // Starting waits on Windows' capture server, which can wedge (#49): bounded, so
         // the caller (holding the backend's lock) isn't stuck behind it.
@@ -784,7 +990,7 @@ mod wgc {
                     // frame that reports the new size and drops that frame, so the caller
                     // restarts the session instead (`matched: false`).
                     if attempt == 0 {
-                        match slot.wait_newer(frame.generation, FIRST_FRAME_WAIT) {
+                        match slot.wait_newer(frame.generation, FIRST_FRAME_WAIT, None) {
                             Some(newer) => frame = newer,
                             None => break,
                         }
@@ -824,7 +1030,7 @@ mod wgc {
         let copying = Instant::now();
         let frame = &located.frame;
         let absolute = [rx + crop[0], ry + crop[1], crop[2], crop[3]];
-        let mut pixels = if absolute == [0, 0, frame.width, frame.height] {
+        let mut pixels = if frame.crop == Some(absolute) || absolute == [0, 0, frame.width, frame.height] {
             frame.pixels.clone()
         } else {
             crop_pixels(&frame.pixels, frame.width, absolute)
@@ -841,7 +1047,9 @@ mod wgc {
             full = (w, h);
         }
         // WGC's BGRA8 surfaces are premultiplied. PNG and OCR expect straight alpha.
-        unpremultiply(&mut pixels);
+        if !frame.straight {
+            unpremultiply(&mut pixels);
+        }
         let [_, _, w, h] = info_crop;
         Ok(Frame {
             info: FrameInfo {
@@ -909,16 +1117,17 @@ mod wgc {
         }
 
         /// The running session for a source, started (or restarted) if need be.
-        fn session(&mut self, source_id: &str, target: Target) -> Result<Arc<Slot>> {
+        fn session(&mut self, source_id: &str, target: Target, prefer_crop: bool) -> Result<Arc<Slot>> {
             if self.sessions.get(source_id).is_some_and(|s| !s.alive()) {
                 self.drop_session(source_id);
             }
             if !self.sessions.contains_key(source_id) {
                 self.evict_for_new_session();
-                let session = start_session(target)?;
+                let session = start_session(target, prefer_crop)?;
                 self.sessions.insert(source_id.to_string(), session);
             }
             let slot = self.sessions[source_id].slot.clone();
+            slot.prefer_crop.store(prefer_crop, Ordering::Relaxed);
             slot.touch();
             Ok(slot)
         }
@@ -982,10 +1191,17 @@ mod wgc {
                 }
                 return Err(error);
             }
-            let slot = self.session(&request.source_id, target)?;
+            // Window crops need the visible DWM offset, known only after locate.
+            let display_crop = match target {
+                Target::Display { .. } => request.crop,
+                Target::Window { .. } => None,
+            };
+            let prefer_crop =
+                display_crop.is_some_and(|c| c.width < c.reference_width || c.height < c.reference_height);
+            let slot = self.session(&request.source_id, target, prefer_crop)?;
             let resolve_ms = elapsed_ms(start);
             let acquisition = Instant::now();
-            let frame = slot.wait_newer(0, FIRST_FRAME_WAIT).ok_or_else(|| no_frame(target, &slot))?;
+            let frame = slot.wait_newer(0, FIRST_FRAME_WAIT, display_crop).ok_or_else(|| no_frame(target, &slot))?;
             let mut located = locate(target, &slot, frame);
             if !located.matched {
                 // Still the size from before a resize (`locate`): a window that went full
@@ -993,8 +1209,8 @@ mod wgc {
                 // session is created at the window's current size and sends its first frame at
                 // once, redraw or not.
                 self.drop_session(&request.source_id);
-                let slot = self.session(&request.source_id, target)?;
-                if let Some(frame) = slot.wait_newer(0, FIRST_FRAME_WAIT) {
+                let slot = self.session(&request.source_id, target, false)?;
+                if let Some(frame) = slot.wait_newer(0, FIRST_FRAME_WAIT, None) {
                     let fresh = locate(target, &slot, frame);
                     crate::diagnostic(serde_json::json!({
                         "check": "windows-capture-resize-restart",
@@ -1028,8 +1244,8 @@ mod wgc {
             let located = match running {
                 Some((slot, frame)) => locate(target, &slot, frame),
                 None => {
-                    let session = start_session(target)?;
-                    let frame = session.slot.wait_newer(0, FIRST_FRAME_WAIT);
+                    let session = start_session(target, false)?;
+                    let frame = session.slot.wait_newer(0, FIRST_FRAME_WAIT, None);
                     let located = frame.map(|f| locate(target, &session.slot, f));
                     let error = located.is_none().then(|| no_frame(target, &session.slot));
                     session.stop();

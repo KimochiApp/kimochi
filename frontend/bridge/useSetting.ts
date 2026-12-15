@@ -5,8 +5,7 @@
  * the "don't clobber my own write" guard.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getSetting, onSettingsChange, setSetting } from './settings'
-import { SETTINGS_DEFAULTS, withDefaults, type Settings } from '@ui/settings'
+import { getSetting, hasSeed, seededValue, onSettingsChange, setSetting } from './settings'
 
 /**
  * The last value seen for each key in this window, from a load, a write or another window's
@@ -16,16 +15,26 @@ import { SETTINGS_DEFAULTS, withDefaults, type Settings } from '@ui/settings'
  */
 const known = new Map<string, unknown>()
 
-/**
- * Seeds the first-render values from a whole-store read taken as the window loaded (`settings_all`,
- * started by `panel.html`), shaped as `getSetting` shapes a stored value. Keys with nothing stored
- * keep each hook's own default. Hooks still load their key, so nothing is cached past this.
- */
-export function seedSettings(all: Record<string, unknown>): void {
-  for (const [key, stored] of Object.entries(all)) {
-    if (stored === null || stored === undefined || known.has(key)) continue
-    known.set(key, key in SETTINGS_DEFAULTS ? withDefaults(key as keyof Settings, stored) : stored)
+/** Structural equality for JSON-shaped setting values so identical objects never re-render. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+      if (!sameValue(a[i], b[i])) return false
+    }
+    return true
   }
+  const aObj = a as Record<string, unknown>
+  const bObj = b as Record<string, unknown>
+  const aKeys = Object.keys(aObj)
+  const bKeys = Object.keys(bObj)
+  if (aKeys.length !== bKeys.length) return false
+  for (const k of aKeys) {
+    if (!Object.prototype.hasOwnProperty.call(bObj, k) || !sameValue(aObj[k], bObj[k])) return false
+  }
+  return true
 }
 
 function remember<T>(key: string, value: T): T {
@@ -33,8 +42,15 @@ function remember<T>(key: string, value: T): T {
   return value
 }
 
+function initialValue<T>(key: string, defaultValue: T): T {
+  if (hasSeed(key)) return seededValue(key, defaultValue)
+  if (known.has(key)) return known.get(key) as T
+
+  return defaultValue
+}
+
 export function useSetting<T>(key: string, defaultValue: T): [T, (value: T) => Promise<void>] {
-  const [value, setValue] = useState<T>(() => (known.has(key) ? (known.get(key) as T) : defaultValue))
+  const [value, setValue] = useState<T>(() => initialValue(key, defaultValue))
   const defaultValueRef = useRef<T>(defaultValue)
   const isSettingRef = useRef(false)
 
@@ -48,11 +64,13 @@ export function useSetting<T>(key: string, defaultValue: T): [T, (value: T) => P
     let mounted = true
     getSetting<T>(key, defaultValueRef.current)
       .then((loaded) => {
-        if (mounted) setValue(remember(key, loaded !== undefined && loaded !== null ? loaded : defaultValueRef.current))
+        if (!mounted) return
+        const next = remember(key, loaded !== undefined && loaded !== null ? loaded : defaultValueRef.current)
+        setValue((prev) => (sameValue(prev, next) ? prev : next))
       })
       .catch((error) => {
         console.error(`Failed to load setting "${key}":`, error)
-        if (mounted) setValue(defaultValueRef.current)
+        if (mounted) setValue((prev) => (sameValue(prev, defaultValueRef.current) ? prev : defaultValueRef.current))
       })
     return () => {
       mounted = false
@@ -62,7 +80,11 @@ export function useSetting<T>(key: string, defaultValue: T): [T, (value: T) => P
   useEffect(() => {
     return onSettingsChange((changedKey, newValue) => {
       if (changedKey !== key || isSettingRef.current) return
-      setValue(remember(key, newValue !== undefined && newValue !== null ? (newValue as T) : defaultValueRef.current))
+      const next = remember(
+        key,
+        newValue !== undefined && newValue !== null ? (newValue as T) : defaultValueRef.current
+      )
+      setValue((prev) => (sameValue(prev, next) ? prev : next))
     })
   }, [key])
 
@@ -70,12 +92,14 @@ export function useSetting<T>(key: string, defaultValue: T): [T, (value: T) => P
     async (newValue: T): Promise<void> => {
       try {
         isSettingRef.current = true
-        setValue(remember(key, newValue))
+        remember(key, newValue)
+        setValue((prev) => (sameValue(prev, newValue) ? prev : newValue))
         await setSetting(key, newValue)
       } catch (error) {
         console.error(`Failed to save setting "${key}":`, error)
         const current = await getSetting<T>(key, defaultValueRef.current).catch(() => defaultValueRef.current)
-        setValue(remember(key, current !== undefined && current !== null ? current : defaultValueRef.current))
+        const next = remember(key, current !== undefined && current !== null ? current : defaultValueRef.current)
+        setValue((prev) => (sameValue(prev, next) ? prev : next))
       } finally {
         setTimeout(() => {
           isSettingRef.current = false

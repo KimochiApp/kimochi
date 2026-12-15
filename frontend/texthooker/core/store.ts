@@ -2,7 +2,7 @@ import { writeTextFile } from './files'
 import { BaseDirectory, exists, mkdir, readTextFile } from '@tauri-apps/plugin-fs'
 import { getSettings, onSettingsChange } from '../lib/settings'
 import { currentLinesPath, getManifest } from './sessions'
-import { writesPaused } from './profile'
+import { writesPaused, type BootFileRead } from './profile'
 import { forgetLines, reportLine } from '../lib/sentenceAudio'
 import { NOTE_MAX_LENGTH, isNote, type Line, type LineSource } from '../lib/types'
 import { historyAdd, historyDelete, historyEdit } from './history'
@@ -104,23 +104,39 @@ function activeSession(): { id: string; name: string } | null {
   }
 }
 
+const ensuredDirs = new Set<string>()
+
 async function ensureSessionDir() {
   // The active session's directory must exist before we write its lines.json.
   try {
     const path = currentLinesPath()
     const parent = path.substring(0, path.lastIndexOf('/'))
-    if (parent && !(await exists(parent, { baseDir: DIR }))) {
+    if (parent && !ensuredDirs.has(parent)) {
       await mkdir(parent, { baseDir: DIR, recursive: true })
+      ensuredDirs.add(parent)
     }
   } catch {
     // Best-effort.
   }
 }
 
-async function readLinesFile(): Promise<{ lines: Line[]; deleted: DeletedLine[]; backfilled: boolean }> {
-  const file = currentLinesPath()
-  if (!(await exists(file, { baseDir: DIR }))) return { lines: [], deleted: [], backfilled: false }
-  const raw = await readTextFile(file, { baseDir: DIR })
+async function readLinesFile(
+  preloaded?: BootFileRead
+): Promise<{ lines: Line[]; deleted: DeletedLine[]; backfilled: boolean }> {
+  let raw: string
+  if (preloaded?.status === 'ok') {
+    raw = preloaded.text
+  } else if (preloaded?.status === 'missing') {
+    return { lines: [], deleted: [], backfilled: false }
+  } else {
+    const file = currentLinesPath()
+    try {
+      raw = await readTextFile(file, { baseDir: DIR })
+    } catch (error) {
+      if (await exists(file, { baseDir: DIR })) throw error
+      return { lines: [], deleted: [], backfilled: false }
+    }
+  }
   const parsed = JSON.parse(raw) as { lines?: Line[]; deleted?: DeletedLine[] }
   if (!parsed || !Array.isArray(parsed.lines)) {
     throw new Error('Invalid session transcript; existing data has been left untouched')
@@ -138,10 +154,9 @@ async function readLinesFile(): Promise<{ lines: Line[]; deleted: DeletedLine[];
   return { lines: loaded, deleted: gone, backfilled }
 }
 
-export async function loadLines(): Promise<Line[]> {
-  await ensureSessionDir()
+export async function loadLines(preloaded?: BootFileRead): Promise<Line[]> {
   try {
-    const read = await readLinesFile()
+    const read = await readLinesFile(preloaded)
     lines = read.lines
     deleted = read.deleted
     nextId = lines.reduce((m, l) => Math.max(m, l.id || 0), 0) + 1

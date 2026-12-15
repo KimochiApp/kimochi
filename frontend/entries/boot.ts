@@ -8,6 +8,7 @@
  */
 import { invoke } from '@tauri-apps/api/core'
 import { useEffect, useLayoutEffect } from 'react'
+import { ensureJapaneseFont } from './jpFont'
 
 interface BootWindow {
   __KIMOCHI_PLATFORM__?: { bootAt?: number }
@@ -25,6 +26,12 @@ const boot = window as unknown as BootWindow
 const marks: Record<string, number> = boot.__kimochiBoot ?? {}
 boot.__kimochiBoot = marks
 let ready = false
+
+// Idle imports must wait for the real content, even on a slow first launch.
+let finishPaint: () => void
+export const firstPainted = new Promise<void>((resolve) => {
+  finishPaint = resolve
+})
 
 /** Notes `name` at the current time, once. */
 export function bootMark(name: string): void {
@@ -64,8 +71,11 @@ export function bootReady(label: string): void {
   // After React's commit, in the next frame: the content is laid out under the first frame.
   requestAnimationFrame(() => {
     hideBootFrame()
-    if (label !== 'log') return
-    setTimeout(() => report(label), 0)
+    setTimeout(() => {
+      if (label === 'log') report(label)
+      ensureJapaneseFont()
+      finishPaint()
+    }, 0)
   })
 }
 

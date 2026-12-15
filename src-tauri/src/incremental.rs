@@ -17,6 +17,7 @@
 
 use kimochi_capture::Frame;
 use meikiocr::TextLine;
+use std::sync::Arc;
 
 /// Side of the square cells two frames are compared in.
 const TILE: usize = 16;
@@ -32,26 +33,13 @@ pub type Rect = [u32; 4];
 
 /// The frame the watcher last read and what it read on it.
 pub struct Previous {
-    source: String,
-    width: u32,
-    height: u32,
-    crop: [u32; 4],
-    stride: usize,
-    pixels: Vec<u8>,
+    frame: Arc<Frame>,
     pub lines: Vec<TextLine>,
 }
 
 impl Previous {
-    pub fn new(frame: &Frame, lines: Vec<TextLine>) -> Self {
-        Self {
-            source: frame.info.source_id.clone(),
-            width: frame.info.width,
-            height: frame.info.height,
-            crop: frame.info.crop_pixels,
-            stride: stride(frame),
-            pixels: frame.pixels.clone(),
-            lines,
-        }
+    pub fn new(frame: &Arc<Frame>, lines: Vec<TextLine>) -> Self {
+        Self { frame: Arc::clone(frame), lines }
     }
 }
 
@@ -79,10 +67,10 @@ fn stride(frame: &Frame) -> usize {
 /// any image up to 960x544, so a sliver would reach it many times enlarged).
 pub fn plan(previous: &Previous, frame: &Frame, min_size: (u32, u32)) -> Option<Plan> {
     let (width, height) = (frame.info.width, frame.info.height);
-    if previous.source != frame.info.source_id
-        || previous.width != width
-        || previous.height != height
-        || previous.crop != frame.info.crop_pixels
+    if previous.frame.info.source_id != frame.info.source_id
+        || previous.frame.info.width != width
+        || previous.frame.info.height != height
+        || previous.frame.info.crop_pixels != frame.info.crop_pixels
         || width == 0
         || height == 0
     {
@@ -204,9 +192,9 @@ fn shift(bbox: &mut Rect, dx: u32, dy: u32) {
 /// Which `TILE`-square cells differ, as a grid; None when nothing does (nothing to plan).
 fn changed_tiles(previous: &Previous, frame: &Frame) -> Option<Grid> {
     let (width, height) = (frame.info.width as usize, frame.info.height as usize);
-    let (a_stride, b_stride) = (previous.stride, stride(frame));
+    let (a_stride, b_stride) = (stride(&previous.frame), stride(frame));
     let row_bytes = width * 4;
-    if previous.pixels.len() < a_stride * (height - 1) + row_bytes
+    if previous.frame.pixels.len() < a_stride * (height - 1) + row_bytes
         || frame.pixels.len() < b_stride * (height - 1) + row_bytes
     {
         return None;
@@ -214,7 +202,7 @@ fn changed_tiles(previous: &Previous, frame: &Frame) -> Option<Grid> {
     let mut grid = Grid::new(width.div_ceil(TILE), height.div_ceil(TILE));
     let mut any = false;
     for y in 0..height {
-        let a = &previous.pixels[y * a_stride..y * a_stride + row_bytes];
+        let a = &previous.frame.pixels[y * a_stride..y * a_stride + row_bytes];
         let b = &frame.pixels[y * b_stride..y * b_stride + row_bytes];
         if a == b {
             continue;
@@ -367,7 +355,7 @@ mod tests {
     use super::*;
     use kimochi_capture::FrameInfo;
 
-    fn frame(width: u32, height: u32, paint: &[Rect]) -> Frame {
+    fn frame(width: u32, height: u32, paint: &[Rect]) -> Arc<Frame> {
         let mut pixels = vec![0u8; (width * height * 4) as usize];
         for r in paint {
             for y in r[1]..r[3] {
@@ -377,7 +365,7 @@ mod tests {
                 }
             }
         }
-        Frame {
+        Arc::new(Frame {
             info: FrameInfo {
                 source_id: "s".into(),
                 width,
@@ -396,7 +384,7 @@ mod tests {
                 total_ms: 0.0,
             },
             pixels,
-        }
+        })
     }
 
     fn line(text: &str, bbox: Rect) -> TextLine {

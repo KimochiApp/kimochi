@@ -23,7 +23,7 @@ use kimochi_speech::timeline;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use tauri::{Emitter, Manager};
 
 pub const KEY: &str = "cardScreenshot";
@@ -120,6 +120,7 @@ pub struct LastCard {
 pub struct Screenshots {
     dir: PathBuf,
     settings: Arc<Settings>,
+    loaded: Once,
     shots: Mutex<Vec<Shot>>,
     last: Mutex<Option<LastCard>>,
 }
@@ -144,16 +145,39 @@ pub struct Scan {
 }
 
 impl Screenshots {
+    fn new_empty(dir: PathBuf, settings: Arc<Settings>) -> Arc<Self> {
+        Arc::new(Self { dir, settings, loaded: Once::new(), shots: Mutex::new(Vec::new()), last: Mutex::new(None) })
+    }
+
+    /// Loads `shots.json` and prunes missing files once. Any caller that arrives before the
+    /// startup background loader finishes blocks here on the single shared load.
+    fn ensure_loaded(&self) {
+        self.loaded.call_once(|| {
+            let loaded: Vec<Shot> = std::fs::read(self.dir.join("shots.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Vec<Shot>>(&bytes).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|shot| self.dir.join(&shot.file).is_file())
+                .collect();
+            *lock(&self.shots) = loaded;
+            self.prune();
+        });
+    }
+
+    #[cfg(test)]
     pub fn open(dir: PathBuf, settings: Arc<Settings>) -> Arc<Self> {
-        let shots = std::fs::read(dir.join("shots.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Vec<Shot>>(&bytes).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|shot| dir.join(&shot.file).is_file())
-            .collect();
-        let store = Arc::new(Self { dir, settings, shots: Mutex::new(shots), last: Mutex::new(None) });
-        store.settings_changed();
+        let store = Self::new_empty(dir, settings);
+        store.ensure_loaded();
+        store
+    }
+
+    /// Creates the store without touching the filesystem on the main thread and hydrates
+    /// `shots.json` on a background thread so `.setup()` never stalls on 50+ `stat()` calls.
+    pub fn open_deferred(dir: PathBuf, settings: Arc<Settings>) -> Arc<Self> {
+        let store = Self::new_empty(dir, settings);
+        let bg = store.clone();
+        let _ = std::thread::Builder::new().name("kimochi-screenshots-init".into()).spawn(move || bg.ensure_loaded());
         store
     }
 
@@ -162,14 +186,17 @@ impl Screenshots {
     }
 
     pub fn list(&self) -> Vec<Shot> {
+        self.ensure_loaded();
         lock(&self.shots).iter().cloned().map(Shot::served).collect()
     }
 
     pub fn get(&self, scan: &str) -> Option<Shot> {
+        self.ensure_loaded();
         lock(&self.shots).iter().find(|s| s.scan == scan).cloned()
     }
 
     pub fn newest(&self) -> Option<Shot> {
+        self.ensure_loaded();
         lock(&self.shots).last().cloned()
     }
 
@@ -182,6 +209,7 @@ impl Screenshots {
         if self.config().kept == 0 {
             return Ok(());
         }
+        self.ensure_loaded();
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         std::fs::write(self.dir.join(&shot.file), jpeg).map_err(|e| e.to_string())?;
         let mut shots = lock(&self.shots);
@@ -200,6 +228,11 @@ impl Screenshots {
 
     /// The setting's `kept` went down: the oldest beyond it go now.
     pub fn settings_changed(&self) {
+        self.ensure_loaded();
+        self.prune();
+    }
+
+    fn prune(&self) {
         let keep = self.config().kept;
         let mut shots = lock(&self.shots);
         if shots.len() <= keep {
@@ -235,6 +268,7 @@ impl Screenshots {
     /// The kept scan a card with these fields was mined from: the one whose text matches the
     /// card's best, the newest on a tie.
     pub fn for_card(&self, fields: &[(String, String)]) -> Option<Shot> {
+        self.ensure_loaded();
         let texts: Vec<&str> = fields.iter().map(|(_, v)| v.as_str()).collect();
         let mut best: Option<(&Shot, u8)> = None;
         let shots = lock(&self.shots);
@@ -599,7 +633,7 @@ pub fn install(app: &tauri::AppHandle, settings: Arc<Settings>) -> Arc<Screensho
         .app_local_data_dir()
         .map(|d| d.join("screenshots"))
         .unwrap_or_else(|_| std::env::temp_dir().join("kimochi-screenshots"));
-    Screenshots::open(dir, settings)
+    Screenshots::open_deferred(dir, settings)
 }
 
 #[cfg(test)]
@@ -702,6 +736,39 @@ mod tests {
         let reopened = Screenshots::open(dir.join("shots"), settings);
         assert!(reopened.list().is_empty());
         assert!(!dir.join("shots/shot-14.jpg").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn deferred_open_hydrates_and_prunes_on_first_access() {
+        let dir = std::env::temp_dir().join(format!("kimochi-shots-deferred-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = Arc::new(Settings::load(dir.join("settings.json")));
+        settings.set(KEY, json!({ "kept": 5 })).unwrap();
+        let store = Screenshots::open(dir.join("shots"), settings.clone());
+        let make = |i: usize| Shot {
+            scan: format!("s{i}"),
+            file: format!("shot-{i}.jpg"),
+            at: i as f64,
+            width: 100,
+            height: 50,
+            text: format!("line {i}"),
+            crop: None,
+            marks: Vec::new(),
+            key: None,
+            url: String::new(),
+        };
+        for i in 0..4 {
+            store.put(make(i), b"jpeg").unwrap();
+        }
+        settings.set(KEY, json!({ "kept": 2 })).unwrap();
+        let deferred = Screenshots::open_deferred(dir.join("shots"), settings);
+        let listed = deferred.list();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].scan, "s2");
+        assert_eq!(listed[1].scan, "s3");
+        assert!(!dir.join("shots/shot-0.jpg").exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -48,21 +48,36 @@ export function loadView<V extends LazyView>(view: V): ViewModule<V> {
   return module
 }
 
-/**
- * Runs `work` once the window is idle after its first content, with a deadline so a busy window
- * still gets it soon; returns a cancel for an effect's cleanup.
- */
-export function whenIdle(work: () => void, timeout = 1000): () => void {
-  // WebKit (macOS, Linux) has no requestIdleCallback.
-  if (typeof requestIdleCallback === 'function') {
-    const id = requestIdleCallback(work, { timeout })
-    return () => cancelIdleCallback(id)
+/** Called after the first paint. Give the window a quiet moment before warming the tabs. */
+export function whenIdle(work: () => void, delayMs = 100, timeout = 500): () => void {
+  let idleId = 0
+  let cancelled = false
+  const timerId = setTimeout(() => {
+    if (cancelled) return
+    // WebKit (macOS, Linux) has no requestIdleCallback.
+    if (typeof requestIdleCallback === 'function') {
+      idleId = requestIdleCallback(work, { timeout })
+    } else {
+      work()
+    }
+  }, delayMs)
+  return () => {
+    cancelled = true
+    clearTimeout(timerId)
+    if (idleId && typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId)
   }
-  const id = setTimeout(work, 300)
-  return () => clearTimeout(id)
 }
 
-/** Fetches every lazy view's chunk. */
-export function preloadViews(): void {
-  for (const view of Object.keys(LOADERS) as LazyView[]) void loadView(view).catch(() => undefined)
+/** Space the imports out so one idle callback never starts every chunk at once. */
+export function preloadViews(extras: Array<() => void>): void {
+  const views = Object.keys(LOADERS) as LazyView[]
+  const work = views.map((view) => () => {
+    void loadView(view).catch(() => undefined)
+  })
+  work.push(...extras)
+  const step = (): void => {
+    work.shift()?.()
+    if (work.length) setTimeout(step, 50)
+  }
+  step()
 }

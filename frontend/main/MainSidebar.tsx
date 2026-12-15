@@ -10,6 +10,7 @@
  * with a way back. Resizable from its right edge.
  */
 import { useState, type JSX } from 'react'
+import { onDemand } from '../shell/onDemand'
 import { ArrowLeft, Globe, Settings } from 'lucide-react'
 import {
   Badge,
@@ -31,7 +32,6 @@ import { useEngineSelection } from '../bridge/useEngineSelection'
 import { useCapabilities } from '../bridge/capabilities'
 import { DictionaryEngineIcon, DictionaryRunsIcon, OcrEngineIcon, OcrRunsIcon } from '../components/EngineIcon'
 import { DICTIONARY_ENGINES, dictionaryEngineLanguageReason, type DictionaryEngine } from '../bridge/dictionaryEngine'
-import { YomitanApiSetupDialog } from '../components/YomitanApiSetup'
 import { useDictionarySwitch } from '../panels/settings/useDictionarySwitch'
 import { useDictionaryReadiness } from '../bridge/dictionaryReadiness'
 import { extensionAction, useExtensionStatus } from '../bridge/extensions'
@@ -44,15 +44,20 @@ import { preloadSettingsPage } from '../panels/settings/settingsPages'
 import type { SettingsTabName } from '../bridge/tauri'
 import type { ControllerWiring } from '../panels/useController'
 import { SourcePanel } from './SourcePanel'
-import { BrowserEngines } from './BrowserEngines'
 import { SettingsLink } from './SettingsLink'
 import { useOcrModelState } from './modelState'
 import { EngineValue } from './EngineValue'
 import { progressProps, useSteadyProgress, type FieldProgress } from './fieldProgress'
 import { SidebarNotice } from './SidebarNotice'
-import { NiriShortcutsNotice } from './NiriShortcutsNotice'
 import { UpdateNotice } from './UpdateNotice'
 import { AccountBar } from './AccountBar'
+
+import { BrowserEngines } from './BrowserEngines'
+import { NiriShortcutsNotice } from './NiriShortcutsNotice'
+
+const YomitanApiSetupDialog = onDemand(async () => ({
+  default: (await import('../components/YomitanApiSetup')).YomitanApiSetupDialog
+}))
 
 export type MainView = 'source' | 'log' | 'notebook' | 'anki' | 'stats' | 'settings'
 
@@ -280,11 +285,13 @@ export function DictionaryPicker({ onOpenSettings }: { onOpenSettings: () => voi
         onConfirm={dictionary.confirmDownload}
         dismissOnOutsideClick
       />
-      <YomitanApiSetupDialog
-        open={dictionary.setupOpen}
-        onOpenChange={dictionary.setSetupOpen}
-        url={dictionary.apiUrl}
-      />
+      {dictionary.setupOpen && (
+        <YomitanApiSetupDialog
+          open={dictionary.setupOpen}
+          onOpenChange={dictionary.setSetupOpen}
+          url={dictionary.apiUrl}
+        />
+      )}
     </div>
   )
 }

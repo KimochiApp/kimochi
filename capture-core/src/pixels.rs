@@ -4,21 +4,149 @@
 //! premultiplied alpha) and get back the crate's one frame format: tightly packed
 //! RGBA8, straight alpha, top-left rows.
 
-/// Copy a rectangle out of a BGRA buffer with `stride` bytes per row, as RGBA.
+/// Copy a rectangle out of a BGRA buffer with padded rows as RGBA.
 pub fn bgra_crop_to_rgba(source: &[u8], stride: usize, crop: [u32; 4]) -> Vec<u8> {
-    let [x, y, w, h] = crop;
-    let row_bytes = w as usize * 4;
-    let mut out = vec![0u8; row_bytes * h as usize];
-    for (row, target) in (y..y + h).zip(out.chunks_exact_mut(row_bytes)) {
-        let from = row as usize * stride + x as usize * 4;
-        for (p, q) in source[from..from + row_bytes].chunks_exact(4).zip(target.chunks_exact_mut(4)) {
-            // One word per pixel: swap the red and blue bytes, keep green and alpha.
-            let v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
-            let swapped = (v & 0xFF00_FF00) | ((v >> 16) & 0xFF) | ((v & 0xFF) << 16);
-            q.copy_from_slice(&swapped.to_le_bytes());
+    bgra_crop_to_rgba_checked(source, stride, crop).0
+}
+
+/// Full-frame caches keep premultiplied data for thumbnail averaging.
+/// Remember opacity so opaque captures can skip the second alpha pass.
+pub(crate) fn bgra_crop_to_rgba_checked(source: &[u8], stride: usize, crop: [u32; 4]) -> (Vec<u8>, bool) {
+    convert_bgra::<false>(source, stride, crop)
+}
+
+/// Convert a premultiplied BGRA crop directly to straight RGBA.
+pub fn bgra_crop_to_rgba_straight(source: &[u8], stride: usize, crop: [u32; 4]) -> Vec<u8> {
+    convert_bgra::<true>(source, stride, crop).0
+}
+
+fn convert_bgra<const STRAIGHT: bool>(source: &[u8], stride: usize, [x, y, w, h]: [u32; 4]) -> (Vec<u8>, bool) {
+    if w == 0 || h == 0 {
+        return (Vec::new(), true);
+    }
+    let bytes = w as usize * 4;
+    let mut out = Vec::with_capacity(bytes.checked_mul(h as usize).expect("crop too large"));
+    let convert = bgra_kernel::<STRAIGHT>();
+    let mut opaque = true;
+    for row in 0..h as usize {
+        let start = (y as usize + row) * stride + x as usize * 4;
+        opaque &= convert(&source[start..start + bytes], &mut out);
+    }
+    (out, opaque)
+}
+
+type RowConverter = fn(&[u8], &mut Vec<u8>) -> bool;
+pub(crate) fn bgra_kernel<const STRAIGHT: bool>() -> RowConverter {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: selected only on AVX2 hosts.
+            return |src, dst| unsafe { bgra_avx2::<STRAIGHT>(src, dst) };
+        }
+        if std::is_x86_feature_detected!("ssse3") {
+            // SAFETY: selected only on SSSE3 hosts.
+            return |src, dst| unsafe { bgra_ssse3::<STRAIGHT>(src, dst) };
         }
     }
-    out
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        // SAFETY: this branch only compiles on targets with NEON enabled.
+        |s, out| unsafe { bgra_neon::<STRAIGHT>(s, out) }
+    }
+    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    {
+        bgra_scalar::<STRAIGHT>
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[target_feature(enable = "neon")]
+fn bgra_neon<const STRAIGHT: bool>(src: &[u8], dst: &mut Vec<u8>) -> bool {
+    use std::arch::aarch64::*;
+    let (groups, tail) = src.as_chunks::<64>();
+    let mut opaque = true;
+    for p in groups {
+        let mut q = [0u8; 64];
+        // SAFETY: the input and output arrays each hold sixteen four-byte pixels.
+        let v = unsafe { vld4q_u8(p.as_ptr()) };
+        unsafe { vst4q_u8(q.as_mut_ptr(), uint8x16x4_t(v.2, v.1, v.0, v.3)) };
+        if vminvq_u8(v.3) != 255 {
+            opaque = false;
+            if STRAIGHT {
+                straighten_block(&mut q);
+            }
+        }
+        dst.extend_from_slice(&q);
+    }
+    let tail_opaque = bgra_scalar::<STRAIGHT>(tail, dst);
+    opaque && tail_opaque
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn bgra_avx2<const STRAIGHT: bool>(src: &[u8], dst: &mut Vec<u8>) -> bool {
+    use std::arch::x86_64::*;
+    let shuffle = _mm256_setr_epi8(
+        2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15,
+    );
+    let (groups, tail) = src.as_chunks::<32>();
+
+    let mut opaque = true;
+    for p in groups {
+        let mut q = [0u8; 32];
+        // SAFETY: p and q each span exactly one unaligned vector.
+        let v = unsafe { _mm256_loadu_si256(p.as_ptr().cast()) };
+        unsafe { _mm256_storeu_si256(q.as_mut_ptr().cast(), _mm256_shuffle_epi8(v, shuffle)) };
+        let alpha = _mm256_set1_epi32(0xff000000u32 as i32);
+        if _mm256_testc_si256(v, alpha) == 0 {
+            opaque = false;
+            if STRAIGHT {
+                straighten_block(&mut q);
+            }
+        }
+        dst.extend_from_slice(&q);
+    }
+    let tail_opaque = bgra_scalar::<STRAIGHT>(tail, dst);
+    opaque && tail_opaque
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "ssse3")]
+fn bgra_ssse3<const STRAIGHT: bool>(src: &[u8], dst: &mut Vec<u8>) -> bool {
+    use std::arch::x86_64::*;
+    let shuffle = _mm_setr_epi8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+    let (groups, tail) = src.as_chunks::<16>();
+
+    let mut opaque = true;
+    for p in groups {
+        let mut q = [0u8; 16];
+        // SAFETY: p and q each span exactly one unaligned vector.
+        let v = unsafe { _mm_loadu_si128(p.as_ptr().cast()) };
+        unsafe { _mm_storeu_si128(q.as_mut_ptr().cast(), _mm_shuffle_epi8(v, shuffle)) };
+        if _mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_set1_epi8(-1))) & 0x8888 != 0x8888 {
+            opaque = false;
+            if STRAIGHT {
+                straighten_block(&mut q);
+            }
+        }
+        dst.extend_from_slice(&q);
+    }
+    let tail_opaque = bgra_scalar::<STRAIGHT>(tail, dst);
+    opaque && tail_opaque
+}
+
+#[inline]
+fn bgra_scalar<const STRAIGHT: bool>(src: &[u8], dst: &mut Vec<u8>) -> bool {
+    let mut opaque = true;
+    let start = dst.len();
+    for p in src.as_chunks::<4>().0 {
+        dst.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+        opaque &= p[3] == 255;
+    }
+    if STRAIGHT && !opaque {
+        unpremultiply(&mut dst[start..]);
+    }
+    opaque
 }
 
 /// Straight alpha from premultiplied, in place.
@@ -27,7 +155,21 @@ pub fn bgra_crop_to_rgba(source: &[u8], stride: usize, crop: [u32; 4]) -> Vec<u8
 /// representations, which is every pixel of an ordinary screen capture, so the
 /// division is only paid where there is real translucency.
 pub fn unpremultiply(pixels: &mut [u8]) {
-    for p in pixels.chunks_exact_mut(4) {
+    for block in pixels.chunks_mut(64) {
+        straighten_block(block);
+    }
+}
+
+#[inline]
+fn straighten_block(block: &mut [u8]) {
+    // Most screen pixels are opaque. Test sixteen alphas together before
+    // taking the per-pixel branch for blocks containing translucency.
+    if let Ok(bytes) = <&[u8; 64]>::try_from(&*block) {
+        if bytes.as_chunks::<4>().0.iter().fold(255, |alpha, p| alpha & p[3]) == 255 {
+            return;
+        }
+    }
+    for p in block.as_chunks_mut::<4>().0 {
         let a = u32::from(p[3]);
         if a > 0 && a < 255 {
             for v in &mut p[..3] {
@@ -42,13 +184,86 @@ pub fn unpremultiply(pixels: &mut [u8]) {
 /// development builds too (`[profile.dev.package.kimochi-capture]`), where it runs on every
 /// Auto OCR look.
 pub fn rgba_rows_to_rgb(source: &[u8], width: usize, height: usize, stride: usize) -> Vec<u8> {
-    let mut rgb = vec![0u8; width * height * 3];
-    for (row, target) in source.chunks(stride).take(height).zip(rgb.chunks_exact_mut(width * 3)) {
-        for (p, q) in row[..width * 4].chunks_exact(4).zip(target.chunks_exact_mut(3)) {
-            q.copy_from_slice(&p[..3]);
-        }
+    if width == 0 || height == 0 {
+        return Vec::new();
     }
+    let bytes = width.checked_mul(3).expect("row too large");
+    let total = bytes.checked_mul(height).expect("image too large");
+    let mut rgb = Vec::with_capacity(total);
+    let pack = rgb_kernel();
+    for row in source.chunks(stride).take(height) {
+        pack(&row[..width * 4], &mut rgb);
+    }
+    rgb.resize(total, 0);
     rgb
+}
+
+fn rgb_kernel() -> fn(&[u8], &mut Vec<u8>) {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("ssse3") {
+        // SAFETY: selected only on SSSE3 hosts.
+        return |src, dst| unsafe { rgb_ssse3(src, dst) };
+    }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        // SAFETY: this branch only compiles on targets with NEON enabled.
+        |s, out| unsafe { rgb_neon(s, out) }
+    }
+    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    {
+        rgb_scalar
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[target_feature(enable = "neon")]
+fn rgb_neon(src: &[u8], dst: &mut Vec<u8>) {
+    use std::arch::aarch64::*;
+    let (groups, tail) = src.as_chunks::<64>();
+    for p in groups {
+        let mut q = [0u8; 48];
+        // SAFETY: sixteen RGBA pixels in, sixteen RGB pixels out.
+        unsafe {
+            let v = vld4q_u8(p.as_ptr());
+            vst3q_u8(q.as_mut_ptr(), uint8x16x3_t(v.0, v.1, v.2));
+        }
+        dst.extend_from_slice(&q);
+    }
+    rgb_scalar(tail, dst)
+}
+
+#[inline]
+fn rgb_scalar(src: &[u8], dst: &mut Vec<u8>) {
+    for p in src.as_chunks::<4>().0 {
+        dst.extend_from_slice(&p[..3]);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "ssse3")]
+fn rgb_ssse3(src: &[u8], dst: &mut Vec<u8>) {
+    use std::arch::x86_64::*;
+    let mask = _mm_setr_epi8(0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, -1, -1, -1, -1);
+    let (groups, tail) = src.as_chunks::<64>();
+
+    // Four RGBA vectors pack into three complete stores, including at the row boundary.
+    for p in groups {
+        let mut q = [0u8; 48];
+        // SAFETY: p and q hold exactly four and three unaligned vectors respectively.
+        unsafe {
+            let input = p.as_ptr().cast::<__m128i>();
+            let output = q.as_mut_ptr().cast::<__m128i>();
+            let a = _mm_shuffle_epi8(_mm_loadu_si128(input), mask);
+            let b = _mm_shuffle_epi8(_mm_loadu_si128(input.add(1)), mask);
+            let c = _mm_shuffle_epi8(_mm_loadu_si128(input.add(2)), mask);
+            let d = _mm_shuffle_epi8(_mm_loadu_si128(input.add(3)), mask);
+            _mm_storeu_si128(output, _mm_or_si128(a, _mm_slli_si128::<12>(b)));
+            _mm_storeu_si128(output.add(1), _mm_or_si128(_mm_srli_si128::<4>(b), _mm_slli_si128::<8>(c)));
+            _mm_storeu_si128(output.add(2), _mm_or_si128(_mm_srli_si128::<8>(c), _mm_slli_si128::<4>(d)));
+        }
+        dst.extend_from_slice(&q);
+    }
+    rgb_scalar(tail, dst);
 }
 
 /// Copy a rectangle out of a tightly packed RGBA buffer.
@@ -105,7 +320,7 @@ pub fn box_downscale(source: &[u8], width: u32, height: u32, to_width: u32, to_h
             let mut sum = [0u64; 4];
             for row in top..bottom {
                 let line = &source[row * row_bytes..(row + 1) * row_bytes];
-                for p in line[left * 4..right * 4].chunks_exact(4) {
+                for p in line[left * 4..right * 4].as_chunks::<4>().0 {
                     for (s, v) in sum.iter_mut().zip(p) {
                         *s += u64::from(*v);
                     }
@@ -143,6 +358,191 @@ mod tests {
         out
     }
 
+    fn bgra_crop_to_rgba_ref(source: &[u8], stride: usize, [x, y, w, h]: [u32; 4]) -> Vec<u8> {
+        let row_bytes = w as usize * 4;
+        if row_bytes == 0 || h == 0 {
+            return Vec::new();
+        }
+        let mut out = vec![0u8; row_bytes * h as usize];
+        for (row, target) in (y..y + h).zip(out.chunks_exact_mut(row_bytes)) {
+            let from = row as usize * stride + x as usize * 4;
+            for (p, q) in source[from..from + row_bytes].as_chunks::<4>().0.iter().zip(target.as_chunks_mut::<4>().0) {
+                *q = [p[2], p[1], p[0], p[3]];
+            }
+        }
+        out
+    }
+
+    fn bgra_crop_to_rgba_straight_ref(source: &[u8], stride: usize, rect: [u32; 4]) -> Vec<u8> {
+        let mut out = bgra_crop_to_rgba_ref(source, stride, rect);
+        for p in out.as_chunks_mut::<4>().0 {
+            let a = u32::from(p[3]);
+            for v in &mut p[..3] {
+                if let Some(value) = (u32::from(*v) * 255 + a / 2).checked_div(a) {
+                    *v = value.min(255) as u8;
+                }
+            }
+        }
+        out
+    }
+
+    fn rgba_rows_to_rgb_ref(source: &[u8], width: usize, height: usize, stride: usize) -> Vec<u8> {
+        if width == 0 || height == 0 {
+            return Vec::new();
+        }
+        let mut rgb = vec![0u8; width * height * 3];
+        for (row, target) in source.chunks(stride).take(height).zip(rgb.chunks_exact_mut(width * 3)) {
+            for (p, q) in row[..width * 4].as_chunks::<4>().0.iter().zip(target.as_chunks_mut::<3>().0) {
+                q.copy_from_slice(&p[..3]);
+            }
+        }
+        rgb
+    }
+
+    #[test]
+    fn fused_crops_match_separate_conversion_across_block_boundaries() {
+        let mut source = buffer(53, 7);
+        source[0..128].fill(255);
+        for rect in [[0, 0, 53, 7], [3, 1, 32, 5], [1, 2, 17, 4], [52, 6, 1, 1]] {
+            let mut expected = bgra_crop_to_rgba(&source, 53 * 4, rect);
+            unpremultiply(&mut expected);
+            assert_eq!(bgra_crop_to_rgba_straight(&source, 53 * 4, rect), expected);
+        }
+    }
+
+    #[test]
+    fn simd_bgra_conversions_match_scalar_across_widths_crops_and_all_alphas() {
+        // Construct a buffer covering all 256 alpha values, pure opaque spans, pure transparent
+        // spans, saturated premultiplied pixels, and unaligned widths past AVX2/SSSE3/NEON edges.
+        let max_w = 131u32;
+        let h = 5u32;
+        let stride = max_w as usize * 4 + 28; // intentionally padded, non-32-byte-aligned stride
+        let mut source = vec![0xAAu8; stride * h as usize];
+        for row in 0..h as usize {
+            for col in 0..max_w as usize {
+                let off = row * stride + col * 4;
+                let a = match row {
+                    0 => 255,                         // all opaque
+                    1 => 0,                           // all transparent
+                    2 => ((col * 7 + 3) % 256) as u8, // varying alpha across vector boundaries
+                    3 => {
+                        if col == 37 {
+                            128
+                        } else {
+                            255
+                        }
+                    } // single translucent pixel inside opaque row
+                    _ => (col % 256) as u8,           // sequential 0..130
+                };
+                let b = ((col * 13 + row * 17) % 256) as u8;
+                let g = ((col * 29 + row * 31) % 256) as u8;
+                let r = ((col * 43 + row * 47) % 256) as u8;
+                source[off..off + 4].copy_from_slice(&[b, g, r, a]);
+            }
+        }
+        for w in [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 97, 128, 131] {
+            for x in [0, 1, 3, 7] {
+                if x + w > max_w {
+                    continue;
+                }
+                let rect = [x, 0, w, h];
+                let expected_raw = bgra_crop_to_rgba_ref(&source, stride, rect);
+                let expected_straight = bgra_crop_to_rgba_straight_ref(&source, stride, rect);
+                let (got_raw, all_opaque) = bgra_crop_to_rgba_checked(&source, stride, rect);
+                assert_eq!(got_raw, expected_raw, "raw {rect:?}");
+                assert_eq!(
+                    all_opaque,
+                    expected_raw.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
+                    "all_opaque {rect:?}"
+                );
+                assert_eq!(bgra_crop_to_rgba_straight(&source, stride, rect), expected_straight, "straight {rect:?}");
+                let mut in_place = expected_raw.clone();
+                unpremultiply(&mut in_place);
+                assert_eq!(in_place, expected_straight, "unpremultiply {rect:?}");
+            }
+        }
+        // Verify opaque detection is true on an all-opaque row.
+        assert!(bgra_crop_to_rgba_checked(&source, stride, [0, 0, max_w, 1]).1);
+        // Explicitly test every single alpha 0..=255 and every single position in a 64-byte block.
+        let mut all_alphas = Vec::with_capacity(256 * 4);
+        for a in 0..=255u8 {
+            all_alphas.extend_from_slice(&[a.saturating_sub(1), a / 2, a, a]);
+        }
+        assert_eq!(
+            bgra_crop_to_rgba_straight(&all_alphas, 256 * 4, [0, 0, 256, 1]),
+            bgra_crop_to_rgba_straight_ref(&all_alphas, 256 * 4, [0, 0, 256, 1])
+        );
+        for pos in 0..32usize {
+            let mut row = vec![255u8; 32 * 4];
+            row[pos * 4..pos * 4 + 4].copy_from_slice(&[20, 40, 60, 128]);
+            assert_eq!(
+                bgra_crop_to_rgba_straight(&row, 32 * 4, [0, 0, 32, 1]),
+                bgra_crop_to_rgba_straight_ref(&row, 32 * 4, [0, 0, 32, 1]),
+                "translucent at pixel {pos}"
+            );
+        }
+        // A large image with an odd row width and mixed alpha.
+        let (big_w, big_h) = (515u32, 300u32);
+        let big = buffer(big_w, big_h);
+        let (big_raw, big_opaque) = bgra_crop_to_rgba_checked(&big, big_w as usize * 4, [0, 0, big_w, big_h]);
+        assert!(!big_opaque);
+        assert_eq!(big_raw, bgra_crop_to_rgba_ref(&big, big_w as usize * 4, [0, 0, big_w, big_h]));
+        assert_eq!(
+            bgra_crop_to_rgba_straight(&big, big_w as usize * 4, [0, 0, big_w, big_h]),
+            bgra_crop_to_rgba_straight_ref(&big, big_w as usize * 4, [0, 0, big_w, big_h])
+        );
+        assert_eq!(
+            rgba_rows_to_rgb(&big, big_w as usize, big_h as usize, big_w as usize * 4),
+            rgba_rows_to_rgb_ref(&big, big_w as usize, big_h as usize, big_w as usize * 4)
+        );
+    }
+
+    #[test]
+    fn each_row_kernel_handles_unaligned_starts_and_tails() {
+        let source = buffer(260, 1);
+        for width in 0..=258 {
+            let row = &source[1..1 + width * 4];
+            let mut raw = Vec::new();
+            let opaque = bgra_scalar::<false>(row, &mut raw);
+            let mut straight = Vec::new();
+            bgra_scalar::<true>(row, &mut straight);
+            let mut packed = Vec::new();
+            rgb_scalar(row, &mut packed);
+            let mut rgb = Vec::new();
+            rgb_kernel()(row, &mut rgb);
+            assert_eq!(rgb, packed);
+            let check = |convert: RowConverter, fused: RowConverter| {
+                let mut dst = vec![42];
+                assert_eq!(convert(row, &mut dst), opaque);
+                assert_eq!(dst[1..], raw);
+                dst.truncate(1);
+                assert_eq!(fused(row, &mut dst), opaque);
+                assert_eq!(dst[1..], straight);
+            };
+            check(bgra_kernel::<false>(), bgra_kernel::<true>());
+            #[cfg(target_arch = "x86_64")]
+            if std::is_x86_feature_detected!("ssse3") {
+                // SAFETY: also exercise the older CPU path on AVX2 hosts.
+                check(|p, q| unsafe { bgra_ssse3::<false>(p, q) }, |p, q| unsafe { bgra_ssse3::<true>(p, q) });
+            }
+        }
+    }
+
+    #[test]
+    fn packed_rgb_handles_padding_and_every_tail_length() {
+        let source = buffer(67, 3);
+        let stride = 67 * 4 + 12;
+        let mut padded = vec![0xEEu8; stride * 3];
+        for row in 0..3 {
+            padded[row * stride..row * stride + 67 * 4].copy_from_slice(&source[row * 67 * 4..(row + 1) * 67 * 4]);
+        }
+        for width in 0..=67 {
+            let truncated_len = if width == 0 { 0 } else { stride * 2 + width * 4 };
+            let slice = &padded[..truncated_len];
+            let expected = rgba_rows_to_rgb_ref(slice, width, 3, stride);
+            assert_eq!(rgba_rows_to_rgb(slice, width, 3, stride), expected, "width {width}");
+        }
+    }
     /// The property the reordering rests on.
     #[test]
     fn crop_then_convert_matches_convert_then_crop() {
@@ -267,7 +667,7 @@ mod tests {
         let solid: Vec<u8> = [9u8, 8, 7, 255].repeat(97 * 61);
         let out = box_downscale(&solid, 97, 61, 32, 20);
         assert_eq!(out.len(), 32 * 20 * 4);
-        assert!(out.chunks_exact(4).all(|p| p == [9, 8, 7, 255]));
+        assert!(out.as_chunks::<4>().0.iter().all(|p| *p == [9, 8, 7, 255]));
         // Never enlarges.
         assert_eq!(box_downscale(&source, 7, 5, 100, 100).len(), 7 * 5 * 4);
     }

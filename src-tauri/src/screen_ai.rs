@@ -66,6 +66,9 @@ impl Found {
 /// The copy whose worker would not start, and why, so it is not offered again this session
 /// (a browser's copy may be a version whose interface this worker does not match).
 static FAILED: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
+/// Cached resolved component so per-frame scans don't re-scan browser directories, read
+/// `manifest.json`, and parse ELF/PE/Mach-O headers on every frame.
+static COMPONENT: Mutex<Option<Found>> = Mutex::new(None);
 
 fn failed_reason(dir: &Path) -> Option<String> {
     FAILED
@@ -122,9 +125,17 @@ fn downloaded(app: &tauri::AppHandle) -> Option<Found> {
     found(package, "downloaded")
 }
 
-/// The copy to read with, or why there is none.
+fn lookup(app: &tauri::AppHandle, refresh: bool) -> Result<Found, String> {
+    let mut cached = COMPONENT.lock().unwrap_or_else(|p| p.into_inner());
+    if refresh || cached.is_none() {
+        *cached = downloaded(app).or_else(browser_copy);
+    }
+    cached.clone().ok_or_else(|| missing_reason(app))
+}
+
+/// Keep a successful lookup until unload, worker failure or a capability refresh.
 pub fn component(app: &tauri::AppHandle) -> Result<Found, String> {
-    downloaded(app).or_else(browser_copy).ok_or_else(|| missing_reason(app))
+    lookup(app, false)
 }
 
 fn missing_reason(app: &tauri::AppHandle) -> String {
@@ -177,7 +188,7 @@ fn worker_program(app: &tauri::AppHandle, arch: Arch) -> Result<PathBuf, String>
 
 /// The `ocrEngines.screenai` capability.
 pub fn capability(app: &tauri::AppHandle) -> Value {
-    let found = component(app);
+    let found = lookup(app, true);
     if let Err(reason) = worker_program(app, found.as_ref().map_or(Arch::current(), |f| f.arch)) {
         return json!({"available": false, "reason": reason});
     }
@@ -217,6 +228,7 @@ static WARMING: AtomicBool = AtomicBool::new(false);
 /// Stop the worker (the downloaded package is about to be removed, or the engine changed).
 pub fn unload() {
     *WORKER.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *COMPONENT.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
 fn start(app: &tauri::AppHandle, found: &Found) -> Result<Worker, String> {
@@ -234,6 +246,7 @@ fn start(app: &tauri::AppHandle, found: &Found) -> Result<Worker, String> {
     .map_err(|e| {
         let reason = format!("Screen AI from {} could not start: {e}", found.label());
         *FAILED.lock().unwrap_or_else(|p| p.into_inner()) = Some((found.component.dir.clone(), reason.clone()));
+        *COMPONENT.lock().unwrap_or_else(|p| p.into_inner()) = None;
         reason
     })
 }
@@ -288,19 +301,8 @@ fn fit(width: u32, height: u32, max: u32) -> f64 {
     }
 }
 
-/// `image` shrunk by `scale`. Through `DynamicImage`, whose resize is compiled in the `image` crate
-/// and so optimized in development builds too (Cargo.toml); `imageops::resize` is generic and
-/// would be compiled here, unoptimized: a 2560×1440 frame then took a second, not 30 ms.
-fn scaled(image: image::RgbaImage, scale: f64) -> image::RgbaImage {
-    let size = |v: u32| ((f64::from(v) * scale).floor() as u32).max(1);
-    let (width, height) = (size(image.width()), size(image.height()));
-    image::DynamicImage::ImageRgba8(image)
-        .resize_exact(width, height, image::imageops::FilterType::Triangle)
-        .into_rgba8()
-}
-
 /// A frame as the worker is sent it: grey, the grey the library would take of the colour pixels
-/// itself (`wire::grey`), so it reads exactly the same for a quarter of the bytes.
+/// itself (`wire::grey`), averaged over source pixels for oversized frames.
 struct Grey {
     pixels: Vec<u8>,
     width: u32,
@@ -309,27 +311,34 @@ struct Grey {
 
 impl Grey {
     /// `height` rows of `width` RGB (`channels` 3) or RGBA (4) pixels, `stride` bytes apart,
-    /// scaled down by `scale` first when it is below 1.
+    /// scaled in colour before rounding to grey, as in the original pipeline.
     fn of(data: &[u8], width: u32, height: u32, stride: usize, channels: usize, scale: f64) -> Self {
         if scale == 1. {
-            let pixels = wire::grey_pixels(data, width as usize, height as usize, stride, channels);
+            let mut pixels = Vec::with_capacity(width as usize * height as usize);
+            for row in data.chunks(stride).take(height as usize) {
+                // Keep the pixel stride constant in the inner loop for vectorization.
+                let row = &row[..width as usize * channels];
+                match channels {
+                    3 => pixels.extend(row.as_chunks::<3>().0.iter().map(|&[r, g, b]| wire::grey(r, g, b))),
+                    4 => pixels.extend(row.as_chunks::<4>().0.iter().map(|&[r, g, b, _]| wire::grey(r, g, b))),
+                    _ => unreachable!("RGB or RGBA"),
+                }
+            }
             return Self { pixels, width, height };
         }
-        // Scaled in colour, as before frames went grey, so a large frame also reads the same.
-        let mut copy = image::RgbaImage::new(width, height);
-        for (row, out) in data.chunks(stride).zip(copy.chunks_exact_mut(width as usize * 4)) {
-            for (pixel, out) in row[..width as usize * channels].chunks_exact(channels).zip(out.chunks_exact_mut(4)) {
-                out[..3].copy_from_slice(&pixel[..3]);
-                out[3] = if channels == 4 { pixel[3] } else { 255 };
-            }
-        }
-        let copy = scaled(copy, scale);
-        let (width, height) = copy.dimensions();
-        Self {
-            pixels: wire::grey_pixels(copy.as_raw(), width as usize, height as usize, width as usize * 4, 4),
-            width,
-            height,
-        }
+        let size = |n| ((f64::from(n) * scale).floor() as u32).max(1);
+        let target = (size(width), size(height));
+        let filter = crate::ocr_resize::Filter::Triangle;
+        let pixels = match channels {
+            3 => crate::ocr_resize::resize(data, (width, height), stride, target, filter, |[r, g, b]| {
+                [wire::grey(r, g, b)]
+            }),
+            4 => crate::ocr_resize::resize(data, (width, height), stride, target, filter, |[r, g, b, _]| {
+                [wire::grey(r, g, b)]
+            }),
+            _ => unreachable!("RGB or RGBA"),
+        };
+        Self { pixels, width: target.0, height: target.1 }
     }
 
     fn request(&self) -> Request {
@@ -402,6 +411,7 @@ fn recognize_rows(
         Err(e) => {
             // Crashed, hung or confused: never reuse it.
             *slot = None;
+            *COMPONENT.lock().unwrap_or_else(|p| p.into_inner()) = None;
             Err(format!("Screen AI: {e}"))
         }
     }
@@ -636,6 +646,15 @@ mod tests {
             let from_rgb = Grey::of(&rgb, width, height, width as usize * 3, 3, scale);
             let from_rgba = Grey::of(&rgba, width, height, stride, 4, scale);
             assert_eq!(from_rgb.pixels, from_rgba.pixels);
+            let original = image::RgbImage::from_raw(width, height, rgb.clone()).unwrap();
+            let resized = image::imageops::resize(
+                &original,
+                from_rgb.width,
+                from_rgb.height,
+                image::imageops::FilterType::Triangle,
+            );
+            let expected: Vec<_> = resized.pixels().map(|p| wire::grey(p[0], p[1], p[2])).collect();
+            assert_eq!(from_rgb.pixels, expected);
             assert_eq!((from_rgb.width, from_rgb.height), (from_rgba.width, from_rgba.height));
             assert_eq!(from_rgb.rows().count(), from_rgb.height as usize);
             assert_eq!(from_rgb.request().pixel_bytes().unwrap(), from_rgb.pixels.len());

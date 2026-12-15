@@ -8,7 +8,14 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 🎮 On Windows, Kimochi now reads the **DualSense** directly over USB and Bluetooth, including while Steam is running or a game has focus. You can bind the touchpad click and, when the controller sends it, the mic button. Thanks to @Zureteiru!
+- 🐧 On Niri and Hyprland, the overlay follows more game windows when you move them, including Niri windows in Flatpak. On older Niri versions, switch the game to a floating window to see the overlay.
+- 🪝 In CatSystem2 visual novels (カミカゼ☆エクスプローラー！ and others), a line with furigana over more than one word no longer loses the text between them when hooked: a name with a reading over each half, like 速瀬慶司, now comes through whole. Kimochi now uses LunaHook 12.1.4.9, which includes the fix.
 - 🎨 The box around the selected word on the overlay (Read along, and the outline over a looked-up word on Transparent text) now takes your highlight colour, with a thinner line and less rounded corners, so it matches the highlight under it while still standing out.
+- 📦 Updating the Flatpak no longer leaves you waiting: after **Restart to update**, Kimochi reopens as soon as it has closed, instead of about 20 seconds later.
+- 🐧 On Linux desktops running X11 (Linux Mint's Cinnamon, Xfce, MATE and others), the dictionary pop-up over the game now scrolls with the mouse wheel, and you can select text in it.
+- 🐧 **Niri (Flatpak):** choosing a window or screen in the system picker no longer fails straight away with "The shared screen or window has closed". The Flatpak reads Niri's screen sharing the same way the AppImage already does, and on any other desktop that shares the screen only through the graphics card, capture now adapts instead of failing.
+- 🐧 **Linux:** when a shared screen or window stops for good, Kimochi now lets it go. The desktop stops sharing straight away, and a shared screen clears back to choosing a source, as a closed window already did, instead of keeping a card whose Scan can't work.
 
 ## [1.4.0] - 2026-12-10
 

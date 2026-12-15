@@ -372,6 +372,27 @@ pub fn input_regions(window: &tauri::WebviewWindow, regions: Option<&[Rect]>) ->
     if !(available() || matches!(window.label(), "overlay" | "popup-host") && super::gnome::eligible_popup_session()) {
         return Ok(false);
     }
+    // GTK on Wayland commits a new input region with its next paint only. Without damage the
+    // old shape stays: on a layer overlay whose Shift gate just closed (nothing repaints),
+    // clicks on the words land on it and go nowhere (seen on Hyprland).
+    widget_input_shape(window, regions, true)?;
+    Ok(true)
+}
+
+/// Give `window`'s GTK toplevel the input shape `regions` (window-local CSS pixels, which are
+/// GDK's units; `None` for the whole window), on the main thread. `repaint` queues a draw, which
+/// Wayland needs to commit it (see [`input_regions`]).
+///
+/// On X11 (#392) this also keeps GDK's own copy of the shape: GDK drops a pointer event whose
+/// point lies outside the shape it last set on the toplevel, before any widget sees it, even when
+/// the X server delivered it. `set_ignore_cursor_events(true)` (tao) leaves a 1×1 shape there, so
+/// a window whose shape is then set over Kimochi's own X connection got every click, wheel and
+/// drag from the server and passed none of them to WebKit.
+pub(super) fn widget_input_shape(
+    window: &tauri::WebviewWindow,
+    regions: Option<&[Rect]>,
+    repaint: bool,
+) -> Result<(), String> {
     let target = window.clone();
     let rectangles = regions.map(<[Rect]>::to_vec);
     let apply = move || {
@@ -404,13 +425,8 @@ pub fn input_regions(window: &tauri::WebviewWindow, regions: Option<&[Rect]>) ->
             // intersected with the decoration's instead, so it survives. A layer surface has no
             // decoration: there, this is the same call.
             gtk_widget_input_shape_combine_region(gtk.as_ptr().cast(), region.unwrap_or(std::ptr::null_mut()));
-            if available()
-                || matches!(target.label(), "overlay" | "popup-host") && super::gnome::eligible_popup_session()
-            {
-                // GTK on Wayland commits a new input region with its next paint only.
-                // Without damage the old shape stays: on a layer overlay whose Shift gate
-                // just closed (nothing repaints), clicks on the words land on it and go
-                // nowhere (seen on Hyprland). Queue once per shape change.
+            if repaint {
+                // Once per shape change.
                 gtk_widget_queue_draw(gtk.as_ptr().cast());
             }
             if let Some(region) = region {
@@ -423,7 +439,7 @@ pub fn input_regions(window: &tauri::WebviewWindow, regions: Option<&[Rect]>) ->
     } else {
         window.run_on_main_thread(apply).map_err(|e| e.to_string())?;
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Place a layer panel (not the overlay) at `r`, in its output's coordinates. Returns whether the

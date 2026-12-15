@@ -23,6 +23,44 @@ export function loadProfileRoot(): Promise<string> {
   return loading
 }
 
+/** Outcome of one pre-read file inside `boot_log_bundle`. */
+export type BootFileRead = { status: 'ok'; text: string } | { status: 'missing' }
+
+/** Native sends a JSON header followed by five UTF-8 files, with byte lengths
+ * so even large transcripts don't need a second layer of JSON escaping. */
+export function decodeBootBundle(reply: ArrayBuffer | number[]) {
+  const bytes = new Uint8Array(reply)
+  const end = bytes.indexOf(10)
+  if (end < 0) throw new Error('Missing Log header')
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const { profileRoot, activeSessionId, lengths } = JSON.parse(decoder.decode(bytes.subarray(0, end)))
+  if (
+    typeof profileRoot !== 'string' ||
+    typeof activeSessionId !== 'string' ||
+    !Array.isArray(lengths) ||
+    lengths.length !== 5 ||
+    lengths[0] === null
+  )
+    throw new Error('Invalid Log header')
+  let offset = end + 1
+  const [sessionsJson, linesJson, notebookJson, presetsJson, statsJson] = lengths.map((size): BootFileRead => {
+    if (size === null) return { status: 'missing' }
+    if (!Number.isSafeInteger(size) || size < 0 || size > bytes.length - offset)
+      throw new Error('Invalid Log file length')
+    const start = offset
+    offset += size
+    return { status: 'ok', text: decoder.decode(bytes.subarray(start, offset)) }
+  })
+  if (offset !== bytes.length) throw new Error('Unexpected Log data')
+  return { profileRoot, activeSessionId, sessionsJson, linesJson, notebookJson, presetsJson, statsJson }
+}
+
+/** Seeds the profile root from `boot_log_bundle` without an extra `profile_current` IPC. */
+export function seedProfileRoot(value: string): void {
+  root = value
+  loading = Promise.resolve(value)
+}
+
 export const profileRoot = (): string => root
 
 /** A profile-relative path as AppLocalData sees it. */

@@ -33,6 +33,8 @@ export interface HitRect {
   width: number
   height: number
   focus: boolean
+  /** A dictionary pop-up's card: native's diagnostics look for it (#392). Routing ignores it. */
+  popup?: boolean
 }
 
 /**
@@ -59,7 +61,7 @@ export function popupHitRects(popups: Iterable<PopupLike>, origin: Origin | null
       const height = bottom - top
       if (!(width > 0) || !(height > 0)) continue
       if (![left, top, width, height].every(Number.isFinite)) continue
-      rects.push({ x: origin.x + left, y: origin.y + top, width, height, focus: true })
+      rects.push({ x: origin.x + left, y: origin.y + top, width, height, focus: true, popup: true })
     }
   }
   return rects

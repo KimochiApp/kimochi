@@ -266,9 +266,10 @@ rather than showing the previous session's selection.
 
 | Command | Signature |
 | --- | --- |
-| `source_catalog` | `() -> [{id, kind, name, app, bounds, on_screen, icon?}]` |
+| `source_catalog` | `({quiet?: boolean}?) -> [{id, kind, name?, app?, bounds?, on_screen?, icon?}]` |
 | `source_icon` | `({appName}) -> {icon: string|null}` |
 | `source_thumbnail` | `({sourceId}) -> {url}` |
+| `source_live_thumbnail` | `({sourceId, lastToken?: string}) -> {url, width, height, token} or {unchanged: true, token} or {url: null}` |
 | `source_preview` | `({sourceId}) -> {url, width, height}` |
 | `commit_source` | `({sourceId, crop}) -> {sourceId, crop, key}` |
 | `commit_anki_crop` | `({sourceId, crop: Crop\|null}) -> {sourceId, crop, key}` |
@@ -304,9 +305,16 @@ capture-core's `macos:window:{id}:{pid}` rather than on an application name. Sel
 the picker or the overlay would capture our own interface and feed OCR its own output.
 
 `source_catalog` reads display/window-server metadata only; its `icon` field is null.
-It excludes Kimochi, offscreen/minimized windows, nonzero window layers, empty titles,
+With `quiet: true`, auto-hook receives only `id` and `kind` in picker order. The poll writes
+no evidence or view log.
+The catalog excludes Kimochi, minimized windows, nonzero window layers, empty titles,
 and surfaces smaller than 80 × 60 desktop points. Capture still resolves a fresh
 ScreenCaptureKit source by ID. Icons and thumbnails never block the catalog.
+
+`source_live_thumbnail` returns the sidebar’s PNG data URL and an opaque token. Pass the
+last token only while the caller retains that image. Matching pixels and dimensions let
+the reply omit the image. Omit the token on mount or after losing the image. Gaming Mode
+can return `{url: null}` while the sidebar is hidden.
 
 `source_icon` is best-effort, requested lazily for visible cards and resolved in-process by matching the owning application against
 `NSRunningApplication` localized names and encoding its closest icon representation to
@@ -374,9 +382,9 @@ choosing that source again brings its region back.
 | `accessibility_status` | `() -> bool \| null` — macOS Accessibility, read-only, never prompts; `null` where the platform has no such permission |
 | `request_accessibility` | `() -> bool` — shows the system's Accessibility prompt and opens its Privacy & Security pane; whether it is granted now |
 | `source_window_state` | `() -> {sourceId, bounds, onScreen, fullscreen, settling, display} \| null` — the tracked window's last `source-bounds`, for a page opened after it |
-| `capture_frame` | `({request, observe?, observerMode?, observerEngine?, readIfStill?}) -> {id, info, url, observation, observerSkipped, …}` — with `observe`, the watcher reads the frame (with `readIfStill`, only if the frame's `contentFingerprint` equals it; otherwise the read is skipped and `observerSkipped` is true, which Auto OCR uses to wait for text to stop moving before a slow watcher reads it): `observerMode: 'image'` hashes it instead, and `observerEngine` (`'ppocr'`, `'meikiocr'`, `'livetext'` / `'oneocr'` on their OS, and `'vocr'` / `'screenai'` when they are the reader; default Live Text on macOS, MeikiOCR elsewhere) names the engine, chosen by `ui/watcher.ts`; one that cannot read the `language` (or the default, when it cannot) is replaced by the first of the OS's engine, PaddleOCR and Screen AI that can (`text_observer::engine_for`). The watcher's read is waited for 1.5 s, or as long as its last read took and a quarter more, up to 6 s: a slow engine on a large frame (a full-screen game on a slow CPU) is still heard on a screen that never repeats a frame. A capture already running rejects with `busy:`; a scan the reader asked for (`performScan`) waits for it, up to 10 s, rather than being skipped |
+| `capture_frame` | `({request, observe?, observerMode?, observerEngine?, readIfStill?, pin?, releasePrev?}) -> {id, info, url, observation, observerSkipped, pinned, releasedPrev, …}` — with `observe`, the watcher reads the frame (with `readIfStill`, only if the frame's `contentFingerprint` equals it; otherwise the read is skipped and `observerSkipped` is true, which Auto OCR uses to wait for text to stop moving before a slow watcher reads it): `observerMode: 'image'` hashes it instead, and `observerEngine` (`'ppocr'`, `'meikiocr'`, `'livetext'` / `'oneocr'` on their OS, and `'vocr'` / `'screenai'` when they are the reader; default Live Text on macOS, MeikiOCR elsewhere) names the engine, chosen by `ui/watcher.ts`; one that cannot read the `language` (or the default, when it cannot) is replaced by the first of the OS's engine, PaddleOCR and Screen AI that can (`text_observer::engine_for`). With `pin: true`, atomically pins the captured frame for the calling webview under the same lock (`pinned` reports success); with `releasePrev`, atomically releases a prior candidate pin first (`releasedPrev` is true), collapsing capture + pin + release into one IPC. The watcher's read is waited for 1.5 s, or as long as its last read took and a quarter more, up to 6 s: a slow engine on a large frame (a full-screen game on a slow CPU) is still heard on a screen that never repeats a frame. A capture already running rejects with `busy:`; a scan the reader asked for (`performScan`) waits for it, up to 10 s, rather than being skipped |
 | `capture_restore_source` | `() -> {restored, picked?, source?, …}` — Linux portal: gives the reader back the session Quick Shot borrowed to share a screen (`capture_pick_source` with `{fresh: true, borrow: true}`), from its restore token, without the dialog; the screen is kept for the next Quick Shot (`capture.quickShotRestoreToken`). `{restored: false}` when nothing was borrowed |
-| `retain_frame` | `({id, retain}) -> bool` — pins a captured frame (`retain: true`) so Auto OCR can still recognise it after newer captures replace the latest, or gives one pin back; false when the frame is gone (or, giving back, when this page held no pin on it). At most 8 frames are pinned; a full store refuses a new pin rather than revoke one. Pins belong to the page that took them: when it loads afresh (a reload) or its window closes, every pin it held is given back (`frame-pins-released` on stderr), since nothing on it will release them |
+| `retain_frame` | `({id, retain, releaseId?}) -> bool` — pins a captured frame (`retain: true`) so Auto OCR can still recognise it after newer captures replace the latest, or gives one pin back (optionally releasing `releaseId` atomically first); false when the frame is gone (or, giving back, when this page held no pin on it). At most 8 frames are pinned; a full store refuses a new pin rather than revoke one. Pins belong to the page that took them: when it loads afresh (a reload) or its window closes, every pin it held is given back (`frame-pins-released` on stderr), since nothing on it will release them |
 | `ocr_frame` | `({id, engine?}) -> {id, info, ocr}` — pure; `engine` is a native `ocrMode` (`'googlelens'`, `'cloud'` when omitted, `'meikiocr'`, `'mangaocr'`, `'ppocr'`, `'screenai'`, `'vocr'`, and `'livetext'` / `'oneocr'` on their OS); an engine that cannot read the `language` setting is refused with `invalid: the <engine> OCR engine cannot read this language (<code>)…` |
 | `scan_state` | `({scanning?, status?, scan?, publish?}) -> {revision, published}` |
 | `scan` | `({request, ocr}) -> {id, info, ocr}` |
@@ -730,7 +738,7 @@ mouse button on macOS is the exception, above).
 **Gamepad is owned by Rust, not the webview.** Emits `gamepad`
 `{gamepads, activeGamepadIndex, buttonStates, axisStates, overlayNavigation, backend}` in the shape of
 `src/renderer/src/hooks/useGamepad.ts`; `backend` names what reads the controllers
-(`windows-gaming-input`, `xinput`, `iokit` or `evdev`). The active controller is
+(`windows-gaming-input`, `dualsense-hid`, `xinput`, `iokit` or `evdev`). The active controller is
 `gamepadSettings.preferredGamepadIndex` while that one is connected, else the one a button was last
 pressed on, else the first (`pick_active`), so a silent virtual pad listed first (Steam Input,
 DS4Windows, ViGEm) does not hide the real one. Each of `gamepads` also carries what it sends right
@@ -748,7 +756,18 @@ another app (the game) is in front. So whenever an XInput controller is connecte
 `gamepad_xinput.rs` polls `XInputGetState` for the four XInput slots instead: Xbox-style
 controllers only, no Home button, no USB ids, read whether or not Kimochi has focus. While gilrs
 reads, the poll asks XInput once a second whether a controller has connected; when the last XInput
-controller leaves it goes back to gilrs. Only one runs at a time, and there is no setting. **Unverified:**
+controller leaves it goes back to gilrs and the DualSense reader.
+
+Without XInput, `gamepad_dualsense.rs` opens DualSense and DualSense Edge HID interfaces for
+shared reading alongside Steam. It reads USB report `0x01` and both Bluetooth reports, short
+`0x01` and full `0x31`. The HID reader replaces each matching Sony vendor/product entry in
+gilrs's list once, in place, and appends any remaining HID pads. Other pads still use gilrs.
+The primary index and last press apply across the combined list. The event's `backend` describes
+the active pad. The connection log includes `bus` (`usb` or `bluetooth`) for HID pads.
+Their `buttonStates` has 25 slots. Positions 17–22 stay false (reserved for Steam Deck controls),
+23 is the touchpad click and 24 is the mic button. Short Bluetooth reports have no mic bit.
+
+**Unverified:**
 gilrs reads HID through IOKit, and whether events arrive on a plain polling thread
 without a CFRunLoop has not been tested in-app.
 
@@ -1263,6 +1282,7 @@ and `server.forced` turns false.
 | `account_open_web` | `({key?}) -> ()` — opens `<server>/account` for that Kimochi account (default: the active one, else the server in use); refused for a local account |
 | `account_set_server` | `({mode: 'cloud' \| 'local'}) -> AccountStatus` — **debug builds only** (an `invalid:` error in release; choosing the other server than `KIMOCHI_SERVER`'s releases its pin): the server new sign-ins go to (`accountLinkServer`, a machine setting); with no account active it is also `serverSettings.mode` (emitting `settings:changed`). Cancels a sign-in in progress, then emits `account-changed` and `platform-capabilities` |
 | `profile_current` | `() -> {key: string \| null, root: string}` — the profile in use; `root` is `""` for Local or `profiles/<key>` |
+| `boot_log_bundle` | `() -> ArrayBuffer` — Log window only. Reads the current profile on demand. A UTF-8 JSON header `{profileRoot, activeSessionId, lengths}` and LF precede the concatenated bytes of sessions.json, active lines.json, active notebook.json, presets.json and stats.json. Each length is in bytes or null for an absent file. On error or first run the Log uses its individual file reads and migration path. |
 | `cloud_translate` | `({text}) -> string` — `POST /api/v1/translate` from the `language` setting to EN-US (`sourceLang` is `JA` for Japanese, else the app's own code, which the server maps), account only |
 
 ```ts
@@ -2978,17 +2998,21 @@ compositor's own window id: Mutter's, KWin's uuid, or the ext identifier). `sour
 on X11; `linux_window_geometry`'s link dialog and **Relink window overlay…** exist only for portal
 sources. A minimised window, or one on another workspace, captures as `unavailable` (`gone: hidden:`);
 a closed one as `stale_source`. `KIMOCHI_WAYLAND_CAPTURE=portal|mutter|kwin|ext|niri` forces a choice.
+A portal session on Niri also offers DMA-BUF formats from the start (Niri 26.04 has nothing else);
+any other stream offers shared memory and reconnects once offering DMA-BUF too if the producer
+refuses it. `KIMOCHI_PORTAL_DMABUF=1|0|fallback` forces a portal session to offer it at once, never,
+or only if refused.
 On GNOME, `gnome_overlay` `track` takes `{operation: "bind", sourceId}` for a native window (the
 Shell's overlay then follows it by id) and the extension's `Windows` method lists and activates
 windows; startup updates an older extension in place (`gnome::refresh_for_native`). On Plasma ≤6.7
 an AppImage or dev build writes a hidden `dev.kimochi.KWinCapture.desktop` naming its executable
 (`native::authorize_kwin`); the .deb ships `kimochi-screencast.desktop`.
 
-## Optional Wayland window geometry: Hyprland and KDE Plasma (Linux only)
+## Optional Wayland window geometry: Hyprland, Niri and KDE Plasma (Linux only)
 
 `linux_window_geometry({operation, sourceId, windowAddress?}) -> Value` operates on
 the current portal window share, through `platform/linux/tracking.rs`: Hyprland's IPC socket
-(`hyprland.rs`) or, on KDE Plasma, a KWin script bridge (`kwin.rs`). `status` reports
+(`hyprland.rs`), Niri’s IPC socket (`tracking/niri.rs`) or a KWin script bridge (`kwin.rs`). `status` reports
 availability/link state (`{available, linked, bounds, visible}`); `candidates` lists windows
 matching the real captured frame size (`{address, title, app}`; on KDE `address` is KWin's
 window id); `link` explicitly associates the selected candidate for this app/share lifetime.
@@ -3000,10 +3024,15 @@ ambiguous matches use the source panel's **Relink window overlay…** dialog. Ca
 still comes from the portal. Missing/unsupported geometry retains the source-image crop fallback
 and does not place annotations at an invented origin. See `platform/linux/DEPS.md` for limits.
 
-- **Hyprland:** native layer-shell and one unrotated output at (0,0). Native Wayland and XWayland
+- **Hyprland:** native layer-shell follows the client’s output, including offset and rotated
+  outputs. Native Wayland and XWayland
   clients (Proton/Wine games) match; an XWayland buffer is either the window's logical size or, with
   `xwayland:force_zero_scaling`, the output's scale. Kimochi's own windows never make a size
   ambiguous (a tiled Log and game often split the screen equally).
+- **Niri:** native layer-shell uses window IDs from `NIRI_SOCKET`. The portal path reads the
+  inventory independently of the ScreenCast D-Bus interface. Select a candidate explicitly if
+  another window has unknown geometry or the same frame size. Older Niri builds can place
+  floating windows but omit tiled positions. Scanning still works in that case.
 - **KDE Plasma (KWin 6; 5.27 best-effort):** Kimochi serves `dev.kimochi.KWinBridge` at
   `/dev/kimochi/KWinBridge` on its own session-bus connection and loads a KWin script
   (`org.kde.kwin.Scripting`, plugin `kimochi-bridge`) that pushes window snapshots on change

@@ -1,5 +1,5 @@
 import { writeTextFile } from './files'
-import { inProfile } from './profile'
+import { inProfile, type BootFileRead } from './profile'
 import { BaseDirectory, exists, mkdir, readTextFile } from '@tauri-apps/plugin-fs'
 import { getSettings, onSettingsChange } from '../lib/settings'
 import { STATS_DEFAULTS, type Stats } from '../lib/types'
@@ -53,31 +53,40 @@ export function subscribeStats(fn: StatsListener): () => void {
   }
 }
 
+let dirEnsured = false
+
 async function ensureDir() {
+  if (dirEnsured) return
   try {
-    if (!(await exists(inProfile(''), { baseDir: DIR }))) {
-      await mkdir(inProfile(''), { baseDir: DIR, recursive: true })
-    }
+    await mkdir(inProfile(''), { baseDir: DIR, recursive: true })
+    dirEnsured = true
   } catch {
     /* best-effort */
   }
 }
 
-export async function loadStats(): Promise<Stats> {
-  await ensureDir()
+export async function loadStats(preloaded?: BootFileRead): Promise<Stats> {
   try {
-    const present = await exists(inProfile(FILE), { baseDir: DIR })
-    if (present) {
-      const raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
+    let raw: string | null
+    if (preloaded?.status === 'ok') {
+      raw = preloaded.text
+    } else if (preloaded?.status === 'missing') {
+      raw = null
+    } else {
+      raw = await readTextFile(inProfile(FILE), { baseDir: DIR })
+    }
+    if (raw) {
       const parsed = JSON.parse(raw) as Partial<Stats>
       current = {
         ...STATS_DEFAULTS,
         ...parsed,
         version: 1
       }
+    } else {
+      current = { ...STATS_DEFAULTS }
     }
-  } catch (err) {
-    console.warn('loadStats failed', err)
+  } catch (error) {
+    if (await exists(inProfile(FILE), { baseDir: DIR })) console.warn('loadStats failed', error)
     current = { ...STATS_DEFAULTS }
   }
   emit()
@@ -97,6 +106,7 @@ export async function flushStats(): Promise<void> {
   if (!dirty) return
   dirty = false
   try {
+    await ensureDir()
     await writeTextFile(inProfile(FILE), JSON.stringify(current), { baseDir: DIR })
   } catch (err) {
     console.error('flushStats failed', err)

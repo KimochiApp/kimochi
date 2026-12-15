@@ -8,27 +8,81 @@ use std::{
     io::{BufRead, BufReader, BufWriter},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{mpsc, Arc, Mutex},
-    time::Duration,
+    sync::{mpsc, Arc, Condvar, Mutex},
+    thread::JoinHandle,
+    time::{Duration, Instant},
 };
 
 /// The last lines the worker printed to stderr, for an error message when it fails.
 type Tail = Arc<Mutex<VecDeque<String>>>;
 const TAIL_LINES: usize = 12;
 
+#[derive(Default)]
+enum WatchdogState {
+    #[default]
+    Idle,
+    Armed(Instant),
+    Stop,
+}
+
+type Watchdog = Arc<(Mutex<WatchdogState>, Condvar)>;
+
+fn set_watchdog(watchdog: &Watchdog, next: WatchdogState) {
+    let (lock, changed) = &**watchdog;
+    *lock.lock().unwrap_or_else(|p| p.into_inner()) = next;
+    changed.notify_one();
+}
+
+fn watch(watchdog: &Watchdog, on_timeout: impl FnOnce()) {
+    let (lock, changed) = &**watchdog;
+    let mut state = lock.lock().unwrap_or_else(|p| p.into_inner());
+    loop {
+        // Recheck the current deadline after every wake, including a disarm
+        // immediately followed by the next frame's request.
+        state = match *state {
+            WatchdogState::Idle => changed.wait(state).unwrap_or_else(|p| p.into_inner()),
+            WatchdogState::Stop => return,
+            WatchdogState::Armed(deadline) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    drop(state);
+                    return on_timeout();
+                }
+                changed.wait_timeout(state, remaining).unwrap_or_else(|p| p.into_inner()).0
+            }
+        };
+    }
+}
+
+struct Disarm<'a>(&'a Watchdog);
+
+impl Drop for Disarm<'_> {
+    fn drop(&mut self) {
+        set_watchdog(self.0, WatchdogState::Idle);
+    }
+}
+
 pub struct Worker {
     child: Arc<Mutex<Child>>,
-    stdin: ChildStdin,
+    stdin: BufWriter<ChildStdin>,
     replies: mpsc::Receiver<std::io::Result<Reply>>,
     tail: Tail,
+    watchdog: Watchdog,
+    watchdog_thread: Option<JoinHandle<()>>,
     pub ready: Ready,
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let mut child = self.child.lock().unwrap_or_else(|p| p.into_inner());
-        let _ = child.kill();
-        let _ = child.wait();
+        set_watchdog(&self.watchdog, WatchdogState::Stop);
+        {
+            let mut child = self.child.lock().unwrap_or_else(|p| p.into_inner());
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(handle) = self.watchdog_thread.take() {
+            let _ = handle.join();
+        }
     }
 }
 
@@ -45,7 +99,7 @@ impl Worker {
         command.arg(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         configure(&mut command);
         let mut child = command.spawn().map_err(|e| format!("could not start the Screen AI worker: {e}"))?;
-        let stdin = child.stdin.take().ok_or("the Screen AI worker has no stdin")?;
+        let stdin = BufWriter::with_capacity(1 << 16, child.stdin.take().ok_or("the Screen AI worker has no stdin")?);
         let stdout = child.stdout.take().ok_or("the Screen AI worker has no stdout")?;
         let stderr = child.stderr.take().ok_or("the Screen AI worker has no stderr")?;
         let tail: Tail = Arc::default();
@@ -90,7 +144,20 @@ impl Worker {
                 wire::PROTOCOL
             ));
         }
-        Ok(Self { child, stdin, replies, tail, ready })
+        // One persistent watchdog thread per worker, armed/disarmed via Condvar instead of
+        // spawning an OS thread on every frame.
+        let watchdog: Watchdog = Arc::default();
+        let wd = watchdog.clone();
+        let wd_child = child.clone();
+        let watchdog_thread = std::thread::Builder::new()
+            .name("screenai-watchdog".into())
+            .spawn(move || {
+                watch(&wd, || {
+                    let _ = wd_child.lock().unwrap_or_else(|p| p.into_inner()).kill();
+                });
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self { child, stdin, replies, tail, watchdog, watchdog_thread: Some(watchdog_thread), ready })
     }
 
     /// Read one frame given as its rows (each `request.width * request.channels()` bytes: grey
@@ -103,25 +170,17 @@ impl Worker {
         rows: impl IntoIterator<Item = &'a [u8]>,
         timeout: Duration,
     ) -> Result<Vec<u8>, String> {
-        // A worker that stops reading would block this write forever: a watchdog kills it at the
-        // deadline, which closes the pipe and turns the write into an error.
-        let (done, deadline) = mpsc::channel::<()>();
-        let child = self.child.clone();
-        std::thread::Builder::new()
-            .name("screenai-watchdog".into())
-            .spawn(move || {
-                if deadline.recv_timeout(timeout) == Err(mpsc::RecvTimeoutError::Timeout) {
-                    let _ = child.lock().unwrap_or_else(|p| p.into_inner()).kill();
-                }
-            })
-            .map_err(|e| e.to_string())?;
-        // Rows are a few kilobytes; one pipe write each would cost more than buffering them.
-        let written = request.write(&mut BufWriter::with_capacity(1 << 16, &mut self.stdin), rows);
+        // A worker that stops reading would block this write forever: the persistent watchdog
+        // kills it at the deadline, which closes the pipe and turns the write into an error.
+        set_watchdog(&self.watchdog, WatchdogState::Armed(Instant::now() + timeout));
+        let disarm = Disarm(&self.watchdog);
+        // Rows are a few kilobytes; `self.stdin` is a persistent 64 KiB `BufWriter`.
+        let written = request.write(&mut self.stdin, rows);
         let reply = match written {
             Ok(()) => wait(&self.replies, &self.child, &self.tail, timeout, "read the image"),
             Err(e) => Err(died(&self.child, &self.tail).unwrap_or_else(|| format!("could not send the image: {e}"))),
         };
-        let _ = done.send(());
+        drop(disarm);
         match reply? {
             Reply::Result(bytes) => Ok(bytes),
             Reply::Error(message) => Err(message),
@@ -169,4 +228,27 @@ fn died(child: &Mutex<Child>, tail: &Tail) -> Option<String> {
         Some(line) => format!("the Screen AI worker {how}: {line}"),
         None => format!("the Screen AI worker {how}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watchdog_can_disarm_rearm_and_stop() {
+        let watchdog: Watchdog = Arc::default();
+        set_watchdog(&watchdog, WatchdogState::Armed(Instant::now()));
+        drop(Disarm(&watchdog));
+        assert!(matches!(*watchdog.0.lock().unwrap(), WatchdogState::Idle));
+
+        let other = watchdog.clone();
+        let thread = std::thread::spawn(move || watch(&other, || panic!("cancelled deadline")));
+        set_watchdog(&watchdog, WatchdogState::Stop);
+        thread.join().unwrap();
+
+        set_watchdog(&watchdog, WatchdogState::Armed(Instant::now()));
+        let mut fired = false;
+        watch(&watchdog, || fired = true);
+        assert!(fired);
+    }
 }

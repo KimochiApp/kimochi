@@ -1,7 +1,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { onDemand } from '../../shell/onDemand'
 import { Checkbox, isComposing, Kbd, Tooltip } from '@kit'
 import { NotebookMatchChip } from './NotebookMatchChip'
-import { NoteMarkdown } from './NoteMarkdown'
 import { LineActionsMenu } from './LineActionsMenu'
 import { getMatcher, matchLine, type Match } from '@texthooker/lib/nameMatch'
 import { getNotebook } from '@texthooker/lib/notebook'
@@ -16,6 +16,15 @@ import { ChevronDown, NotebookPen, Plug } from 'lucide-react'
 import { useMentions } from '@texthooker/hooks/useMentions'
 import { useRowSelection } from '@texthooker/hooks/useLogSelection'
 import { lineKey } from '@texthooker/lib/logSelection'
+
+const LazyNoteMarkdown = onDemand(
+  async () => ({ default: (await import('./NoteMarkdown')).NoteMarkdown }),
+  ({ ref, text, className, style }) => (
+    <div ref={ref} className={className} style={style}>
+      {text}
+    </div>
+  )
+)
 
 interface Props {
   line: Line
@@ -409,13 +418,13 @@ const NOTE_CUT_EM = 9.5
  * Links open in the browser, never in the Log.
  */
 function NoteView({ line, translateEnabled }: Props) {
-  const body = useRef<HTMLDivElement>(null)
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null)
   const [full, setFull] = useState(0)
   const [tall, setTall] = useState(false)
   const [open, setOpen] = useState(() => noteKeptOpen(line.id))
 
   useLayoutEffect(() => {
-    const el = body.current
+    const el = bodyEl
     if (!el) return
     const measure = () => {
       setFull(el.scrollHeight)
@@ -427,7 +436,7 @@ function NoteView({ line, translateEnabled }: Props) {
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [line.text])
+  }, [line.text, bodyEl])
 
   const groupProps = { 'data-yomitan-scan': '' }
   return (
@@ -437,8 +446,8 @@ function NoteView({ line, translateEnabled }: Props) {
       <div className="note-card" data-tall={tall ? '' : undefined} data-open={open ? '' : undefined}>
         <NoteIcon />
         <div className="note-main">
-          <NoteMarkdown
-            ref={body}
+          <LazyNoteMarkdown
+            ref={setBodyEl}
             text={line.text}
             sentence={line.text}
             className="note-body explain-markdown"

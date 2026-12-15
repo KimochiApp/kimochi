@@ -65,8 +65,8 @@ mod x11;
 
 use rules::{Backend, Session};
 pub use window::{
-    activate_process, activate_self, activate_window, bounds, inspect, make_panel, order_front, panel_cursor,
-    panel_pointer, place, promote_to_key, set_input_regions,
+    activate_process, activate_self, activate_window, bounds, input_evidence, inspect, make_panel, order_front,
+    panel_cursor, panel_pointer, place, pointer_grab, promote_to_key, set_input_regions,
 };
 pub use workspace::observe_workspace;
 
@@ -500,6 +500,8 @@ pub fn capabilities() -> Value {
             // A Flatpak sandbox: some compositors (Hyprland) hide layer-shell from sandboxed apps.
             "flatpak": crate::flatpak::in_flatpak(),
             "xwayland": s.xwayland || gamescope::active(),
+            // The portal share's stream: DMA-BUF offered, the format it settled on, why it ended.
+            "portalStream": if portal { kimochi_capture::last_portal_stream() } else { None },
         },
         "keys": {"primaryModifier": "ctrl", "labels": "words", "superName": "Super", "mouseButtons": "unsupported", "lookupButtons": lookup_buttons()},
         "capture": {

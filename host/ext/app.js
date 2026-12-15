@@ -274,11 +274,11 @@ export function installApp(win, { engine, descriptor }) {
       .catch(() => {})
   }
 
-  async function startContent(scope) {
+  async function startContent(scope, messages) {
     if (!context) return
     scopeState.scope = scope ?? null
     await ensureContentLink()
-    context.setMessages(await loadMessages(origin, descriptor.manifest, win))
+    context.setMessages(await messages)
     if (driver) return
     // Before the scope captures the native hit-tests: nested lookups on older WebKit (caret.js).
     installCaretPosition(win)
@@ -341,9 +341,11 @@ export function installApp(win, { engine, descriptor }) {
       const host = options.host ?? label === 'overlay'
       try {
         if (label === 'popup-host') throw Error('The popup-host window does not run an extension engine')
+        // Fetch translations while the hub starts. Injection still requires a ready engine.
+        const messages = context ? loadMessages(origin, descriptor.manifest, win) : null
         if (host) await ensureHub()
         else await startClient()
-        await startContent(options.scope)
+        await startContent(options.scope, messages)
         report({
           check: 'ext-host-started',
           host: Boolean(host),

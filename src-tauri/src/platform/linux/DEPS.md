@@ -195,11 +195,40 @@ output-local with a layer-shell overlay, which follows the window's output. Veri
   move/workspace/monitor matrix remain unverified.
 - Niri 26.04 (#273): its screencast is DMA-BUF only (shared memory arrived in Niri unstable
   2026-09, which is what the check above used), so the native driver also offers DMA-BUF
-  formats after shared memory and reads frames back through the host's libEGL
-  (`capture-core/src/linux_dmabuf.rs`, loaded at runtime, only for Niri). Readback verified on
+  formats from the start and reads frames back through the host's libEGL
+  (`capture-core/src/linux_dmabuf.rs`, loaded at runtime). Readback verified on
   omarchy-vm's virgl (Mesa 26.2, aarch64) with the ignored `dmabuf_readback` test; the reporter
-  verified real Niri 26.04 capture on NVIDIA with the original patch. Not yet verified here
-  against a live Niri 26.04 session: nested (winit) Niri has no GBM device and can't screencast.
+  verified real Niri 26.04 capture on NVIDIA with the original patch. Also verified a floating window
+  on NixOS 27.05pre with the branch binary in a Flatpak sandbox. On this version tiling hid
+  annotations while OCR continued. Floating and scanning again restored placement.
+- Niri window geometry (#396): in Flatpak the existing host Wayland bridge also shares
+  the current display's Niri socket if it is hidden. No extra manifest access is required.
+  The native path follows the selected ID. For anonymous portal streams the same IPC inventory
+  works without a ScreenCast D-Bus connection. Uncertain matches require explicit linking.
+  Positions include the output origin and the window offset within its tile. A symmetric
+  shadow of up to 64 logical pixels per side is included in frame placement. If the output or
+  position disappears, keep OCR running and hide annotations. The `window-geometry` evidence
+  event records the provider, frame size, bounds, scale and reason on placement transitions.
+- Niri through the portal (#391): when native capture is unavailable, Kimochi shares
+  through xdg-desktop-portal-gnome, whose stream is still Niri's own and so DMA-BUF only on
+  26.04. A shared-memory-only portal stream failed negotiation as it connected, and every pick
+  read as "The shared screen or window has closed". The portal session now offers the same
+  DMA-BUF formats from the start when the desktop is Niri (`XDG_CURRENT_DESKTOP` or
+  `NIRI_SOCKET`). Every other PipeWire stream (portal, Mutter, KWin) offers shared memory and,
+  if the producer refuses it before any format is agreed, reconnects once offering DMA-BUF too
+  (`stream_transition`), so a producer with shared memory never costs an EGL context.
+  `KIMOCHI_PORTAL_DMABUF=1|0|fallback` forces a portal session's choice. The debug report's
+  `session.portalStream` and the `source-closed` evidence say what the stream offered, whether
+  shared memory was refused, what it negotiated and why it ended. Verified on nixos-vm
+  (NixOS 27.05pre, Niri 26.04 from nixpkgs, Flatpak, aarch64 virgl): 1.4.0 fails with PipeWire's
+  "no more input formats"; the fix negotiates `dmabuf Bgrx`, window and screen picks stay up and
+  Scan reads text. PipeWire errors from inside the Flatpak go to the journal, not stderr.
+  A stream that ends for good (an error, a failed fallback, a lost connection) now leaves the
+  PipeWire loop, which disconnects it, and closes the portal session (`Shared::finish`): before,
+  the stream stayed connected and the compositor kept its cast in Error until the next pick. A
+  shared screen has no window for the source watch to query, so the watch follows its stream's
+  report instead (`sources::shared_screen_ended`) and clears it, with a `source-closed` line,
+  as it clears a closed window.
 
 NixOS Steam gives Wine a private `/tmp`. `text_hook/wine.rs` detects a private Wine socket
 and distinct user/mount namespaces, then launches helpers through util-linux's `nsenter
@@ -464,8 +493,7 @@ input surface or exclusive keyboard grab is introduced.
 Ubuntu evidence distinguishes native virtual input and synthetic controller events
 from physical keyboard/gamepad acceptance. The available js0 is a Parallels virtual
 mouse, not a controller. GNOME remains version-gated to 46 and screen mapping
-single-monitor. Other compositor window tracking is still deferred; X11 and native
-layer-shell paths are preserved.
+single-monitor.
 
 ### Hyprland portal window placement (2026-10-22)
 
@@ -473,8 +501,10 @@ Native layer-shell window shares can now acquire desktop geometry from the
 session's read-only Hyprland IPC socket. No `hyprctl` subprocess, configuration
 edit, additional capture permission or package is required by the app. This
 adapter is gated to Hyprland Wayland with an initialized native layer surface.
-The initial supported tier is native Wayland clients on one unrotated output
-at desktop origin (0,0). Other sessions retain their existing implementations.
+The layer follows the selected client's output. Convert global bounds to output-local
+logical pixels using the output origin, transform and scale. XWayland buffers may be
+logical-sized or scaled. Geometry reads allow 400 ms because the compositor can take
+longer than 100 ms to answer while a portal window is streaming.
 
 A unique full-buffer dimension match can associate the portal stream with a
 client. Equal-size candidates, including hidden/XWayland clients, prevent that
@@ -491,8 +521,8 @@ resized or the shared source changed while editing. Unknown geometry retains
 the source-image crop and suppresses desktop window annotations. Another active
 application hides the linked annotations; Kimochi controls can remain alongside
 the game. `KIMOCHI_HYPRLAND_WINDOW_TRACKING=0` disables this optional adapter for
-diagnostics. Multi-output/rotated layouts and XWayland targets remain outside
-this initial tier; this does not change GNOME, X11, Gamescope, macOS or Windows.
+diagnostics. Verified native Wayland and XWayland on Omarchy at 133% scale, including
+XWayland through the portal. Offset and rotated outputs have unit coverage.
 
 In the Linux layer crop fallback, `capture://` PNGs are fetched through the
 native bridge and decoded as an object URL. This avoids WebKitGTK dev-mode

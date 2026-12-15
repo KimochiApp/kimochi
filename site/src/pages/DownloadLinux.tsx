@@ -474,8 +474,8 @@ export function DownloadLinux() {
               Then open Kimochi from your app menu, or run <code>flatpak run {FLATPAK_APP_ID}</code>.
             </p>
             <p className="text-small text-ink-3">
-              It does what the other builds do, text hooking and Add to Steam included. Updates are by hand: install the
-              new <code>.flatpak</code> over it.
+              It does what the other builds do, text hooking and Add to Steam included, and it updates itself: Kimochi
+              tells you when a new version is out, then downloads and installs it when you say so.
             </p>
           </Option>
         </div>
@@ -509,8 +509,9 @@ export function DownloadLinux() {
               <p>
                 Kimochi updates itself when a new version comes out. If you used the one-line installer, that happens
                 quietly; running the installer again also brings you up to date. If you installed the .deb, Kimochi asks
-                for your password before each update. The Flatpak tells you when a new version is out; download the new{' '}
-                <code>.flatpak</code> and install it the same way.
+                for your password before each update. The Flatpak updates itself too, from inside Kimochi:{' '}
+                <code>flatpak update</code> and software centres such as GNOME Software and Discover don&rsquo;t see its
+                updates, because it isn&rsquo;t installed from a Flatpak repository.
               </p>
               <p className="text-small text-ink-3">
                 To install or update without Kimochi opening afterwards, add <code>--no-launch</code>:

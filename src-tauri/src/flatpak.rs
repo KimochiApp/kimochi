@@ -83,10 +83,46 @@ pub fn use_host_wayland() {
     };
     // The host's runtime folder is at the same path; there, `name` is the compositor's own socket.
     let socket = PathBuf::from(runtime).join(&name);
+    // Niri names its socket after the display and compositor PID, so a static
+    // xdg-run permission cannot name it. Share just this session's socket using
+    // the same host permission as Wayland, before native capture probes Niri.
+    if let Some(path) = std::env::var_os("NIRI_SOCKET").map(PathBuf::from) {
+        if niri_socket_for(&path, &socket) && !path.exists() {
+            let link = dir.join("niri-host");
+            if share_socket(&path, &link) {
+                std::env::set_var("NIRI_SOCKET", link);
+            } else {
+                eprintln!("Niri: IPC unavailable in Flatpak, keeping the system picker");
+            }
+        }
+    }
     let link = dir.join("wayland-host");
-    let _ = std::fs::create_dir_all(&dir);
+    if share_socket(&socket, &link) {
+        eprintln!("Wayland: connecting to the compositor's own socket ({})", link.display());
+        std::env::set_var("WAYLAND_DISPLAY", &link);
+    } else {
+        eprintln!("Wayland: the compositor's own socket is unavailable; staying in the sandbox's");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn niri_socket_for(path: &std::path::Path, display: &std::path::Path) -> bool {
+    let Some(name) = display.file_name().and_then(|s| s.to_str()) else { return false };
+    path.parent() == display.parent()
+        && path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_prefix(&format!("niri.{name}.")))
+            .and_then(|s| s.strip_suffix(".sock"))
+            .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[cfg(target_os = "linux")]
+fn share_socket(socket: &std::path::Path, link: &std::path::Path) -> bool {
+    let Some(dir) = link.parent() else { return false };
+    let _ = std::fs::create_dir_all(dir);
     let mut ln = std::process::Command::new("ln");
-    ln.arg("-f").arg("--").arg(&socket).arg(&link);
+    ln.arg("-f").arg("--").arg(socket).arg(link);
     let linked = host::command(&ln)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -94,12 +130,7 @@ pub fn use_host_wayland() {
         .status()
         .is_ok_and(|status| status.success());
     use std::os::unix::fs::FileTypeExt;
-    if linked && std::fs::metadata(&link).is_ok_and(|m| m.file_type().is_socket()) {
-        eprintln!("Wayland: connecting to the compositor's own socket ({})", link.display());
-        std::env::set_var("WAYLAND_DISPLAY", &link);
-    } else {
-        eprintln!("Wayland: the compositor's own socket is unavailable; staying in the sandbox's");
-    }
+    linked && std::fs::metadata(link).is_ok_and(|m| m.file_type().is_socket())
 }
 
 /// Whether [`use_host_wayland`] has anything to gain on this desktop (`XDG_CURRENT_DESKTOP`).
@@ -771,5 +802,15 @@ mod tests {
         assert_ne!(state(child.id()), 'T');
         child.kill().unwrap();
         child.wait().unwrap();
+    }
+    #[test]
+    fn only_share_niris_socket_for_this_session() {
+        use super::niri_socket_for;
+        use std::path::Path;
+        let matches = |p: &str| niri_socket_for(Path::new(p), Path::new("/run/user/1000/wayland-1"));
+        assert!(matches("/run/user/1000/niri.wayland-1.1019.sock"));
+        assert!(!matches("/run/user/1000/niri.wayland-2.1019.sock"));
+        assert!(!matches("/tmp/niri.wayland-1.1019.sock"));
+        assert!(!matches("/run/user/1000/niri.wayland-1.fake.sock"));
     }
 }

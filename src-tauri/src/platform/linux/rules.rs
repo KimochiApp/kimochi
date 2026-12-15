@@ -246,6 +246,59 @@ pub fn input_shape(rects: &[[f64; 4]], scale: f64, size: (u16, u16)) -> Vec<Shap
         .collect()
 }
 
+/// How much of `target` an input shape covers, from 0 to 1. Both are `[left, top, right,
+/// bottom]` window pixels (right and bottom exclusive); the shape's rectangles may overlap. A
+/// pop-up whose card the shape does not cover takes no wheel and no selection there: the server
+/// sends the pointer through it (#392). An empty target counts as covered.
+pub fn shape_coverage(shape: &[[i32; 4]], target: [i32; 4]) -> f64 {
+    let [tx0, ty0, tx1, ty1] = target;
+    if tx1 <= tx0 || ty1 <= ty0 {
+        return 1.;
+    }
+    let clipped: Vec<[i32; 4]> = shape
+        .iter()
+        .map(|&[x0, y0, x1, y1]| [x0.max(tx0), y0.max(ty0), x1.min(tx1), y1.min(ty1)])
+        .filter(|r| r[2] > r[0] && r[3] > r[1])
+        .collect();
+    // The union's area over the grid every edge makes: a handful of rectangles at most.
+    let mut xs: Vec<i32> = clipped.iter().flat_map(|r| [r[0], r[2]]).collect();
+    let mut ys: Vec<i32> = clipped.iter().flat_map(|r| [r[1], r[3]]).collect();
+    xs.sort_unstable();
+    xs.dedup();
+    ys.sort_unstable();
+    ys.dedup();
+    let mut covered = 0i64;
+    for xw in xs.windows(2) {
+        for yw in ys.windows(2) {
+            if clipped.iter().any(|r| r[0] <= xw[0] && xw[1] <= r[2] && r[1] <= yw[0] && yw[1] <= r[3]) {
+                covered += i64::from(xw[1] - xw[0]) * i64::from(yw[1] - yw[0]);
+            }
+        }
+    }
+    covered as f64 / (i64::from(tx1 - tx0) * i64::from(ty1 - ty0)) as f64
+}
+
+/// Whether a process name (`/proc/<pid>/exe`'s or `comm`) is a Windows program run by Wine or
+/// Proton: the game itself (`Game.exe`) or Wine's own loader.
+pub fn wine_process(name: &str) -> bool {
+    let name = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
+    name.ends_with(".exe") || name.starts_with("wine") || name.contains("wine64-preloader")
+}
+
+/// A `GrabPointer` status as the report names it: `free` when Kimochi could take the pointer
+/// (so nobody holds it), `grabbed` when another client holds it (every press and wheel goes to
+/// that client, wherever the pointer is), `frozen` when it is frozen by another client's grab.
+pub fn grab_status_name(status: u8) -> &'static str {
+    match status {
+        0 => "free",
+        1 => "grabbed",
+        2 => "invalid-time",
+        3 => "not-viewable",
+        4 => "frozen",
+        _ => "unknown",
+    }
+}
+
 /// Shorten a list of rectangles (`[left, top, right, bottom]`, right/bottom exclusive)
 /// without changing their union: drop every rectangle another one contains, and join
 /// two that line up exactly and touch or overlap (same columns stacked vertically, or
@@ -565,6 +618,42 @@ mod tests {
         assert_eq!(merge_edges(vec![[0, 0, 10, 10], [0, 5, 10, 30]]), vec![[0, 0, 10, 30]]);
         // A join that makes the result line up with an earlier rectangle.
         assert_eq!(merge_edges(vec![[0, 10, 20, 20], [0, 0, 10, 10], [10, 0, 20, 10]]), vec![[0, 0, 20, 20]]);
+    }
+
+    #[test]
+    fn shape_coverage_measures_the_union_over_the_target() {
+        let target = [10, 10, 110, 60];
+        assert_eq!(shape_coverage(&[target], target), 1.);
+        assert_eq!(shape_coverage(&[], target), 0.);
+        // Covering more than the target still counts as all of it.
+        assert_eq!(shape_coverage(&[[0, 0, 500, 500]], target), 1.);
+        // Left half, then overlapping halves that together cover it all.
+        assert_eq!(shape_coverage(&[[10, 10, 60, 60]], target), 0.5);
+        assert_eq!(shape_coverage(&[[10, 10, 70, 60], [50, 10, 110, 60]], target), 1.);
+        // A shape left where the window was before it moved: nothing of the card.
+        assert_eq!(shape_coverage(&[[300, 300, 400, 350]], target), 0.);
+        // GDK's "ignore the pointer" shape (1x1) is as good as empty.
+        assert!(shape_coverage(&[[0, 0, 1, 1]], [0, 0, 100, 100]) < 0.001);
+        // An empty target is covered.
+        assert_eq!(shape_coverage(&[], [5, 5, 5, 9]), 1.);
+    }
+
+    #[test]
+    fn wine_processes_are_recognised() {
+        assert!(wine_process("Game.exe"));
+        assert!(wine_process("/home/r/.wine/drive_c/VN/NOVEL.EXE"));
+        assert!(wine_process("wine64-preloader"));
+        assert!(wine_process("wineserver"));
+        assert!(!wine_process("kimochi"));
+        assert!(!wine_process("firefox"));
+    }
+
+    #[test]
+    fn grab_statuses_are_named() {
+        assert_eq!(grab_status_name(0), "free");
+        assert_eq!(grab_status_name(1), "grabbed");
+        assert_eq!(grab_status_name(4), "frozen");
+        assert_eq!(grab_status_name(9), "unknown");
     }
 
     #[test]

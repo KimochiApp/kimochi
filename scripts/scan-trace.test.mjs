@@ -97,3 +97,34 @@ test('edit summaries count Unicode characters and preserve single-character sema
     numericOnly: false
   })
 })
+
+test('disabled tracing skips observation processing and writes until opted in', async () => {
+  let enabled = false
+  const writes = []
+  const trace = new ScanTrace(
+    async (batch) => writes.push(batch),
+    () => 1000,
+    'fixture',
+    () => enabled
+  )
+  trace.record('disabled')
+  trace.observation({
+    get observation() {
+      throw new Error('disabled trace inspected the observation')
+    }
+  })
+  trace.result(1, 'ignored', 50)
+  await trace.flush()
+  assert.deepEqual(writes, [])
+
+  enabled = true
+  trace.record('enabled')
+  trace.observation(input('日本語', 'pixels'))
+  trace.result(1, '日本語', 50)
+  await trace.flush()
+  assert.equal(writes.length, 1)
+  assert.deepEqual(
+    writes[0].map((record) => record.kind),
+    ['enabled', 'first-pass', 'second-pass-end']
+  )
+})

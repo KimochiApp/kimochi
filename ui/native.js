@@ -164,9 +164,18 @@ export function captureFrame(
   observe = false,
   observerMode = 'text',
   observerEngine = null,
-  readIfStill = null
+  readIfStill = null,
+  { pin = false, releasePrev = null } = {}
 ) {
-  return invoke('capture_frame', { request, observe, observerMode, observerEngine, readIfStill })
+  return invoke('capture_frame', {
+    request,
+    observe,
+    observerMode,
+    observerEngine,
+    readIfStill,
+    ...(pin ? { pin: true } : {}),
+    ...(releasePrev != null ? { releasePrev } : {})
+  })
 }
 
 /**
@@ -176,8 +185,12 @@ export function captureFrame(
  * being watched over several observations is neither, so without this the frame
  * a decision was made about is evicted by the very probes that made it.
  */
-export async function retainFrame(id, retain) {
-  const held = await invoke('retain_frame', { id, retain: !!retain })
+export async function retainFrame(id, retain, releaseId = null) {
+  const held = await invoke('retain_frame', {
+    id,
+    retain: !!retain,
+    ...(releaseId != null ? { releaseId } : {})
+  })
   if (retain && held !== true) throw new Error('gone: captured frame could not be retained')
   return held
 }

@@ -468,6 +468,26 @@ impl DesktopGeometry {
     }
 
     /// This OS's unit and live layout. Under `Points` no display is queried.
+    #[cfg(target_os = "windows")]
+    pub fn current() -> Self {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        // Cursor polling and capture share a snapshot. Query outside the lock so
+        // display enumeration never holds up a reader through a Windows callback.
+        static CACHE: Mutex<Option<(Instant, DesktopGeometry)>> = Mutex::new(None);
+        if let Some((at, geometry)) = &*CACHE.lock().unwrap_or_else(|e| e.into_inner()) {
+            if at.elapsed() < Duration::from_millis(500) {
+                return geometry.clone();
+            }
+        }
+        let geometry = Self::new(desktop_unit(), display_infos());
+        if !geometry.displays.is_empty() {
+            *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), geometry.clone()));
+        }
+        geometry
+    }
+
+    #[cfg(not(target_os = "windows"))]
     pub fn current() -> Self {
         let unit = desktop_unit();
         let displays = match unit {

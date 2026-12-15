@@ -48,21 +48,80 @@ impl Grey {
         if w == self.width && h == self.height {
             return self.clone();
         }
-        let xs = spans(self.width, w);
+        // Exact box averages for common whole-frame reductions. A 3x3 mean
+        // is at least 1/18 from a half-integer, well beyond f32 rounding
+        // error. Halves and quarters in a 2x2 mean are exactly representable.
+        if w > 0 && h > 0 {
+            if self.width == 3 * w && self.height == 3 * h {
+                return self.reduce::<3>(w, h);
+            }
+            if self.width == 2 * w && self.height == 2 * h {
+                return self.reduce::<2>(w, h);
+            }
+        }
         let ys = spans(self.height, h);
-        // Horizontal pass into f32 rows, then vertical.
+        // Horizontal pass into f32 rows, then vertical with `x` innermost for cache locality
+        // and SIMD auto-vectorization.
         let mut tmp = vec![0f32; w * self.height];
-        for y in 0..self.height {
-            let row = &self.data[y * self.width..(y + 1) * self.width];
-            for (x, span) in xs.iter().enumerate() {
-                tmp[y * w + x] = span.iter().map(|&(i, k)| row[i] as f32 * k).sum();
+        // Whole groups of two or three have constant weights. Keep the same f32 summation order.
+        if self.width == 3 * w {
+            for (out, &[a, b, c]) in tmp.iter_mut().zip(self.data.as_chunks::<3>().0) {
+                *out = a as f32 * (1. / 3.) + b as f32 * (1. / 3.) + c as f32 * (1. / 3.);
+            }
+        } else if self.width == 2 * w {
+            for (out, &[a, b]) in tmp.iter_mut().zip(self.data.as_chunks::<2>().0) {
+                *out = (a as f32 + b as f32) * 0.5;
+            }
+        } else {
+            let xs = spans(self.width, w);
+            for y in 0..self.height {
+                let row = &self.data[y * self.width..(y + 1) * self.width];
+                let out_row = &mut tmp[y * w..(y + 1) * w];
+                for (x, &(src_start, w_off, len)) in xs.meta.iter().enumerate() {
+                    let src = &row[src_start..src_start + len];
+                    let wts = &xs.weights[w_off..w_off + len];
+                    out_row[x] = match src {
+                        [a, b] => *a as f32 * wts[0] + *b as f32 * wts[1],
+                        [a, b, c] => *a as f32 * wts[0] + *b as f32 * wts[1] + *c as f32 * wts[2],
+                        _ => src.iter().zip(wts).map(|(&p, &k)| p as f32 * k).sum(),
+                    };
+                }
             }
         }
         let mut data = vec![0u8; w * h];
-        for (y, span) in ys.iter().enumerate() {
-            for x in 0..w {
-                let v: f32 = span.iter().map(|&(i, k)| tmp[i * w + x] * k).sum();
-                data[y * w + x] = v.round().clamp(0.0, 255.0) as u8;
+        let mut acc = vec![0f32; w];
+        for (y, &(src_start, w_off, len)) in ys.meta.iter().enumerate() {
+            let wts = &ys.weights[w_off..w_off + len];
+            acc.fill(0.);
+            for (di, &k) in wts.iter().enumerate() {
+                let src = &tmp[(src_start + di) * w..(src_start + 1 + di) * w];
+                for (a, &s) in acc.iter_mut().zip(src) {
+                    *a += s * k;
+                }
+            }
+
+            let dst_row = &mut data[y * w..(y + 1) * w];
+            for (d, &v) in dst_row.iter_mut().zip(&acc) {
+                *d = v.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        Grey { width: w, height: h, data }
+    }
+
+    fn reduce<const N: usize>(&self, w: usize, h: usize) -> Grey {
+        let mut data = vec![0; w * h];
+        let area = (N * N) as u16;
+        for (src, dst) in self.data.chunks_exact(self.width * N).zip(data.chunks_exact_mut(w)) {
+            let rows: [&[[u8; N]]; N] =
+                std::array::from_fn(|r| src[r * self.width..(r + 1) * self.width].as_chunks::<N>().0);
+            for (x, pixel) in dst.iter_mut().enumerate() {
+                let mut sum = 0u16;
+                for row in rows {
+                    for v in row[x] {
+                        sum += u16::from(v);
+                    }
+                }
+                *pixel = ((sum + area / 2) / area) as u8;
             }
         }
         Grey { width: w, height: h, data }
@@ -74,32 +133,55 @@ pub fn luma(r: u8, g: u8, b: u8) -> u8 {
     ((77 * r as u32 + 150 * g as u32 + 29 * b as u32) >> 8) as u8
 }
 
-/// Per output index, the source indices and weights (summing to 1) an area resize from `n_in` to
-/// `n_out` averages; an enlargement samples linearly.
-fn spans(n_in: usize, n_out: usize) -> Vec<Vec<(usize, f32)>> {
+/// Flattened span table: per output index `(src_start, weight_offset, len)` with all weights
+/// stored contiguously in a single `Vec<f32>` (two allocations total instead of `n_out`).
+struct Spans {
+    meta: Vec<(usize, usize, usize)>,
+    weights: Vec<f32>,
+}
+
+/// Per output index, the contiguous source range and weights (summing to 1) an area resize from
+/// `n_in` to `n_out` averages; an enlargement samples linearly.
+fn spans(n_in: usize, n_out: usize) -> Spans {
     let scale = n_in as f64 / n_out as f64;
-    (0..n_out)
-        .map(|o| {
-            if scale <= 1.0 {
-                let c = ((o as f64 + 0.5) * scale - 0.5).max(0.0);
-                let i = (c.floor() as usize).min(n_in - 1);
-                let j = (i + 1).min(n_in - 1);
-                let t = (c - i as f64) as f32;
-                return vec![(i, 1.0 - t), (j, t)];
+    let mut meta = Vec::with_capacity(n_out);
+    let est_per = if scale <= 1.0 { 2 } else { scale.ceil() as usize + 1 };
+    let mut weights = Vec::with_capacity(n_out * est_per);
+    for o in 0..n_out {
+        let w_off = weights.len();
+        if scale <= 1.0 {
+            let c = ((o as f64 + 0.5) * scale - 0.5).max(0.0);
+            let i = (c.floor() as usize).min(n_in - 1);
+            let j = (i + 1).min(n_in - 1);
+            let t = (c - i as f64) as f32;
+            if j == i {
+                weights.push(1.0);
+                meta.push((i, w_off, 1));
+            } else {
+                weights.push(1.0 - t);
+                weights.push(t);
+                meta.push((i, w_off, 2));
             }
-            let (a, b) = (o as f64 * scale, (o as f64 + 1.0) * scale);
-            let mut out = Vec::new();
-            let mut i = a.floor() as usize;
-            while (i as f64) < b && i < n_in {
-                let cover = (b.min(i as f64 + 1.0) - a.max(i as f64)) / scale;
-                if cover > 0.0 {
-                    out.push((i, cover as f32));
+            continue;
+        }
+        let (a, b) = (o as f64 * scale, (o as f64 + 1.0) * scale);
+        let mut i = a.floor() as usize;
+        let mut src_start = i;
+        let mut len = 0usize;
+        while (i as f64) < b && i < n_in {
+            let cover = (b.min(i as f64 + 1.0) - a.max(i as f64)) / scale;
+            if cover > 0.0 {
+                if len == 0 {
+                    src_start = i;
                 }
-                i += 1;
+                weights.push(cover as f32);
+                len += 1;
             }
-            out
-        })
-        .collect()
+            i += 1;
+        }
+        meta.push((src_start, w_off, len));
+    }
+    Spans { meta, weights }
 }
 
 /// `vocr_resized_width()`: round(w * height / h), half to even, clamped to [min_width, max_width].
@@ -225,7 +307,26 @@ mod tests {
     }
 
     #[test]
+    fn integer_reductions_round_at_the_original_boundaries() {
+        for n in [2usize, 3] {
+            let area = n * n;
+            for sum in 0..=255 * area {
+                let pixels = (0..area).map(|i| sum.saturating_sub(i * 255).min(255) as u8).collect();
+                let g = Grey::new(n, n, pixels);
+                let k = 1.0 / n as f32;
+                let reference: f32 =
+                    g.data.chunks_exact(n).map(|row| row.iter().map(|&v| v as f32 * k).sum::<f32>() * k).sum();
+                assert_eq!(g.resize_area(1, 1).data, [reference.round() as u8]);
+            }
+        }
+    }
+
+    #[test]
     fn area_resize_averages() {
+        let thirds = Grey::new(6, 1, vec![0, 0, 255, 100, 101, 101]);
+        assert_eq!(thirds.resize_area(2, 1).data, [85, 101]);
+        let odd = Grey::new(3, 1, vec![0, 60, 240]);
+        assert_eq!(odd.resize_area(2, 1).data, [20, 180]);
         let g = Grey::new(4, 2, vec![0, 100, 200, 0, 0, 100, 200, 0]);
         let r = g.resize_area(2, 1);
         assert_eq!(r.data, vec![50, 100]);

@@ -454,6 +454,102 @@ pub fn describe(window: Window) -> serde_json::Value {
     })
 }
 
+// ---------------------------------------------------------------- pop-up input evidence (#392)
+
+/// `window`'s input shape as the server has it now, `[left, top, right, bottom]` window pixels:
+/// what the pointer can actually reach, whoever set it last (this module, GDK, or nobody).
+pub fn input_shape_edges(window: Window) -> Option<Vec<[i32; 4]>> {
+    use x11rb::protocol::shape::{ConnectionExt as _, SK};
+    let d = desktop()?;
+    let reply = d.conn.shape_get_rectangles(window, SK::INPUT).ok()?.reply().ok()?;
+    Some(
+        reply
+            .rectangles
+            .iter()
+            .map(|r| {
+                let (x, y) = (i32::from(r.x), i32::from(r.y));
+                [x, y, x + i32::from(r.width), y + i32::from(r.height)]
+            })
+            .collect(),
+    )
+}
+
+/// The top-level (a child of the root: a frame, or an unframed window) that would get a press
+/// at the pointer now, as the server hit-tests it: stacking and input shapes included.
+pub fn toplevel_under_pointer() -> Option<Window> {
+    let d = desktop()?;
+    let at = d.conn.query_pointer(d.root).ok()?.reply().ok()?;
+    (at.same_screen && at.child != 0).then_some(at.child)
+}
+
+/// The managed client inside top-level `frame` (itself, when unframed), with its process.
+pub fn client_of_toplevel(frame: Window) -> Option<(Window, Option<u32>)> {
+    let d = desktop()?;
+    if d.property32(frame, d.atoms.WM_STATE, d.atoms.WM_STATE).is_some() {
+        return Some((frame, d.pid(frame)));
+    }
+    d.clients().into_iter().find(|&w| toplevel_of(w) == Some(frame)).map(|w| (w, d.pid(w)))
+}
+
+/// `_NET_ACTIVE_WINDOW` and its process, whatever kind of window it is.
+pub fn active_window_and_pid() -> Option<(Window, Option<u32>)> {
+    let d = desktop()?;
+    let window = d.active_window()?;
+    Some((window, d.pid(window)))
+}
+
+/// Where `window` is in the window manager's stacking order, 0 being the top.
+pub fn stacking_position(window: Window) -> Option<usize> {
+    desktop()?.clients().iter().position(|&w| w == window)
+}
+
+/// The window manager's own name (`_NET_SUPPORTING_WM_CHECK`'s `_NET_WM_NAME`): `Mutter
+/// (Muffin)`, `KWin`, `Xfwm4`, ...
+pub fn window_manager_name() -> Option<String> {
+    let d = desktop()?;
+    let check = d.conn.intern_atom(true, b"_NET_SUPPORTING_WM_CHECK").ok()?.reply().ok()?.atom;
+    if check == 0 {
+        return None;
+    }
+    let wm = *d.property32(d.root, check, AtomEnum::WINDOW)?.first()?;
+    let name = d.property(wm, d.atoms._NET_WM_NAME, d.atoms.UTF8_STRING, 256)?;
+    Some(String::from_utf8_lossy(&name.value).into_owned())
+}
+
+/// Whether another client holds the pointer grabbed: every press and wheel then goes to that
+/// client wherever the pointer is, so no window of ours can take one. Wine grabs it for a game
+/// that confines the cursor (`ClipCursor`), or for a fullscreen game with "Automatically
+/// capture the mouse in full-screen windows" on.
+///
+/// X11 has no query for this: Kimochi asks for the pointer itself, and lets it go in the same
+/// flush when it got it (`free`). Only for a diagnostic, after a press was let go (while a
+/// button is down, the window it went to holds an implicit grab, which would read as `grabbed`).
+pub fn probe_pointer_grab() -> Option<&'static str> {
+    use x11rb::protocol::xproto::GrabMode;
+    let d = desktop()?;
+    let reply = d
+        .conn
+        .grab_pointer(
+            false,
+            d.root,
+            EventMask::NO_EVENT,
+            GrabMode::ASYNC,
+            GrabMode::ASYNC,
+            x11rb::NONE,
+            x11rb::NONE,
+            x11rb::CURRENT_TIME,
+        )
+        .ok()?
+        .reply()
+        .ok()?;
+    let status = u8::from(reply.status);
+    if status == 0 {
+        let _ = d.conn.ungrab_pointer(x11rb::CURRENT_TIME);
+        let _ = d.conn.flush();
+    }
+    Some(rules::grab_status_name(status))
+}
+
 /// Our own top-level client windows that the window manager will focus (not utility
 /// panels), front to back.
 pub fn own_windows() -> Vec<Window> {

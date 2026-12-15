@@ -429,7 +429,7 @@ const HOOK_STATUS: Record<string, unknown> & { threads: typeof HOOK_THREADS } = 
   phase: PRESET_HOOKED ? 'hooked' : 'idle',
   sourceId: PRESET_HOOKED ? 'window:101' : null,
   exe: PRESET_HOOKED ? (EMBED ? hookExeOf(SOURCES.find((s) => s.id === 'window:101')!) : PRESET_EXE) : null,
-  engine: { id: 'luna', name: 'LunaHook', version: '12.1.3.8' },
+  engine: { id: 'luna', name: 'LunaHook', version: '12.1.4.9' },
   selected: HOOK_THREADS[0].key,
   selectedBy: 'auto',
   threads: PRESET_HOOKED ? HOOK_THREADS : []
@@ -1364,7 +1364,7 @@ const HANDLERS: Record<string, Handler> = {
       engines: agent ? ['agent', 'luna', 'textractor'] : ['luna', 'textractor', 'agent'],
       engine: agent
         ? { id: 'agent', name: 'Agent', version: '17.27.4' }
-        : { id: 'luna', name: 'LunaHook', version: '12.1.3.8' },
+        : { id: 'luna', name: 'LunaHook', version: '12.1.4.9' },
       selected: agent ? AGENT_THREAD.key : HOOK_THREADS[0].key,
       selectedBy: agent ? 'agent' : 'auto',
       threads: agent ? [AGENT_THREAD] : HOOK_THREADS.map((t) => ({ ...t, selected: t.key === HOOK_THREADS[0].key }))

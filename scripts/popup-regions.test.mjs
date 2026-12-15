@@ -27,7 +27,7 @@ const ORIGIN = { x: 1728, y: 0 }
 
 test('a visible popup becomes one desktop rectangle marked as a lookup target', () => {
   const rects = popupHitRects([popup({ rect: [100, 200, 500, 450] })], ORIGIN)
-  assert.deepEqual(rects, [{ x: 1828, y: 200, width: 400, height: 250, focus: true }])
+  assert.deepEqual(rects, [{ x: 1828, y: 200, width: 400, height: 250, focus: true, popup: true }])
 })
 
 test('the rectangle lands where the popup is, on a display with a negative origin', () => {
@@ -46,7 +46,7 @@ test('a nested lookup adds its own rectangle', () => {
   const child = popup({ rect: [300, 400, 700, 650] })
   const rects = popupHitRects([popup({ rect: [100, 200, 500, 450], child })], ORIGIN)
   assert.equal(rects.length, 2)
-  assert.deepEqual(rects[1], { x: 2028, y: 400, width: 400, height: 250, focus: true })
+  assert.deepEqual(rects[1], { x: 2028, y: 400, width: 400, height: 250, focus: true, popup: true })
 })
 
 test('a child of a hidden parent is not on screen and is not defended', () => {

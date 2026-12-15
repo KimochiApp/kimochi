@@ -58,11 +58,9 @@
 //!    hands it the answer once one exists.
 //!  - `observe`: inference ran and failed for this frame. Non-fatal.
 
+use crate::state::Image;
 use kimochi_capture::text::UnsupportedObserver;
-use kimochi_capture::{
-    text::{join_lines, CachedObserver},
-    CaptureError, Frame, Observation, ObserverStatus, TextLine, TextObserver,
-};
+use kimochi_capture::{text::join_lines, CaptureError, Frame, Observation, ObserverStatus, TextLine, TextObserver};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -90,6 +88,48 @@ pub fn engine_for(requested: Option<&str>, language: &str) -> &'static str {
         .unwrap_or("screenai")
 }
 
+/// The watcher receives the image already retained for scanning and its content key.
+trait Watcher: Send {
+    fn status(&self) -> ObserverStatus;
+    fn read(&mut self, image: &Image, key: u64, timeout: Duration) -> kimochi_capture::Result<Observation>;
+    fn close(&mut self);
+}
+
+struct Native<T>(T);
+
+impl<T: TextObserver> Watcher for Native<T> {
+    fn status(&self) -> ObserverStatus {
+        self.0.status()
+    }
+    fn read(&mut self, image: &Image, _: u64, timeout: Duration) -> kimochi_capture::Result<Observation> {
+        self.0.observe(&image.frame().expect("captured frame"), timeout)
+    }
+    fn close(&mut self) {
+        self.0.close();
+    }
+}
+
+/// One successful look, sharing pixels with the retained image and incremental planner.
+struct LastLook {
+    key: u64,
+    frame: Arc<Frame>,
+    observation: Observation,
+}
+
+impl LastLook {
+    fn matches(&self, key: u64, frame: &Frame) -> bool {
+        let old = self.frame.as_ref();
+        self.key == key
+            && (std::ptr::eq(old, frame)
+                || (old.info.source_id == frame.info.source_id
+                    && old.info.crop_pixels == frame.info.crop_pixels
+                    && old.info.width == frame.info.width
+                    && old.info.height == frame.info.height
+                    && old.info.stride == frame.info.stride
+                    && old.pixels == frame.pixels))
+    }
+}
+
 /// The observer automatic scanning watches with, built on first use and kept until another
 /// is selected.
 ///
@@ -98,13 +138,14 @@ pub fn engine_for(requested: Option<&str>, language: &str) -> &'static str {
 pub struct Observers {
     app: tauri::AppHandle,
     current: &'static str,
-    built: HashMap<&'static str, Box<dyn TextObserver>>,
+    built: HashMap<&'static str, Box<dyn Watcher>>,
+    last: Option<LastLook>,
 }
 
 impl Observers {
     pub fn new(app: &tauri::AppHandle) -> Self {
         announce_verified_capabilities(app);
-        Self { app: app.clone(), current: DEFAULT_ENGINE, built: HashMap::new() }
+        Self { app: app.clone(), current: DEFAULT_ENGINE, built: HashMap::new(), last: None }
     }
 
     /// Watch with `engine` from now on (unknown names keep the current one).
@@ -118,6 +159,7 @@ impl Observers {
         if previous == engine || !self.built.contains_key(previous) {
             return;
         }
+        self.last = None;
         self.close_engine(previous);
         if previous == "ppocr" && !crate::scans_with(&self.app, "ppocr") {
             crate::pp_ocr::unload(&self.app);
@@ -131,14 +173,42 @@ impl Observers {
 
     /// Drop one engine's observer (its models are being deleted); rebuilt on next use.
     pub fn close_engine(&mut self, engine: &str) {
+        if engine == self.current {
+            self.last = None;
+        }
         if let Some(mut observer) = self.built.remove(engine) {
             observer.close();
         }
     }
 
-    fn observer(&mut self) -> &mut Box<dyn TextObserver> {
+    fn cached(&self, frame: &Frame, key: u64) -> Option<Observation> {
+        let last = self.last.as_ref().filter(|last| last.matches(key, frame))?;
+        let mut cached = last.observation.clone();
+        cached.duration_ms = 0.0;
+        Some(cached)
+    }
+
+    pub fn observe_captured(
+        &mut self,
+        image: &Image,
+        key: u64,
+        timeout: Duration,
+    ) -> kimochi_capture::Result<Observation> {
+        let frame = image.frame().expect("captured frame");
+        if let Some(cached) = self.cached(&frame, key) {
+            return Ok(cached);
+        }
+        self.read_changed(image, key, timeout)
+    }
+
+    fn read_changed(&mut self, image: &Image, key: u64, timeout: Duration) -> kimochi_capture::Result<Observation> {
+        // A failed change must invalidate the one-frame cache.
+        self.last = None;
         let (app, engine) = (&self.app, self.current);
-        self.built.entry(engine).or_insert_with(|| build(app, engine))
+        let observer = self.built.entry(engine).or_insert_with(|| build(app, engine));
+        let read = observer.read(image, key, timeout)?;
+        self.last = Some(LastLook { key, frame: image.frame().expect("captured frame"), observation: read.clone() });
+        Ok(read)
     }
 }
 
@@ -151,13 +221,21 @@ impl TextObserver for Observers {
     }
 
     fn observe(&mut self, frame: &Frame, timeout: Duration) -> kimochi_capture::Result<Observation> {
-        self.observer().observe(frame, timeout)
+        // Borrowed callers (text hook) do not already own a retained image.
+        let key = frame_key(frame);
+        if let Some(cached) = self.cached(frame, key) {
+            return Ok(cached);
+        }
+        let owned = Frame { info: frame.info.clone(), pixels: frame.pixels.clone() };
+        let image = Image::captured(owned, Value::Null);
+        self.read_changed(&image, key, timeout)
     }
 
     fn close(&mut self) {
         for observer in self.built.values_mut() {
             observer.close();
         }
+        self.last = None;
         self.built.clear();
     }
 }
@@ -166,12 +244,12 @@ fn known(engine: &str) -> Option<&'static str> {
     ["livetext", "ppocr", "meikiocr", "oneocr", "vocr", "screenai"].into_iter().find(|known| *known == engine)
 }
 
-fn build(app: &tauri::AppHandle, engine: &'static str) -> Box<dyn TextObserver> {
-    let unsupported = |detail: String| -> Box<dyn TextObserver> {
+fn build(app: &tauri::AppHandle, engine: &'static str) -> Box<dyn Watcher> {
+    let unsupported = |detail: String| -> Box<dyn Watcher> {
         // Leaked once per engine: `UnsupportedObserver` holds a `&'static str`.
-        Box::new(UnsupportedObserver::new(Box::leak(detail.into_boxed_str())))
+        Box::new(Native(UnsupportedObserver::new(Box::leak(detail.into_boxed_str()))))
     };
-    let inner: Box<dyn TextObserver> = match engine {
+    match engine {
         #[cfg(target_os = "macos")]
         "livetext" => {
             // In the language being read; rebuilt when it changes (`main.rs`, `language`).
@@ -179,7 +257,7 @@ fn build(app: &tauri::AppHandle, engine: &'static str) -> Box<dyn TextObserver> 
             if let Some(service) = tauri::Manager::try_state::<crate::state::Shared>(app) {
                 observer.set_locales(crate::language::live_text_locales(crate::language::current(&service.settings)));
             }
-            Box::new(observer)
+            Box::new(Native(observer))
         }
         "meikiocr" => match crate::meiki_ocr::runtime_available(app) {
             Ok(()) => Box::new(EngineObserver::meiki(app.clone())),
@@ -194,8 +272,7 @@ fn build(app: &tauri::AppHandle, engine: &'static str) -> Box<dyn TextObserver> 
         #[cfg(target_os = "windows")]
         "oneocr" => Box::new(EngineObserver::oneocr(app.clone())),
         _ => unsupported(format!("Automatic scanning can't watch with {engine}.")),
-    };
-    Box::new(CachedObserver::new(inner))
+    }
 }
 
 /// Re-announce `platform-capabilities` when an engine's availability probe
@@ -288,31 +365,32 @@ struct Read {
 /// What the worker is asked to read: the frame, and the part of it that changed when only that
 /// is to be read.
 struct Request {
-    image: image::RgbImage,
+    image: Image,
     plan: Option<crate::incremental::Plan>,
 }
 
 /// Read the regions `plan` names with `read`, merged into the previous reading, or the whole
 /// image without one. True when only regions were read.
 fn read_planned(
-    image: &image::RgbImage,
+    frame: &Frame,
     plan: Option<crate::incremental::Plan>,
     mut read: impl FnMut(&image::RgbImage) -> Result<Vec<meikiocr::TextLine>, Failure>,
 ) -> Result<(Vec<meikiocr::TextLine>, bool), Failure> {
+    let whole_image = || rgb_image(frame).map_err(|e| Failure::Inference(e.message));
     let Some(plan) = plan else {
-        return read(image).map(|lines| (lines, false));
+        return read(&whole_image()?).map(|lines| (lines, false));
     };
-    let (width, height) = image.dimensions();
+    let (width, height) = (frame.info.width, frame.info.height);
     let regions = plan.regions.clone();
     let mut found = Vec::new();
-    for &[left, top, right, bottom] in &regions {
-        let region = image::imageops::crop_imm(image, left, top, right - left, bottom - top).to_image();
-        found.extend(crate::incremental::place(read(&region)?, [left, top, right, bottom], width, height));
+    for &rect in &regions {
+        let region = rgb_region(frame, rect).map_err(|e| Failure::Inference(e.message))?;
+        found.extend(crate::incremental::place(read(&region)?, rect, width, height));
     }
     let merged = crate::incremental::merge(plan, found);
     // Diagnostics: read the whole frame too and report where the two disagree.
     if std::env::var_os("KIMOCHI_WATCH_VERIFY").is_some() {
-        let whole = read(image)?;
+        let whole = read(&whole_image()?)?;
         let text = |lines: &[meikiocr::TextLine]| lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" | ");
         let (a, b) = (text(&merged), text(&whole));
         eprintln!(
@@ -352,7 +430,7 @@ enum Failure {
 type Answer = Result<Read, Failure>;
 type Run = Box<dyn FnMut(Request) -> Answer + Send>;
 
-/// A local OCR engine as a `TextObserver`, on a dedicated worker.
+/// A local OCR engine as a watcher, on a dedicated worker.
 pub struct EngineObserver {
     app: tauri::AppHandle,
     engine: &'static str,
@@ -437,12 +515,13 @@ impl EngineObserver {
                         return Err(Failure::Inference("MeikiOCR engine missing".into()));
                     };
                     let started = Instant::now();
-                    let read = read_planned(&image, plan, |part| {
+                    let frame = image.frame().expect("captured frame");
+                    let read = read_planned(&frame, plan, |part| {
                         crate::meiki_ocr::infer(meiki, part).map_err(Failure::Inference)
                     });
                     match read {
                         Ok((lines, partial)) => Ok(Read {
-                            lines: text_lines(&lines, image.width(), image.height()),
+                            lines: text_lines(&lines, frame.info.width, frame.info.height),
                             duration_ms: started.elapsed().as_secs_f64() * 1000.0,
                             scan: crate::meiki_ocr::scan_result(&lines, meiki),
                             raw: lines,
@@ -483,7 +562,8 @@ impl EngineObserver {
                     let started = Instant::now();
                     let plan = plan.filter(|_| on_cpu);
                     let mut backend = Value::Null;
-                    let read = read_planned(&image, plan, |part| match crate::pp_ocr::read_lines(&app, part) {
+                    let frame = image.frame().expect("captured frame");
+                    let read = read_planned(&frame, plan, |part| match crate::pp_ocr::read_lines(&app, part) {
                         Ok((lines, used)) => {
                             backend = used;
                             Ok(lines)
@@ -494,7 +574,7 @@ impl EngineObserver {
                     let (lines, partial) = read?;
                     on_cpu = crate::pp_ocr::runs_on_cpu(&backend);
                     Ok(Read {
-                        lines: text_lines(&lines, image.width(), image.height()),
+                        lines: text_lines(&lines, frame.info.width, frame.info.height),
                         duration_ms: started.elapsed().as_secs_f64() * 1000.0,
                         scan: crate::pp_ocr::scan_result(&lines, backend),
                         raw: lines,
@@ -519,14 +599,21 @@ impl EngineObserver {
             |app| {
                 Box::new(move |Request { image, .. }| -> Answer {
                     let started = Instant::now();
-                    let (width, height) = (image.width() as usize, image.height() as usize);
-                    let grey = kimochi_vocr::Grey::from_interleaved(image.as_raw(), width, height, width * 3, 3);
+                    let frame = image.frame().expect("captured frame");
+                    let (width, height) = (frame.info.width as usize, frame.info.height as usize);
+                    let grey = kimochi_vocr::Grey::from_interleaved(
+                        &frame.pixels,
+                        width,
+                        height,
+                        frame.info.stride.max(width * 4),
+                        4,
+                    );
                     let lines = crate::vocr::read_lines(&app, &grey).map_err(|e| match e {
                         crate::pp_ocr::ReadError::Unavailable(reason) => Failure::Unavailable(reason),
                         crate::pp_ocr::ReadError::Inference(reason) => Failure::Inference(reason),
                     })?;
                     Ok(Read {
-                        lines: text_lines(&lines, image.width(), image.height()),
+                        lines: text_lines(&lines, frame.info.width, frame.info.height),
                         duration_ms: started.elapsed().as_secs_f64() * 1000.0,
                         scan: crate::vocr::scan_result(&lines),
                         raw: lines,
@@ -548,7 +635,16 @@ impl EngineObserver {
             |app| {
                 Box::new(move |Request { image, .. }| -> Answer {
                     let started = Instant::now();
-                    let result = crate::screen_ai::recognize_rgb(&app, image).map_err(Failure::Inference)?;
+                    let frame = image.frame().expect("captured frame");
+                    // Screen AI accepts complete RGBA rows. Repack short final padding only.
+                    let result = if frame.info.stride >= frame.info.width as usize * 4
+                        && frame.pixels.len() >= frame.info.stride.saturating_mul(frame.info.height as usize)
+                    {
+                        crate::screen_ai::recognize(&app, &image)
+                    } else {
+                        crate::screen_ai::recognize_rgb(&app, image.rgb().map_err(Failure::Inference)?)
+                    }
+                    .map_err(Failure::Inference)?;
                     Ok(Read {
                         lines: line_annotation_lines(&result),
                         duration_ms: started.elapsed().as_secs_f64() * 1000.0,
@@ -572,12 +668,9 @@ impl EngineObserver {
             |_| Ok(()),
             |app| {
                 Box::new(move |Request { image, .. }| -> Answer {
+                    let image = image.rgb().map_err(Failure::Inference)?;
                     let started = Instant::now();
-                    let mut png = Vec::new();
-                    image::DynamicImage::ImageRgb8(image)
-                        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-                        .map_err(|e| Failure::Inference(format!("OneOCR frame: {e}")))?;
-                    let result = crate::oneocr::recognize(&app, &png).map_err(Failure::Inference)?;
+                    let result = crate::oneocr::recognize_rgb(&app, &image).map_err(Failure::Inference)?;
                     Ok(Read {
                         lines: annotation_lines(&result),
                         duration_ms: started.elapsed().as_secs_f64() * 1000.0,
@@ -593,7 +686,7 @@ impl EngineObserver {
 
     /// Take `read` as the reading of `frame` (whose `frame_key` is `key`): what the scan reuses,
     /// and what the next look's changed regions are measured against.
-    fn accept(&mut self, frame: &Frame, key: u64, read: Read) -> Observation {
+    fn accept(&mut self, frame: &Arc<Frame>, key: u64, read: Read) -> Observation {
         *LAST_SCAN.lock().unwrap_or_else(|p| p.into_inner()) = Some((self.engine, key, read.scan));
         if self.regions.is_some() {
             self.previous = Some(crate::incremental::Previous::new(frame, read.raw));
@@ -617,7 +710,7 @@ impl EngineObserver {
     }
 }
 
-impl TextObserver for EngineObserver {
+impl Watcher for EngineObserver {
     fn status(&self) -> ObserverStatus {
         let gate = (self.gate)(&self.app).err();
         let reason = self.unsupported.as_ref().or(gate.as_ref());
@@ -634,7 +727,8 @@ impl TextObserver for EngineObserver {
         }
     }
 
-    fn observe(&mut self, frame: &Frame, timeout: Duration) -> kimochi_capture::Result<Observation> {
+    fn read(&mut self, image: &Image, key: u64, timeout: Duration) -> kimochi_capture::Result<Observation> {
+        let frame = &image.frame().expect("captured frame");
         if let Some(reason) = &self.unsupported {
             return Err(CaptureError::new("unsupported", unavailable_detail(self.name, reason)));
         }
@@ -644,24 +738,22 @@ impl TextObserver for EngineObserver {
         }
         let audit = std::env::var_os("KIMOCHI_CAPTURE_AUDIT").is_some();
         let clock = Instant::now();
-        let key = frame_key(frame);
-        let key_ms = clock.elapsed().as_secs_f64() * 1000.0;
+        // Fingerprinting is timed by capture_frame. Conversion runs on the worker.
         self.recent.enter(frame);
         if let Some(mut read) = self.recent.get(key) {
             // What this look cost, not what the original read did.
-            read.duration_ms = key_ms;
+            read.duration_ms = clock.elapsed().as_secs_f64() * 1000.;
             // These exact pixels were read a moment ago (a blinking indicator flipped back).
             if audit {
                 eprintln!(
                     "kimochi: {}",
                     serde_json::json!({"check": "watch-look", "engine": self.engine, "recent": true,
-                        "lines": read.lines.len(), "keyMs": key_ms.round()})
+                        "lines": read.lines.len()})
                 );
             }
             return Ok(self.accept(frame, key, read));
         }
-        let image = rgb_image(frame)?;
-        let convert_ms = clock.elapsed().as_secs_f64() * 1000.0 - key_ms;
+        validate_frame(frame)?;
         let (engine, name) = (self.engine, self.name);
         // Only what changed since the last reading, unless it is time for a whole one.
         // `KIMOCHI_WATCH_FULL` reads every look whole, for comparing the two.
@@ -672,19 +764,19 @@ impl TextObserver for EngineObserver {
             }
             _ => None,
         };
-        let regions = plan.as_ref().map(|p| p.regions.clone());
-        let plan_ms = clock.elapsed().as_secs_f64() * 1000.0 - key_ms - convert_ms;
+        let regions = plan.as_ref().filter(|_| audit).map(|p| p.regions.clone());
+        let plan_ms = clock.elapsed().as_secs_f64() * 1000.0;
         let submitted = Instant::now();
-        match self.worker()?.submit(key, Request { image, plan }, timeout) {
+        match self.worker()?.submit(key, Request { image: image.clone(), plan }, timeout) {
             Outcome::Ready(Ok(read)) => {
                 // Per-look diagnostics with the capture audit: what was read, and where the time went
-                // besides the engine (hashing the frame, converting it, planning, the worker round trip).
+                // planning and on the worker round trip (including pixel conversion).
                 if audit {
                     eprintln!(
                         "kimochi: {}",
                         serde_json::json!({"check": "watch-look", "engine": engine, "partial": read.partial,
                             "regions": regions, "ms": read.duration_ms.round(), "lines": read.lines.len(),
-                            "keyMs": key_ms.round(), "convertMs": convert_ms.round(), "planMs": plan_ms.round(),
+                            "planMs": plan_ms.round(),
                             "submitMs": (submitted.elapsed().as_secs_f64() * 1000.0).round()})
                     );
                 }
@@ -825,13 +917,30 @@ fn text_lines(lines: &[meikiocr::TextLine], width: u32, height: u32) -> Vec<Text
 
 /// The frame's RGBA rows (with their stride) as the RGB image Meiki reads.
 pub(crate) fn rgb_image(frame: &Frame) -> kimochi_capture::Result<image::RgbImage> {
+    validate_frame(frame)?;
+    rgb_region(frame, [0, 0, frame.info.width, frame.info.height])
+}
+
+fn validate_frame(frame: &Frame) -> kimochi_capture::Result<()> {
     let (width, height) = (frame.info.width as usize, frame.info.height as usize);
     let stride = frame.info.stride.max(width * 4);
-    if width == 0 || height == 0 || frame.pixels.len() < stride * (height - 1) + width * 4 {
+    if width == 0 || height == 0 || frame.pixels.len() < stride.saturating_mul(height - 1).saturating_add(width * 4) {
         return Err(CaptureError::new("observe", "the frame is empty or shorter than its geometry"));
     }
-    let rgb = kimochi_capture::pixels::rgba_rows_to_rgb(&frame.pixels, width, height, stride);
-    image::RgbImage::from_raw(frame.info.width, frame.info.height, rgb)
+    Ok(())
+}
+
+/// The planner returns in-bounds rectangles in a validated frame.
+fn rgb_region(
+    frame: &Frame,
+    [left, top, right, bottom]: crate::incremental::Rect,
+) -> kimochi_capture::Result<image::RgbImage> {
+    let stride = frame.info.stride.max(frame.info.width as usize * 4);
+    let (width, height) = (right - left, bottom - top);
+    let start = top as usize * stride + left as usize * 4;
+    let rgb =
+        kimochi_capture::pixels::rgba_rows_to_rgb(&frame.pixels[start..], width as usize, height as usize, stride);
+    image::RgbImage::from_raw(width, height, rgb)
         .ok_or_else(|| CaptureError::new("observe", "the frame could not be converted"))
 }
 
@@ -1119,7 +1228,7 @@ mod tests {
         }
     }
 
-    /// What `EngineObserver::observe` does with its `RecentReads`: reuse a read of these exact
+    /// What `EngineObserver::read` does with its `RecentReads`: reuse a read of these exact
     /// pixels, or read the frame (counting reads) and remember it.
     fn look(recent: &mut RecentReads<String>, frame: &Frame, reads: &mut usize) -> String {
         recent.enter(frame);
@@ -1234,6 +1343,34 @@ mod tests {
         assert_eq!(stop_all(&[stop.clone()], Duration::from_millis(50)), 1);
         assert!(clock.elapsed() < Duration::from_secs(2));
         release_tx.send(()).unwrap();
+    }
+
+    #[test]
+    fn a_matching_key_alone_cannot_reuse_the_last_look() {
+        let last = LastLook {
+            key: 7,
+            frame: Arc::new(frame(2, 2, 12)),
+            observation: Observation { engine: "test", text: String::new(), lines: vec![], duration_ms: 1.0 },
+        };
+        let mut other = frame(2, 2, 12);
+        assert!(last.matches(7, &other));
+        assert!(!last.matches(8, &other));
+        other.info.stride = 8;
+        assert!(!last.matches(7, &other));
+        other.info.stride = 12;
+        other.pixels[0] ^= 1;
+        assert!(!last.matches(7, &other));
+    }
+
+    #[test]
+    fn planned_rgb_matches_a_crop_of_the_full_image() {
+        let mut f = frame(11, 7, 48);
+        f.pixels.truncate(6 * 48 + 44);
+        let full = rgb_image(&f).unwrap();
+        for rect in [[3, 2, 11, 7], [2, 1, 7, 4], [10, 6, 11, 7]] {
+            let [x, y, r, b] = rect;
+            assert_eq!(rgb_region(&f, rect).unwrap(), image::imageops::crop_imm(&full, x, y, r - x, b - y).to_image());
+        }
     }
 
     #[test]

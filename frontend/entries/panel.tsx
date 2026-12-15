@@ -21,7 +21,8 @@ import MainPanel from '../main/MainPanel'
 import DictionaryPanelShell from '../shell/DictionaryPanelShell'
 import { preloadPanelDictionary } from '../shell/panelDictionary'
 import { BootReady, bootMark, bootReady } from './boot'
-import { seedSettings } from '../bridge/useSetting'
+import { seedSettings } from '../bridge/settings'
+import { startHostForLog } from '../texthooker/host'
 
 import { SettingsPanel, DiagnosticsPanel, DictionarySettingsPanel, SyncLogPanel } from '../panels/deferred'
 
@@ -64,20 +65,27 @@ if (!(label in PANELS)) {
 // must publish this window's native label and install its chrome.* host BEFORE React mounts; for
 // Hachidori and 10ten the injected extension host is already in place. `start()` is called
 // separately, after the log content is in the DOM — see `usePanelDictionary` in the Log panel.
-// The settings, read in one round trip that `panel.html` started before any module loaded, so the
-// first render has the stored values rather than defaults that change a frame later. Bounded: a
-// busy native side never holds the window back for long; hooks still load what was missed.
 async function preloadSettings(): Promise<void> {
-  const pending = (window as { __kimochiSettings?: Promise<unknown> }).__kimochiSettings
-  if (!pending) return
-  const all = await Promise.race([
-    pending.catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 400))
-  ])
-  if (all && typeof all === 'object') seedSettings(all as Record<string, unknown>)
+  if (!('__TAURI_INTERNALS__' in window)) return
+  await Promise.race([seedSettings().catch(() => undefined), new Promise<void>((resolve) => setTimeout(resolve, 400))])
 }
 
-await Promise.all([known === 'log' ? preloadPanelDictionary(label) : null, preloadSettings()])
+// Start the Log host as soon as settings are seeded, in parallel with dictionary preloading and
+// React's first render, so the Log's files load while the window mounts instead of waiting for it.
+const settingsAndHost = preloadSettings().then(() => {
+  if (known === 'log') {
+    bootMark('log-start')
+    // The files may be ready before React mounts. Record that moment before
+    // BootReady runs. ReaderHost handles errors from the shared promises.
+    void startHostForLog()
+      .then(() => bootMark('log-loaded'))
+      .catch(() => undefined)
+  }
+})
+await Promise.all([
+  known === 'log' ? preloadPanelDictionary(label).then(() => bootMark('dictionary-loaded')) : null,
+  settingsAndHost
+])
 bootMark('preloaded')
 
 // Never leave the first frame over a window whose render failed or stalled.

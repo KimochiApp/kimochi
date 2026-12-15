@@ -137,13 +137,17 @@ export async function installApiLookup({
 } = {}) {
   const { setEmbeddedEnabled } = embedded ? await import('/spike/frontend-mode.js') : { setEmbeddedEnabled: () => {} }
   const { invoke } = window.__TAURI__.core
-  let settings = await invoke('settings_get', { key: 'yomitanSettings' })
-  let reader = (await invoke('settings_get', { key: 'superTexthooker' })) || {}
-  // The overlay's lookup key (`overlayLookupKey`): the modifier the native feed and hover lookup
-  // hold for a lookup (ui/scan-input.ts `withHoverKey`). Shift unless the reader chose another.
-  let lookupKey = await invoke('settings_get', { key: 'overlayLookupKey' })
-  // The language being read: one that spaces its words is looked up from the word's start.
-  let language = await invoke('settings_get', { key: 'language' })
+  // Fetch all 4 settings in parallel instead of 4 serial IPC round-trips.
+  let [settings, reader, lookupKey, language] = await Promise.all([
+    invoke('settings_get', { key: 'yomitanSettings' }),
+    invoke('settings_get', { key: 'superTexthooker' }),
+    // The overlay's lookup key (`overlayLookupKey`): the modifier the native feed and hover lookup
+    // hold for a lookup (ui/scan-input.ts `withHoverKey`). Shift unless the reader chose another.
+    invoke('settings_get', { key: 'overlayLookupKey' }),
+    // The language being read: one that spaces its words is looked up from the word's start.
+    invoke('settings_get', { key: 'language' })
+  ])
+  reader = reader || {}
   const apiMode = () => settings?.popupType === 'custom-api'
   // Empty means the helper's default address (resolveYomitanApiUrl in yomitan-api-setup.ts).
   const baseUrl = () => settings?.customApiUrl?.trim() || 'http://127.0.0.1:19633'

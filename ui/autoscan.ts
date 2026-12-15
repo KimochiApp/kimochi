@@ -241,6 +241,10 @@ export interface CaptureSample<Frame = unknown> {
   observerEngine?: string | null
   /** Selection generation these pixels belong to. */
   generation?: number
+  /** True/false when `captureFrame` attempted to pin `frame` atomically on the native side. */
+  pinned?: boolean
+  /** True when `captureFrame` atomically released `options.releasePrev` on the native side. */
+  releasedPrev?: boolean
 }
 
 /** What `onResult` is being asked to do with a recognised frame. */
@@ -336,13 +340,20 @@ export type AutoScanEvent =
   | { type: 'status'; state: AutoScanState; message: string }
 
 export interface AutoScanDeps<Frame = unknown> {
+  diagnosticsEnabled?(): boolean
   /** Injected so tests never wait on a real clock. */
   now?(): number
   /**
    * Capture and locally observe in one round trip. With `readIfStill`, the watcher reads only
-   * if the pixels' fingerprint equals it, and otherwise reports `observerSkipped`.
+   * if the pixels' fingerprint equals it, and otherwise reports `observerSkipped`. With `pin`
+   * and/or `releasePrev`, native pins the new frame and releases the prior one atomically in
+   * the same IPC.
    */
-  captureFrame(options?: { readIfStill?: string | null }): Promise<CaptureSample<Frame>>
+  captureFrame(options?: {
+    readIfStill?: string | null
+    pin?: boolean
+    releasePrev?: Frame | null
+  }): Promise<CaptureSample<Frame>>
   /** The accurate second pass, on a frame that has already been captured. */
   recognize(frame: Frame): Promise<OcrResult | null>
   /**
@@ -555,6 +566,25 @@ export class FrameKeeper<Frame> {
     this.pins.set(frame, applied)
   }
 
+  /**
+   * Register a frame whose native pin was already applied atomically during `captureFrame`,
+   * avoiding a separate `retain_frame` IPC round-trip.
+   */
+  adoptPinned(frame: Frame, pinned: boolean): void {
+    const held = this.counts.get(frame) ?? 0
+    this.counts.set(frame, held + 1)
+    if (held > 0) return
+    if (pinned) {
+      this.unpinned.delete(frame)
+      this.pins.set(frame, Promise.resolve(true))
+    } else {
+      this.failures++
+      this.unpinned.add(frame)
+      this.onFailure?.('retain', new Error('gone: captured frame could not be retained'))
+      this.pins.set(frame, Promise.resolve(false))
+    }
+  }
+
   release(frame: Frame): void {
     const held = this.counts.get(frame)
     if (!held) return
@@ -563,6 +593,29 @@ export class FrameKeeper<Frame> {
       return
     }
     this.counts.delete(frame)
+    this.enqueueRelease(frame)
+  }
+
+  /**
+   * Decrement the reference count for `frame`, deferring the native unpin so the caller can
+   * piggyback it onto the next `captureFrame({ releasePrev })` IPC. Returns `frame` if its
+   * count reached zero and it needs a native release, or `null` otherwise.
+   */
+  releaseDeferred(frame: Frame): Frame | null {
+    const held = this.counts.get(frame)
+    if (!held) return null
+    if (held > 1) {
+      this.counts.set(frame, held - 1)
+      return null
+    }
+    this.counts.delete(frame)
+    this.pins.delete(frame)
+    if (this.unpinned.delete(frame)) return null
+    return this.releaseFrame ? frame : null
+  }
+
+  /** Flush a previously deferred native release through the serialized release chain. */
+  flushRelease(frame: Frame): void {
     this.enqueueRelease(frame)
   }
 
@@ -802,6 +855,7 @@ export class AutoScanner<Frame = unknown> {
   private emit(event: AutoScanEvent, frame?: Frame): void {
     this.deps.onEvent?.(event)
     try {
+      if (this.deps.diagnosticsEnabled?.() === false) return
       this.deps.onDiagnostic?.(event, frame, this.stats(), {
         intervalMs: this.interval,
         holdMs: Math.max(0, this.requestsHeldUntil - this.now()),

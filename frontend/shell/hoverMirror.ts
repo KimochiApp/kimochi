@@ -64,10 +64,19 @@ function collect(rules: CSSRuleList, conditions: string[], parentSelector: strin
   }
 }
 
-/** Rebuilds the mirror sheet from the stylesheets currently in the document. */
+// Cache by sheet identity. A replacement or removal (including hot reload) still
+// updates the cascade, while a lazy import only walks the newly loaded rules.
+const mirroredRules = new WeakMap<CSSStyleSheet, string>()
 export function refreshHoverMirror(): void {
+  let style = document.getElementById(MIRROR_ID) as HTMLStyleElement | null
   const mirrored: string[] = []
   for (const sheet of Array.from(document.styleSheets)) {
+    if (style && sheet.ownerNode === style) continue
+    const cached = mirroredRules.get(sheet)
+    if (cached !== undefined) {
+      mirrored.push(cached)
+      continue
+    }
     let rules: CSSRuleList | null = null
     try {
       rules = sheet.cssRules
@@ -75,10 +84,15 @@ export function refreshHoverMirror(): void {
       // A stylesheet we may not read (never expected here — every sheet is same-origin).
       continue
     }
-    if (rules) collect(rules, [], null, mirrored)
+    if (rules?.length) {
+      const chunk: string[] = []
+      collect(rules, [], null, chunk)
+      const css = chunk.join('\n')
+      mirroredRules.set(sheet, css)
+      mirrored.push(css)
+    }
   }
 
-  let style = document.getElementById(MIRROR_ID) as HTMLStyleElement | null
   if (!style) {
     style = document.createElement('style')
     style.id = MIRROR_ID
@@ -87,7 +101,8 @@ export function refreshHoverMirror(): void {
     // Keep it last so it still wins after a late-injected stylesheet.
     document.head.append(style)
   }
-  style.textContent = mirrored.join('\n')
+  const css = mirrored.join('\n')
+  if (style.textContent !== css) style.textContent = css
 }
 
 /** Installs the mirror and keeps it in sync as stylesheets are added. Call once per window. */
@@ -110,10 +125,10 @@ export function installHoverMirror(): () => void {
   const observer = new MutationObserver((records) => {
     for (const record of records) {
       for (const node of Array.from(record.addedNodes)) {
-        if (node instanceof HTMLStyleElement && node.id !== MIRROR_ID) return schedule()
+        if (node instanceof HTMLStyleElement && node.id !== MIRROR_ID) schedule()
         if (node instanceof HTMLLinkElement && node.rel === 'stylesheet') {
           node.addEventListener('load', schedule, { once: true })
-          return schedule()
+          schedule()
         }
       }
     }

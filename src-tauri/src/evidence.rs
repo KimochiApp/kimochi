@@ -1,15 +1,21 @@
 //! Whole-line diagnostic writes and rotation share one lock across recording threads.
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-static WRITER: Mutex<()> = Mutex::new(());
+// Keep the descriptor open, but publish each complete line immediately. Startup
+// probes, bug reports and crash recovery all read the file without a flush handshake.
+static WRITER: Mutex<Option<(PathBuf, std::fs::File)>> = Mutex::new(None);
 
 pub fn append(path: &Path, value: &serde_json::Value, max_bytes: u64) -> std::io::Result<()> {
     let mut line = serde_json::to_vec(value)?;
     line.push(b'\n');
-    let _guard = WRITER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if path.metadata().is_ok_and(|metadata| metadata.len() > max_bytes) {
+    let mut writer = WRITER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let metadata = path.metadata().ok();
+    if metadata.as_ref().is_none_or(|m| m.len() > max_bytes) || writer.as_ref().is_some_and(|(p, _)| p != path) {
+        *writer = None;
+    }
+    if metadata.is_some_and(|m| m.len() > max_bytes) {
         let previous = path.with_file_name("evidence.1.jsonl");
         // Windows rename does not replace an existing destination.
         match std::fs::remove_file(&previous) {
@@ -19,7 +25,15 @@ pub fn append(path: &Path, value: &serde_json::Value, max_bytes: u64) -> std::io
         }
         std::fs::rename(path, previous)?;
     }
-    std::fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(&line)
+    if writer.is_none() {
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+        *writer = Some((path.to_owned(), file));
+    }
+    let result = writer.as_mut().unwrap().1.write_all(&line);
+    if result.is_err() {
+        *writer = None;
+    }
+    result
 }
 
 #[cfg(test)]

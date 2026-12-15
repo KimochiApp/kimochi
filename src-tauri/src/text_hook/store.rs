@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! <app local data>/texthook/
-//!   luna-12.1.3.8/         the verified files; the directory's existence is the commit
+//!   luna-12.1.4.9/         the verified files; the directory's existence is the commit
 //!   .staging-luna-…        while downloading; removed when found at the next attempt
 //!   games.json             the thread chosen for each game (`super::Memory`)
 //! ```

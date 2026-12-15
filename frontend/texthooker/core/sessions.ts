@@ -1,5 +1,5 @@
 import { writeTextFile } from './files'
-import { inProfile, writesPaused } from './profile'
+import { inProfile, writesPaused, type BootFileRead } from './profile'
 import { invoke } from '@tauri-apps/api/core'
 import { BaseDirectory, exists, mkdir, readTextFile, remove, rename } from '@tauri-apps/plugin-fs'
 import {
@@ -150,13 +150,30 @@ export async function migrateIfNeeded(): Promise<void> {
   await persistNow()
 }
 
-export async function loadSessions(): Promise<SessionsManifest> {
-  if (!(await exists(inProfile(MANIFEST_FILE), { baseDir: DIR }))) {
-    // Defensive — migrateIfNeeded should have already run.
+export async function loadSessions(preloaded?: BootFileRead): Promise<SessionsManifest> {
+  let raw: string | null = null
+  if (preloaded?.status === 'ok') {
+    raw = preloaded.text
+  } else if (preloaded?.status === 'missing') {
+    raw = null
+  } else {
+    try {
+      raw = await readTextFile(inProfile(MANIFEST_FILE), { baseDir: DIR })
+    } catch (error) {
+      if (await exists(inProfile(MANIFEST_FILE), { baseDir: DIR })) throw error
+      raw = null
+    }
+  }
+  if (raw === null) {
+    // First launch (or missing manifest): run migration, which populates `manifest` and writes it.
     await migrateIfNeeded()
+    if (manifest) {
+      emit()
+      return cloneManifest(manifest)
+    }
+    raw = await readTextFile(inProfile(MANIFEST_FILE), { baseDir: DIR })
   }
   try {
-    const raw = await readTextFile(inProfile(MANIFEST_FILE), { baseDir: DIR })
     const parsed = JSON.parse(raw) as SessionsManifest
     if (
       parsed &&
@@ -438,8 +455,14 @@ async function readSessionLines(
   sid: string
 ): Promise<{ lines: Line[]; deleted: { uid: string; at: number }[] } | null> {
   const path = sessionLinesPath(sid)
-  if (!(await exists(path, { baseDir: DIR }))) return null
-  const parsed = JSON.parse(await readTextFile(path, { baseDir: DIR })) as {
+  let raw: string
+  try {
+    raw = await readTextFile(path, { baseDir: DIR })
+  } catch (error) {
+    if (await exists(path, { baseDir: DIR })) throw error
+    return null
+  }
+  const parsed = JSON.parse(raw) as {
     lines?: Line[]
     deleted?: { uid: string; at: number }[]
   }

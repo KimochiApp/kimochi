@@ -13,7 +13,7 @@
  * @param {{timeoutMs: number, timeoutMessage: string, retryMs?: number}} options
  * @returns {Promise<void>}
  */
-export function waitForYomitanBackend(chromeApi, { timeoutMs, timeoutMessage, retryMs = 250 }) {
+export function waitForYomitanBackend(chromeApi, { timeoutMs, timeoutMessage, retryMs = 75 }) {
   return new Promise((resolve, reject) => {
     let done = false
     let retry = null

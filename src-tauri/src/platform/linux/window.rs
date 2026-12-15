@@ -146,6 +146,9 @@ pub fn set_input_regions(w: &tauri::WebviewWindow, regions: Option<&[Rect]>) -> 
         return Ok(false);
     }
     x11::set_input_shape(xid(w)?, regions)?;
+    // And the same shape to GTK, so GDK's copy, which it hit-tests the server's events against,
+    // matches the server's (#392). Both set the same shape, so whichever lands last is right.
+    super::layer::widget_input_shape(w, regions, false)?;
     Ok(true)
 }
 
@@ -165,6 +168,88 @@ pub fn inspect(w: &tauri::WebviewWindow) -> Result<Value, String> {
         }
     }
     Ok(value)
+}
+
+/// What the X server makes of one of our pop-up windows and the pointer, for the diagnostics log
+/// (#392: a pop-up that took neither the wheel nor a selection under Cinnamon, with a game under
+/// Wine). `region` is the part of the window that should take the pointer, in desktop units.
+/// `Null` where there is nothing to read: Wayland, Gamescope (which places our windows itself),
+/// or no X server.
+///
+/// Read together with the pop-up's own `popup-host-input` records: a press here with none there
+/// went somewhere else, and this says where (`underPointer`), whether the input shape had the
+/// card (`shapeCoverage`), and whether another client had the pointer grabbed (`grab`).
+pub fn input_evidence(w: &tauri::WebviewWindow, region: Option<Rect>) -> Value {
+    if session().backend != Backend::X11 || super::gamescope::active() {
+        return Value::Null;
+    }
+    let Ok(window) = xid(w) else { return Value::Null };
+    let scale = x11::scale();
+    let shape = x11::input_shape_edges(window);
+    let frame = x11::toplevel_of(window);
+    let coverage = match (region, bounds(w), &shape) {
+        (Some(r), Ok(b), Some(shape)) => {
+            let edge = |v: f64, origin: f64| ((v - origin) * scale).round() as i32;
+            let target = [edge(r.x, b.x), edge(r.y, b.y), edge(r.x + r.width, b.x), edge(r.y + r.height, b.y)];
+            Some((super::rules::shape_coverage(shape, target), target))
+        }
+        _ => None,
+    };
+    let own = crate::flatpak::own_pid();
+    let under = x11::toplevel_under_pointer();
+    let under_pointer = match under {
+        None => "none",
+        Some(top) if Some(top) == frame || top == window => "this-window",
+        Some(top) => match x11::client_of_toplevel(top) {
+            Some((_, Some(pid))) if pid == own => "kimochi",
+            Some((_, Some(pid)))
+                if kimochi_capture::x11::process_name(pid).is_some_and(|n| super::rules::wine_process(&n)) =>
+            {
+                "wine"
+            }
+            Some((_, Some(_))) => "other-app",
+            _ => "unmanaged",
+        },
+    };
+    let active = x11::active_window_and_pid();
+    let active_value = active.map(|(window, pid)| {
+        let described = x11::describe(window);
+        json!({
+            "wine": pid
+                .and_then(kimochi_capture::x11::process_name)
+                .is_some_and(|n| super::rules::wine_process(&n)),
+            "fullscreen": described["wm_state"]
+                .as_array()
+                .is_some_and(|s| s.iter().any(|v| v == "_NET_WM_STATE_FULLSCREEN")),
+            "kimochi": pid == Some(own),
+            "paused": pid.is_some_and(crate::game_pause::app::holds_pid),
+            "stack": x11::stacking_position(window),
+        })
+    });
+    // At most a few rectangles are expected; a long list is the finding itself.
+    let shape_value =
+        shape.as_ref().map(|s| json!({ "count": s.len(), "rects": s.iter().take(8).collect::<Vec<_>>() }));
+    json!({
+        "session": "x11",
+        "wm": x11::window_manager_name(),
+        "scale": scale,
+        "window": x11::describe(window),
+        "stack": x11::stacking_position(window),
+        "shape": shape_value,
+        "target": coverage.map(|(_, t)| t),
+        "shapeCoverage": coverage.map(|(c, _)| (c * 1000.).round() / 1000.),
+        "underPointer": under_pointer,
+        "active": active_value,
+    })
+}
+
+/// [`input_evidence`] once a press over the pop-up was let go, with whether another client holds
+/// the pointer grabbed (`x11::probe_pointer_grab`). `Null` where `input_evidence` is.
+pub fn pointer_grab() -> Value {
+    if session().backend != Backend::X11 || super::gamescope::active() {
+        return Value::Null;
+    }
+    x11::probe_pointer_grab().map_or(Value::Null, Value::from)
 }
 
 /// Show and raise without focusing. tao's `show` is `gtk_widget_show_all` (a map, never

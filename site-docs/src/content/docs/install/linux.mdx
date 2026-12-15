@@ -86,8 +86,11 @@ differences:
 - **Steam**: **Add to Steam** adds an entry that starts the Flatpak, and on a Steam Deck it runs in
   Gaming Mode as the AppImage does. An entry you made earlier for the AppImage keeps starting the
   AppImage.
-- **Updates**: Kimochi tells you when a new version is out but doesn't install it. Download the new
-  `.flatpak` and install it the same way.
+- **Updates**: Kimochi updates itself, as the other builds do: it tells you when a new version is
+  out, and **Download** then **Restart to update** install the new Flatpak and reopen Kimochi.
+  `flatpak update`, GNOME Software and Discover don't offer Kimochi's updates, because the
+  `.flatpak` isn't installed from a Flatpak repository. Installing a newer `.flatpak` over it by
+  hand also works.
 - **Your data** lives in `~/.var/app/dev.kimochi.app/`, apart from the AppImage's and the .deb's.
   To bring it over, quit Kimochi and copy `~/.local/share/dev.kimochi.app` to
   `~/.var/app/dev.kimochi.app/data/`.
@@ -187,8 +190,8 @@ Heroic) straight from the game, with no Wine-prefix setup. See
 
 ## Updating
 
-Kimochi updates itself when a new version comes out. The Flatpak only tells you: install the new
-`.flatpak` over it.
+Kimochi updates itself when a new version comes out, the Flatpak included (from inside Kimochi,
+not through `flatpak update` or a software centre; see [The Flatpak](#the-flatpak)).
 
 ## Uninstalling
 

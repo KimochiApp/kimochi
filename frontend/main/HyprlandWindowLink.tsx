@@ -14,13 +14,13 @@ interface Status {
   linked: boolean
 }
 
-/** A portal has no window identity. Equal-sized candidates need an explicit choice (Hyprland and KDE Plasma). */
+/** A portal has no window identity. Equal-sized candidates need an explicit choice (Hyprland, Niri and KDE Plasma). */
 export function HyprlandWindowLink({ sourceId }: { sourceId?: string }): React.JSX.Element | null {
   const caps = useCapabilities()
   const eligible =
     window.__KIMOCHI_PLATFORM__?.os === 'linux' &&
     caps.session?.backend === 'wayland' &&
-    ['Hyprland', 'KDE'].includes(caps.session.compositor ?? '') &&
+    ['Hyprland', 'KDE', 'niri'].includes(caps.session.compositor ?? '') &&
     caps.overlay.passive &&
     Boolean(sourceId?.startsWith('portal:window:'))
   const [open, setOpen] = useState(false)
@@ -48,6 +48,9 @@ export function HyprlandWindowLink({ sourceId }: { sourceId?: string }): React.J
           windowAddress: null
         })
         if (!alive) return
+        // Older Niri cannot place tiled windows. Keep capture usable without
+        // opening an empty linking dialog on every selection.
+        if (!explicit && caps.session?.compositor === 'niri' && windows.length === 0) return
         setCandidates(windows)
         setSelected(windows.length === 1 ? windows[0].address : '')
         setError(null)
@@ -68,7 +71,7 @@ export function HyprlandWindowLink({ sourceId }: { sourceId?: string }): React.J
       alive = false
       window.removeEventListener('kimochi-link-window', request)
     }
-  }, [eligible, sourceId])
+  }, [eligible, sourceId, caps.session?.compositor])
 
   if (!eligible) return null
   const link = async (): Promise<void> => {

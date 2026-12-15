@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// The folder in a profile.
 pub const DIR: &str = "reading-history";
@@ -142,14 +142,98 @@ pub struct HistoryLine {
     pub skipped: bool,
 }
 
+// A byte per common code point keeps the inner loop to a single lookup.
+// 0 excludes it, 1 counts it, 2 asks the original Unicode regex.
+const fn category(cp: u32) -> u8 {
+    if cp < 128 {
+        return (cp as u8).is_ascii_alphanumeric() as u8;
+    }
+    // Fast paths for Japanese/CJK text (verified against `[\p{P}\p{S}\p{Z}\p{Cc}]` across all
+    // Unicode scalar values in unit tests): CJK ideographs, Hiragana/Katakana letters, fullwidth
+    // alphanumerics, and halfwidth Katakana.
+    if matches!(
+        cp,
+        0x3005
+            | 0x3007
+            | 0x3041..=0x3096
+            | 0x3099..=0x309A
+            | 0x309D..=0x309F
+            | 0x30A1..=0x30FA
+            | 0x30FC..=0x30FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xFF10..=0xFF19
+            | 0xFF21..=0xFF3A
+            | 0xFF41..=0xFF5A
+            | 0xFF66..=0xFF9F
+    ) {
+        return 1;
+    }
+    // Common CJK/Japanese punctuation, whitespace and symbols.
+    if matches!(
+        cp,
+        0x2000..=0x200A
+            | 0x2010..=0x2027
+            | 0x2030..=0x205E
+            | 0x25A0..=0x25FF
+            | 0x2669..=0x266F
+            | 0x3000..=0x3004
+            | 0x3008..=0x301F
+            | 0x3030
+            | 0x30FB
+            | 0xFF01..=0xFF0F
+            | 0xFF1A..=0xFF20
+            | 0xFF3B..=0xFF40
+            | 0xFF5B..=0xFF65
+    ) {
+        return 0;
+    }
+    2
+}
+
+static CATEGORIES: [u8; 65536] = {
+    let mut table = [0; 65536];
+    let mut i = 0;
+    while i < table.len() {
+        table[i] = category(i as u32);
+        i += 1;
+    }
+    table
+};
+
+#[cold]
+fn is_read_char_slow(c: char) -> bool {
+    static NOT_READ: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"[\p{P}\p{S}\p{Z}\p{Cc}]").expect("a valid pattern"));
+    let mut buf = [0u8; 4];
+    !NOT_READ.is_match(c.encode_utf8(&mut buf))
+}
+
 /// Characters read, the way the Japanese reading trackers count them (GameSentenceMiner,
 /// exSTATic, Rubi): every character but punctuation, symbols, spaces and line breaks, by code
 /// point. The same rule as `countChars` (frontend/texthooker/core/charCount.ts), which the Log's
 /// footer counts with. `text` itself is kept, so a different count can always be re-run.
 pub fn count_chars(text: &str) -> usize {
-    static NOT_READ: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"[\p{P}\p{S}\p{Z}\p{Cc}]").expect("a valid pattern"));
-    NOT_READ.replace_all(text, "").chars().count()
+    let mut count = 0;
+    let mut bytes = text.as_bytes();
+    while let Some(&lead) = bytes.first() {
+        // The input is valid UTF-8. Decode just the common one- and three-byte
+        // cases here, keeping the regex as the authority for everything else.
+        if lead.is_ascii() {
+            count += CATEGORIES[lead as usize] as usize;
+            bytes = &bytes[1..];
+        } else if (0xe0..=0xef).contains(&lead) {
+            let cp = ((lead as u16 & 15) << 12) | ((bytes[1] as u16 & 63) << 6) | (bytes[2] as u16 & 63);
+            let n = CATEGORIES[cp as usize];
+            count += if n == 2 { is_read_char_slow(char::from_u32(cp.into()).unwrap()) as usize } else { n as usize };
+            bytes = &bytes[3..];
+        } else {
+            let c = text[text.len() - bytes.len()..].chars().next().unwrap();
+            count += is_read_char_slow(c) as usize;
+            bytes = &bytes[c.len_utf8()..];
+        }
+    }
+    count
 }
 
 fn now_ms() -> u64 {
@@ -261,7 +345,7 @@ type Stamp = (std::time::SystemTime, u64);
 
 /// Parsed files by modification time and size: a quiet Sync cycle or a second export reads
 /// nothing again.
-type Parsed = HashMap<PathBuf, (Stamp, Vec<Event>)>;
+type Parsed = HashMap<PathBuf, (Stamp, Arc<Vec<Event>>)>;
 static CACHE: Mutex<Option<Parsed>> = Mutex::new(None);
 
 fn stamp(path: &Path) -> Option<Stamp> {
@@ -271,17 +355,24 @@ fn stamp(path: &Path) -> Option<Stamp> {
 
 /// The events in one file: a `.jsonl` of this computer's, or another computer's chunk
 /// (`{"events": [...]}`). Anything that does not parse (a write cut short) is passed over.
-fn file_events(path: &Path) -> Vec<Event> {
-    let Some(at) = stamp(path) else { return Vec::new() };
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let cache = cache.get_or_insert_with(HashMap::new);
-    if let Some((seen, events)) = cache.get(path) {
-        if *seen == at {
-            return events.clone();
+fn file_events(path: &Path) -> Arc<Vec<Event>> {
+    let Some(at) = stamp(path) else {
+        if let Some(cache) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            cache.remove(path);
+        }
+        return Arc::new(Vec::new());
+    };
+    {
+        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((seen, events)) = cache.as_ref().and_then(|c| c.get(path)) {
+            if *seen == at {
+                return Arc::clone(events);
+            }
         }
     }
+    // Disk I/O and JSON parsing happen outside the global cache mutex.
     let events: Vec<Event> = if path.extension().is_some_and(|e| e == "jsonl") {
-        let Ok(file) = std::fs::File::open(path) else { return Vec::new() };
+        let Ok(file) = std::fs::File::open(path) else { return Arc::new(Vec::new()) };
         std::io::BufReader::new(file)
             .lines()
             .map_while(Result::ok)
@@ -290,7 +381,9 @@ fn file_events(path: &Path) -> Vec<Event> {
     } else {
         chunk_events(&crate::profile::read_json(path).unwrap_or(Value::Null))
     };
-    cache.insert(path.to_path_buf(), (at, events.clone()));
+    let events = Arc::new(events);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.get_or_insert_with(HashMap::new).insert(path.to_path_buf(), (at, Arc::clone(&events)));
     events
 }
 
@@ -329,12 +422,21 @@ fn device_chunks(dir: &Path) -> Vec<(String, PathBuf)> {
 /// Every event in `dir`'s history, this computer's and the other computers' it has from Sync,
 /// in the order they were made (`at`; events made at the same moment keep their file order).
 pub fn events(dir: &Path) -> Vec<Event> {
-    let mut out = Vec::new();
+    let mut parts: Vec<Arc<Vec<Event>>> = Vec::new();
+    let mut total = 0usize;
     for path in files(dir) {
-        out.extend(file_events(&path));
+        let evs = file_events(&path);
+        total += evs.len();
+        parts.push(evs);
     }
     for (_, path) in device_chunks(dir) {
-        out.extend(file_events(&path));
+        let evs = file_events(&path);
+        total += evs.len();
+        parts.push(evs);
+    }
+    let mut out = Vec::with_capacity(total);
+    for evs in parts {
+        out.extend(evs.iter().cloned());
     }
     out.sort_by_key(|event| event.at);
     out
@@ -355,6 +457,24 @@ const CHUNK_EVENTS: usize = 50;
 /// Well under the server's 256 KB per record.
 const CHUNK_BYTES: usize = 192 * 1024;
 
+struct ByteCounter(usize);
+
+impl Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn json_byte_len(value: &Value) -> usize {
+    let mut counter = ByteCounter(0);
+    let _ = serde_json::to_writer(&mut counter, value);
+    counter.0
+}
+
 fn hour_key(at: u64) -> String {
     let date =
         time::OffsetDateTime::from_unix_timestamp((at / 1000) as i64).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
@@ -363,14 +483,12 @@ fn hour_key(at: u64) -> String {
 
 /// One file's events as chunks: `(chunk name, events)`.
 fn chunks(prefix: &str, events: &[Event]) -> Vec<(String, Vec<Value>)> {
-    let mut hours: BTreeMap<String, Vec<Vec<Value>>> = BTreeMap::new();
-    let mut sizes: HashMap<String, usize> = HashMap::new();
+    let mut hours: BTreeMap<u64, (Vec<Vec<Value>>, usize)> = BTreeMap::new();
     for event in events {
         let Ok(value) = serde_json::to_value(event) else { continue };
-        let size = value.to_string().len();
-        let hour = hour_key(event.at);
-        let pieces = hours.entry(hour.clone()).or_default();
-        let used = sizes.entry(hour).or_insert(0);
+        let size = json_byte_len(&value);
+        let hour_idx = event.at / 3_600_000;
+        let (pieces, used) = hours.entry(hour_idx).or_default();
         let full = pieces.last().is_none_or(|last| last.len() >= CHUNK_EVENTS || *used + size > CHUNK_BYTES);
         if full {
             pieces.push(Vec::new());
@@ -381,7 +499,8 @@ fn chunks(prefix: &str, events: &[Event]) -> Vec<(String, Vec<Value>)> {
     }
     hours
         .into_iter()
-        .flat_map(|(hour, pieces)| {
+        .flat_map(|(hour_idx, (pieces, _))| {
+            let hour = hour_key(hour_idx.saturating_mul(3_600_000));
             pieces
                 .into_iter()
                 .enumerate()
@@ -391,25 +510,47 @@ fn chunks(prefix: &str, events: &[Event]) -> Vec<(String, Vec<Value>)> {
         .collect()
 }
 
-/// The history as Sync records, `(id, data)`: this computer's events in chunks under
-/// `device_id`, and the other computers' chunks as they were received.
-pub fn sync_records(dir: &Path, device_id: &str) -> Vec<(String, Value)> {
+/// Keep the expensive part of a sync scan with the profile's ScanCache. The device
+/// prefix is added on each scan, so a new device id never inherits the old id.
+type Chunk = (String, String, Arc<Value>);
+#[derive(Default)]
+pub struct ChunkCache(HashMap<PathBuf, (Stamp, Vec<Chunk>)>);
+
+pub fn sync_records(dir: &Path, device_id: &str, cache: &mut ChunkCache) -> Vec<Chunk> {
+    let mut previous = std::mem::take(&mut cache.0);
     let mut out = Vec::new();
-    if crate::sync_core::safe_segment(device_id) {
-        for path in files(dir) {
+    let local = files(dir).into_iter().filter(|_| crate::sync_core::safe_segment(device_id)).map(|p| (None, p));
+    let remote = device_chunks(dir)
+        .into_iter()
+        .filter(|(id, _)| id.split('/').next() != Some(device_id))
+        .map(|(id, p)| (Some(id), p));
+    for (remote_id, path) in local.chain(remote) {
+        let Some(at) = stamp(&path) else { continue };
+        let records = if let Some((_, records)) = previous.remove(&path).filter(|(seen, _)| *seen == at) {
+            records
+        } else if let Some(id) = &remote_id {
+            let Some(data) = crate::profile::read_json(&path) else { continue };
+            vec![(id.clone(), crate::sync_core::hash(&data), Arc::new(data))]
+        } else {
             let prefix = if path.ends_with(BACKFILL_FILE) { "b" } else { "" };
-            for (name, events) in chunks(prefix, &file_events(&path)) {
-                out.push((format!("{device_id}/{name}"), json!({ "events": events })));
+            let events = file_events(&path);
+            if events.is_empty() {
+                continue;
             }
+            chunks(prefix, &events)
+                .into_iter()
+                .map(|(name, events)| {
+                    let mut data = json!({});
+                    data["events"] = Value::Array(events);
+                    (name, crate::sync_core::hash(&data), Arc::new(data))
+                })
+                .collect()
+        };
+        for (name, digest, data) in &records {
+            let id = if remote_id.is_some() { name.clone() } else { format!("{device_id}/{name}") };
+            out.push((id, digest.clone(), Arc::clone(data)));
         }
-    }
-    for (id, path) in device_chunks(dir) {
-        if id.split('/').next() == Some(device_id) {
-            continue;
-        }
-        if let Some(chunk) = crate::profile::read_json(&path) {
-            out.push((id, chunk));
-        }
+        cache.0.insert(path, (at, records));
     }
     out
 }
@@ -448,16 +589,38 @@ fn session_names(dir: &Path) -> HashMap<String, String> {
 /// The events folded into the lines read, oldest first. Later events about a line win, except
 /// that it keeps the time it was first read.
 pub fn fold(events: Vec<Event>, names: &HashMap<String, String>) -> Vec<HistoryLine> {
-    let mut order: Vec<String> = Vec::new();
-    let mut lines: HashMap<String, HistoryLine> = HashMap::new();
-    for event in events {
+    // Index only UIDs. Slots keep the first insertion order for equal timestamps,
+    // including a UID that was removed and then added again.
+    let mut indices = HashMap::<&str, usize>::with_capacity(events.len());
+    let mut winners: Vec<Option<(usize, u64)>> = Vec::with_capacity(events.len());
+    for (i, event) in events.iter().enumerate() {
         if event.op == "delete" {
-            lines.remove(&event.uid);
+            if let Some(&slot) = indices.get(event.uid.as_str()) {
+                winners[slot] = None;
+            }
             continue;
         }
-        let (Some(text), Some(ts)) = (event.text, event.ts) else { continue };
-        let line = HistoryLine {
-            uid: event.uid.clone(),
+        let (Some(_), Some(mut ts)) = (&event.text, event.ts) else { continue };
+        let slot = *indices.entry(&event.uid).or_insert_with(|| {
+            winners.push(None);
+            winners.len() - 1
+        });
+        if let Some((old, first)) = winners[slot] {
+            if event.backfilled && !events[old].backfilled {
+                continue;
+            }
+            ts = ts.min(first);
+        }
+        winners[slot] = Some((i, ts));
+    }
+    drop(indices);
+    let mut events = events;
+    let mut out = Vec::with_capacity(winners.iter().flatten().count());
+    for (i, ts) in winners.into_iter().flatten() {
+        let event = std::mem::take(&mut events[i]);
+        let text = event.text.expect("winning event has text");
+        let mut line = HistoryLine {
+            uid: event.uid,
             ts,
             tz: event.tz.unwrap_or(0),
             chars: count_chars(&text),
@@ -465,7 +628,7 @@ pub fn fold(events: Vec<Event>, names: &HashMap<String, String>) -> Vec<HistoryL
             original_text: event.original_text,
             via: event.via.unwrap_or_default(),
             engine: event.engine,
-            session: event.session.clone().unwrap_or_default(),
+            session: event.session.unwrap_or_default(),
             session_name: event.session_name.unwrap_or_default(),
             source: event.source,
             language: event.language,
@@ -473,42 +636,73 @@ pub fn fold(events: Vec<Event>, names: &HashMap<String, String>) -> Vec<HistoryL
             read_ms: 0,
             skipped: false,
         };
-        match lines.get_mut(&event.uid) {
-            Some(existing) => {
-                let first_read = existing.ts.min(line.ts);
-                let backfilled = existing.backfilled && line.backfilled;
-                // A live record knows more than the backfill's copy (its source and language).
-                if event.backfilled && !existing.backfilled {
-                    continue;
-                }
-                *existing = HistoryLine { ts: first_read, backfilled, ..line };
-            }
-            None => {
-                order.push(event.uid.clone());
-                lines.insert(event.uid, line);
-            }
-        }
-    }
-    let mut out: Vec<HistoryLine> = order.into_iter().filter_map(|uid| lines.remove(&uid)).collect();
-    for line in &mut out {
         if let Some(name) = names.get(&line.session) {
             line.session_name = name.clone();
         }
         if line.session_name.is_empty() {
             line.session_name = "Untitled".into();
         }
+        out.push(line);
     }
     out.sort_by_key(|line| line.ts);
     out
 }
 
-/// The lines read in profile folder `dir`, oldest first.
-pub fn lines(dir: &Path) -> Vec<HistoryLine> {
-    {
+type HistoryStamp = Vec<(PathBuf, u64, Option<std::time::SystemTime>)>;
+
+fn history_stamp(dir: &Path) -> HistoryStamp {
+    let mut paths = files(dir);
+    paths.extend(device_chunks(dir).into_iter().map(|(_, path)| path));
+    paths.push(dir.join("sessions.json"));
+    paths
+        .into_iter()
+        .map(|path| {
+            let meta = std::fs::metadata(&path).ok();
+            let (len, modified) = meta.map_or((0, None), |m| (m.len(), m.modified().ok()));
+            (path, len, modified)
+        })
+        .collect()
+}
+
+struct Folded {
+    stamp: HistoryStamp,
+    rules: Option<(u64, bool)>,
+    lines: Arc<Vec<HistoryLine>>,
+}
+static FOLDED: Mutex<Option<Folded>> = Mutex::new(None);
+
+/// Summary ignores credits. Stats and export share the same fold, replacing
+/// just the credits if the rules change. Paths in the stamp include the profile.
+fn lines_cached(dir: &Path, rules: Option<(u64, bool)>) -> Arc<Vec<HistoryLine>> {
+    if !dir.join(DIR).join(BACKFILL_FILE).exists() {
         let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _ = ensure_backfilled_locked(dir);
     }
-    fold(events(dir), &session_names(dir))
+    let before = history_stamp(dir);
+    let cached = FOLDED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|entry| entry.stamp == before)
+        .map(|entry| (entry.rules, Arc::clone(&entry.lines)));
+    let mut lines = match cached {
+        Some((old, lines)) if rules.is_none() || rules == old => return lines,
+        Some((_, lines)) => (*lines).clone(),
+        None => fold(events(dir), &session_names(dir)),
+    };
+    if let Some((ceiling, skip)) = rules {
+        with_read_time(&mut lines, ceiling, skip);
+    }
+    let lines = Arc::new(lines);
+    // An append during the fold must invalidate this result on the next read.
+    *FOLDED.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(Folded { stamp: before, rules, lines: Arc::clone(&lines) });
+    lines
+}
+
+/// Folded history for summary queries, independent of reading-time rules.
+pub fn lines(dir: &Path) -> Arc<Vec<HistoryLine>> {
+    lines_cached(dir, None)
 }
 
 /// Copy the Log's lines into the history once, for installs from before it existed: every
@@ -721,10 +915,12 @@ const SKIP_MIN_RUN: usize = 3;
 /// A reading day starts at this local hour.
 pub const DAY_START_HOUR: i64 = 4;
 
-/// A session's pace: characters a second of its recent measured lines.
+/// A session's pace: characters a second of its recent measured lines, kept in a sorted sliding
+/// window so `cap_ms` reads the 25th percentile in O(1) without allocating or re-sorting.
 #[derive(Default)]
 struct Pace {
     samples: std::collections::VecDeque<f64>,
+    sorted: Vec<f64>,
 }
 
 impl Pace {
@@ -732,20 +928,24 @@ impl Pace {
         if chars < PACE_MIN_CHARS || !(PACE_MIN_GAP_MS..=PACE_MAX_GAP_MS).contains(&gap_ms) {
             return;
         }
-        self.samples.push_back(chars as f64 / (gap_ms as f64 / 1000.0));
-        if self.samples.len() > PACE_WINDOW {
-            self.samples.pop_front();
+        if self.samples.len() == PACE_WINDOW {
+            if let Some(old) = self.samples.pop_front() {
+                let pos = self.sorted.binary_search_by(|x| x.total_cmp(&old)).expect("sample in pace window");
+                self.sorted.remove(pos);
+            }
         }
+        let rate = chars as f64 / (gap_ms as f64 / 1000.0);
+        self.samples.push_back(rate);
+        let pos = self.sorted.partition_point(|x| x.total_cmp(&rate).is_lt());
+        self.sorted.insert(pos, rate);
     }
 
     fn cap_ms(&self, chars: usize, ceiling_ms: u64) -> f64 {
         if chars == 0 {
             return 0.0;
         }
-        let expected = if self.samples.len() >= PACE_MIN_SAMPLES {
-            let mut sorted: Vec<f64> = self.samples.iter().copied().collect();
-            sorted.sort_by(f64::total_cmp);
-            let pace = sorted[(PACE_PERCENTILE * (sorted.len() - 1) as f64).floor() as usize];
+        let expected = if self.sorted.len() >= PACE_MIN_SAMPLES {
+            let pace = self.sorted[(PACE_PERCENTILE * (self.sorted.len() - 1) as f64).floor() as usize];
             CAP_FACTOR * (chars as f64 / pace) * 1000.0
         } else {
             chars as f64 * FALLBACK_MS_PER_CHAR
@@ -812,11 +1012,20 @@ pub fn with_read_time(lines: &mut [HistoryLine], ceiling_ms: u64, skip_fast: boo
     }
 }
 
+#[inline]
+fn reading_day_num(ms: u64, tz: i32, start_hour: i64) -> i64 {
+    (ms as i64 + i64::from(tz) * 60_000 - start_hour * 3_600_000).max(0) / 86_400_000
+}
+
+fn format_day_num(day_num: i64) -> String {
+    let date = time::OffsetDateTime::from_unix_timestamp(day_num * 86_400).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    format!("{:04}-{:02}-{:02}", date.year(), u8::from(date.month()), date.day())
+}
+
 /// The reading day of `ms` (epoch) read `tz` minutes east of UTC, `YYYY-MM-DD`: the local date
 /// [`DAY_START_HOUR`] hours earlier.
 pub fn reading_day(ms: u64, tz: i32, start_hour: i64) -> String {
-    let shifted = (ms as i64 + i64::from(tz) * 60_000 - start_hour * 3_600_000).max(0) as u64;
-    iso_local(shifted, 0)[..10].to_string()
+    format_day_num(reading_day_num(ms, tz, start_hour))
 }
 
 /// Epoch ms as exSTATic's `time`: epoch seconds with a fraction.
@@ -964,31 +1173,34 @@ fn zone(line: &HistoryLine, local_tz: i32) -> i32 {
 /// `lines` (credited by [`with_read_time`]) summed by reading day, session and local hour, oldest
 /// first; skipped lines count nothing. Also every session's name, `(id, name)`.
 pub fn buckets(lines: &[HistoryLine], day_start: i64, local_tz: i32) -> (Vec<Bucket>, Vec<(String, String)>) {
-    let mut sums: BTreeMap<(String, String, u8), Bucket> = BTreeMap::new();
-    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    let mut sums: BTreeMap<(i64, &str, u8), Bucket> = BTreeMap::new();
+    let mut names: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut last_day: Option<(i64, String)> = None;
     for line in lines {
-        names.insert(line.session.clone(), line.session_name.clone());
+        names.insert(line.session.as_str(), line.session_name.as_str());
         if line.skipped {
             continue;
         }
         let tz = zone(line, local_tz);
-        let day = reading_day(line.ts, tz, day_start);
+        let day_num = reading_day_num(line.ts, tz, day_start);
         let hour = (((line.ts as i64 + i64::from(tz) * 60_000).rem_euclid(86_400_000)) / 3_600_000) as u8;
-        let bucket = sums.entry((day.clone(), line.session.clone(), hour)).or_insert_with(|| Bucket {
-            day,
-            session: line.session.clone(),
-            hour,
-            chars: 0,
-            ms: 0,
-            lines: 0,
-            last: 0,
+        let bucket = sums.entry((day_num, line.session.as_str(), hour)).or_insert_with(|| {
+            let day = match &last_day {
+                Some((n, s)) if *n == day_num => s.clone(),
+                _ => {
+                    let s = format_day_num(day_num);
+                    last_day = Some((day_num, s.clone()));
+                    s
+                }
+            };
+            Bucket { day, session: line.session.clone(), hour, chars: 0, ms: 0, lines: 0, last: 0 }
         });
         bucket.chars += line.chars as u64;
         bucket.ms += line.read_ms;
         bucket.lines += 1;
         bucket.last = bucket.last.max(line.ts);
     }
-    (sums.into_values().collect(), names.into_iter().collect())
+    (sums.into_values().collect(), names.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
 }
 
 /// Whether `c` is a kanji (the Han script: the CJK ideograph blocks, 々 and 〇).
@@ -1013,15 +1225,28 @@ pub fn kanji(
     let wanted: Option<std::collections::HashSet<&str>> = sessions.map(|s| s.iter().map(String::as_str).collect());
     let mut counts: HashMap<char, u64> = HashMap::new();
     let mut before: std::collections::HashSet<char> = std::collections::HashSet::new();
+    let mut last_day: Option<(i64, String)> = None;
+    let need_day = since.is_some() || until.is_some();
     for line in lines {
         if line.skipped || wanted.as_ref().is_some_and(|w| !w.contains(line.session.as_str())) {
             continue;
         }
-        let day = reading_day(line.ts, zone(line, local_tz), day_start);
-        if until.is_some_and(|until| day.as_str() > until) {
-            continue;
-        }
-        let earlier = since.is_some_and(|since| day.as_str() < since);
+        let earlier = if need_day {
+            let day_num = reading_day_num(line.ts, zone(line, local_tz), day_start);
+            let day: &str = match &last_day {
+                Some((n, s)) if *n == day_num => s.as_str(),
+                _ => {
+                    last_day = Some((day_num, format_day_num(day_num)));
+                    last_day.as_ref().unwrap().1.as_str()
+                }
+            };
+            if until.is_some_and(|until| day > until) {
+                continue;
+            }
+            since.is_some_and(|since| day < since)
+        } else {
+            false
+        };
         for c in line.text.chars().filter(|&c| is_kanji(c)) {
             if earlier {
                 before.insert(c);
@@ -1041,46 +1266,8 @@ pub fn kanji(
     })
 }
 
-/// The last history read and credited, with what it was read from (each file's length and time)
-/// and the rules it was credited by, so the Stats tab's calls fold the files only when they change.
-struct Credited {
-    dir: PathBuf,
-    stamp: Vec<(PathBuf, u64, Option<std::time::SystemTime>)>,
-    rules: (u64, bool),
-    lines: std::sync::Arc<Vec<HistoryLine>>,
-}
-static CREDITED: Mutex<Option<Credited>> = Mutex::new(None);
-
-/// `dir`'s lines credited by the rules, from the cache while no file has changed.
-pub(crate) fn credited_lines(dir: &Path, ceiling_ms: u64, skip_fast: bool) -> std::sync::Arc<Vec<HistoryLine>> {
-    let stamp = |dir: &Path| -> Vec<(PathBuf, u64, Option<std::time::SystemTime>)> {
-        let mut paths = files(dir);
-        paths.extend(device_chunks(dir).into_iter().map(|(_, path)| path));
-        paths.push(dir.join(DIR).join(BACKFILL_FILE));
-        paths.push(dir.join("sessions.json"));
-        paths
-            .into_iter()
-            .map(|path| {
-                let meta = std::fs::metadata(&path).ok();
-                let (len, modified) = meta.map_or((0, None), |m| (m.len(), m.modified().ok()));
-                (path, len, modified)
-            })
-            .collect()
-    };
-    let before = stamp(dir);
-    let rules = (ceiling_ms, skip_fast);
-    if let Some(cached) = CREDITED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if cached.dir == dir && cached.rules == rules && cached.stamp == before {
-            return cached.lines.clone();
-        }
-    }
-    let mut read = lines(dir);
-    with_read_time(&mut read, ceiling_ms, skip_fast);
-    let read = std::sync::Arc::new(read);
-    // Stamped after reading (the backfill may have just been written), so the next call can reuse it.
-    *CREDITED.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(Credited { dir: dir.to_path_buf(), stamp: stamp(dir), rules, lines: read.clone() });
-    read
+pub(crate) fn credited_lines(dir: &Path, ceiling_ms: u64, skip_fast: bool) -> Arc<Vec<HistoryLine>> {
+    lines_cached(dir, Some((ceiling_ms, skip_fast)))
 }
 
 /// The Stats tab's settings (Settings → Log) and this computer's zone, minutes east of UTC.
@@ -1140,9 +1327,8 @@ pub struct Rules {
 }
 
 pub fn export(dir: &Path, format: Format, rules: Rules) -> Result<(usize, String), String> {
-    let mut lines = lines(dir);
     let ceiling_ms = rules.idle_sec.unwrap_or(DEFAULT_IDLE_SEC).clamp(10, 3600) * 1000;
-    with_read_time(&mut lines, ceiling_ms, rules.skip_fast.unwrap_or(true));
+    let lines = credited_lines(dir, ceiling_ms, rules.skip_fast.unwrap_or(true));
     let day_start = rules.day_start_hour.map_or(DAY_START_HOUR, |h| i64::from(h.min(12)));
     Ok((lines.len(), render(&lines, format, day_start)?))
 }
@@ -1330,6 +1516,81 @@ mod tests {
     }
 
     #[test]
+    fn folding_preserves_ties_and_resets_the_timestamp_after_deletion() {
+        let events = vec![
+            add("a", 1, "deleted"),
+            Event { backfilled: true, ..add("b", 3, "old") },
+            Event { op: "delete".into(), uid: "a".into(), ..Default::default() },
+            add("a", 3, "live"),
+            Event { backfilled: true, ..add("a", 2, "ignore this older backfill") },
+            Event { op: "edit".into(), ..add("b", 4, "new") },
+            Event { op: "entry".into(), uid: "b".into(), ts: Some(2), ..Default::default() },
+        ];
+        let result = fold(events, &HashMap::new());
+        assert_eq!(
+            result.iter().map(|l| (l.text.as_str(), l.ts, l.backfilled)).collect::<Vec<_>>(),
+            [("live", 3, false), ("new", 3, false)]
+        );
+    }
+
+    #[test]
+    fn pace_matches_sorting_after_old_samples_expire() {
+        let mut pace = Pace::default();
+        let mut samples = Vec::new();
+        for i in 0..3 * PACE_WINDOW {
+            let chars = 5 + i % 31;
+            pace.learn(chars, 10_000);
+            samples.push(chars as f64 / 10.0);
+            let mut recent = samples[samples.len().saturating_sub(PACE_WINDOW)..].to_vec();
+            recent.sort_by(f64::total_cmp);
+            assert_eq!(pace.sorted, recent);
+        }
+    }
+
+    #[test]
+    fn credits_follow_the_rules_and_new_lines_without_changing_earlier_results() {
+        let dir = temp("credits");
+        append(&dir, vec![add("a", 1, "一二三四五")]).unwrap();
+        let first = credited_lines(&dir, 10_000, false);
+        assert_eq!(first[0].read_ms, 10_000);
+        assert_eq!(credited_lines(&dir, 20_000, false)[0].read_ms, 15_000);
+        append(&dir, vec![add("b", 5_001, "六")]).unwrap();
+        let next = credited_lines(&dir, 20_000, false);
+        assert_eq!(next.len(), 2);
+        assert_eq!(next[0].read_ms, 5_000);
+        assert_eq!(first[0].read_ms, 10_000);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn character_fast_paths_match_unicode_categories() {
+        for c in (0..=0x10ffff).filter_map(char::from_u32) {
+            assert_eq!(count_chars(c.encode_utf8(&mut [0; 4])), usize::from(is_read_char_slow(c)), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn chunks_reuse_data_until_the_file_changes() {
+        let dir = temp("reuse");
+        let mut cache = ChunkCache::default();
+        append(&dir, vec![add("a", 1, "春")]).unwrap();
+        write_synced(&dir, "other/part", Some(&json!({"events":[]}))).unwrap();
+        let first = sync_records(&dir, "me", &mut cache);
+        let second = sync_records(&dir, "me", &mut cache);
+        assert_eq!(first.len(), 2);
+        for (a, b) in first.iter().zip(&second) {
+            assert!(Arc::ptr_eq(&a.2, &b.2));
+            assert_eq!(a.1, crate::sync_core::hash(&b.2));
+        }
+        append(&dir, vec![add("b", 2, "夏")]).unwrap();
+        write_synced(&dir, "other/part", None).unwrap();
+        let third = sync_records(&dir, "me", &mut cache);
+        assert_eq!(third.len(), 1);
+        assert_ne!(first[0].1, third[0].1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn lines_are_appended_kept_apart_from_the_log_and_folded_by_uid() {
         let dir = temp("append");
         // A Log line limit or clear does not reach this folder; only events do.
@@ -1506,7 +1767,8 @@ mod tests {
         write_synced(&dir, "../evil/x", Some(&theirs)).unwrap();
         assert!(!dir.join(DIR).join("evil").exists());
         assert_eq!(lines(&dir).iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["二"]);
-        let ids: Vec<String> = sync_records(&dir, "me").into_iter().map(|(id, _)| id).collect();
+        let ids: Vec<String> =
+            sync_records(&dir, "me", &mut ChunkCache::default()).into_iter().map(|(id, _, _)| id).collect();
         assert_eq!(ids, ["me/1970010100.0", "other/1970010100.0"]);
         write_synced(&dir, "other/1970010100.0", None).unwrap();
         assert_eq!(lines(&dir).len(), 1);

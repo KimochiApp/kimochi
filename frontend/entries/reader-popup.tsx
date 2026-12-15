@@ -6,9 +6,11 @@ import '../texthooker/popover.css'
 import Providers from './providers'
 import PopoverApp from '../texthooker/PopoverApp'
 import { WindowErrorBoundary } from '../shell/WindowErrorBoundary'
+import { ensureJapaneseFont } from './jpFont'
 import { reportUncaughtErrors } from './reportErrors'
 
 reportUncaughtErrors('reader-popup')
+ensureJapaneseFont()
 createRoot(document.getElementById('root')!).render(
   <WindowErrorBoundary window="reader-popup">
     <Providers transparent>
