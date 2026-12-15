@@ -98,6 +98,7 @@ if (darwin && (task === 'bundle' || task === 'release') && !env.APPLE_SIGNING_ID
     console.log(`Using the installed ${match[2]} identity for this local bundle.`)
   }
 }
+if (darwin && (task === 'bundle' || task === 'release')) env.APPLE_SIGNING_IDENTITY ||= '-'
 
 await (await import('./prepare.mjs')).prepare()
 
@@ -300,6 +301,11 @@ const signOverride =
         })
       ]
     : []
+if (darwin && env.APPLE_SIGNING_IDENTITY === '-') {
+  // Ad-hoc signatures have no Team ID. Library validation would reject the bundled ONNX
+  // Runtime even when both files have been ad-hoc signed.
+  signOverride.push('--config', JSON.stringify({ bundle: { macOS: { hardenedRuntime: false } } }))
+}
 let built = node('@tauri-apps/cli', 'tauri', [
   'build',
   ...(task === 'release' ? [] : ['--debug']),

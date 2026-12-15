@@ -1,5 +1,5 @@
 {
-  description = "Kimochi Linux application and development environment";
+  description = "Kimochi development environments and Linux application";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -11,14 +11,14 @@
 
   outputs = { self, nixpkgs, rust-overlay, ... }:
     let
-      systems = [ "x86_64-linux" "aarch64-linux" ];
-      forAllSystems = nixpkgs.lib.genAttrs systems;
-      perSystem = system:
+      forLinuxSystems = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
+      packagesFor = system: import nixpkgs {
+        inherit system;
+        overlays = [ rust-overlay.overlays.default ];
+      };
+      linux = system:
         let
-          pkgs = import nixpkgs {
-            inherit system;
-            overlays = [ rust-overlay.overlays.default ];
-          };
+          pkgs = packagesFor system;
           inherit (pkgs) lib;
           x64 = system == "x86_64-linux";
           rust = pkgs.rust-bin.stable.latest.default.override {
@@ -108,21 +108,44 @@
             touch "$out"
           '';
         in { inherit shell package resourcesCheck; };
+      darwinShell =
+        let
+          pkgs = packagesFor "aarch64-darwin";
+          rust = pkgs.rust-bin.stable.latest.default.override {
+            targets = [
+              "x86_64-pc-windows-gnullvm"
+              "i686-pc-windows-gnullvm"
+            ];
+          };
+        in
+        # Use Apple's compiler, SDK and signing tools for the local app bundle.
+        pkgs.mkShellNoCC {
+          packages = with pkgs; [
+            rust nodejs_22 pkg-config cmake gnumake perl
+            git curl wget file unzip zip
+          ];
+          shellHook = ''
+            export CC=/usr/bin/clang CXX=/usr/bin/clang++ AR=/usr/bin/ar
+            export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$CC"
+          '';
+        };
     in {
-      devShells = forAllSystems (system: { default = (perSystem system).shell; });
-      packages = forAllSystems (system: rec {
-        kimochi = (perSystem system).package;
+      devShells = (forLinuxSystems (system: { default = (linux system).shell; })) // {
+        aarch64-darwin.default = darwinShell;
+      };
+      packages = forLinuxSystems (system: rec {
+        kimochi = (linux system).package;
         default = kimochi;
       });
-      checks = forAllSystems (system: {
+      checks = forLinuxSystems (system: {
         package = self.packages.${system}.kimochi;
-        resources = (perSystem system).resourcesCheck;
+        resources = (linux system).resourcesCheck;
       });
-      apps = forAllSystems (system: {
+      apps = forLinuxSystems (system: {
         default = {
           type = "app";
           meta.description = "Run Kimochi";
-          program = "${(perSystem system).package}/bin/kimochi";
+          program = "${(linux system).package}/bin/kimochi";
         };
       });
     };
