@@ -11,8 +11,9 @@
  *    cards from their pop-ups with their own Anki settings, AnkiConnect address and key included,
  *    which a button opens at `#anki`; Kimochi only sends their requests on from Rust, unchanged
  *    (COMMANDS.md "AnkiConnect"). 10ten adds none.
- *  - **Card enhancement**: sentence audio (`SentenceAudioSection`) and tags (`CardTagsSection`),
- *    for every engine.
+ *  - **Card enhancement**: sentence audio (`SentenceAudioSection`), the screenshot
+ *    (`ScreenshotSection`), the bold word (`BoldWordSection`) and tags (`CardTagsSection`), for
+ *    every engine.
  *
  * The tab is `ankiPageTab`'s, so links elsewhere in the main window can choose it (the sidebar's
  * Enhance Anki cards cog, the Anki tab's empty state).
@@ -56,6 +57,7 @@ import { WithReaderSettings } from './ReaderSettingsProvider'
 import { SentenceAudioSection } from './SentenceAudioSection'
 import { CardTagsSection } from './CardTagsSection'
 import { ScreenshotSection } from './ScreenshotSection'
+import { BoldWordSection } from './BoldWordSection'
 import { useAnkiTab, type AnkiTabName } from './ankiPageTab'
 
 const TABS = [
@@ -98,6 +100,7 @@ function AnkiPage({ settings }: { settings: Settings }): ReactNode {
           <>
             <SentenceAudioSection />
             <ScreenshotSection />
+            <BoldWordSection />
             <CardTagsSection />
           </>
         )}

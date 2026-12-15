@@ -467,6 +467,9 @@ export interface Settings {
   /** Card enhancement's screenshot: each scan's source, kept for the Log and new cards
       (src-tauri/src/screenshots.rs). */
   cardScreenshot: CardScreenshotSettings
+  /** Card enhancement's bold word: the word a card was mined from, bold (`<b>`) in its sentence,
+      for cards Kimochi's own pop-up adds (frontend/texthooker/lib/boldWord.ts). */
+  cardBoldWord: boolean
   /** The screenshot viewer draws what OCR read (the boxes, and the crop area faded around). */
   screenshotAnnotations: boolean
   /** The local stats API (Settings → Stats; src-tauri/src/stats_api.rs). This computer's: never
@@ -578,6 +581,7 @@ export const SETTINGS_DEFAULTS: Settings = {
   },
   cardTags: { enabled: true, tags: 'kimochi, {{session-name}}' },
   cardScreenshot: { enabled: true, field: 'Picture', kept: 50 },
+  cardBoldWord: true,
   screenshotAnnotations: true,
   statsApi: { enabled: false, port: 4649, lan: false, apiKey: '' }
 }

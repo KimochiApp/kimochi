@@ -5,7 +5,7 @@ import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { ArrowLeft } from 'lucide-react'
 import { Button } from '@kit'
-import { popupOpacityOf } from '@ui/settings'
+import { popupOpacityOf, SETTINGS_DEFAULTS } from '@ui/settings'
 import { entryStepTarget } from '@ui/entry-step.js'
 import { useSetting } from '../bridge/useSetting'
 import { useLanguage } from '../bridge/useLanguage'
@@ -21,6 +21,7 @@ import { hasGlossaryImages, type DictionaryMediaItem } from '@texthooker/lib/dic
 import { DEFAULT_DISPLAY_PREFS, resolveDisplayPrefs, type YomitanDisplayOptions } from '@texthooker/lib/displayOptions'
 import { termAllEntries } from '@texthooker/lib/yomitan'
 import { displayCss } from '@texthooker/lib/html'
+import type { SentenceWord } from '@texthooker/lib/boldWord'
 import type { AnkiMediaItem, ResolvedTheme, SerializedNotebookEntry, YomitanAnkiFields } from '@texthooker/lib/types'
 
 /**
@@ -75,6 +76,8 @@ type ShowPayload =
       audioMedia: AnkiMediaItem[]
       dictionaryMedia: AnkiMediaItem[]
       sentence: string | null
+      /** Where `term` starts in `sentence`: the occurrence looked up, bold on a card. */
+      sentenceWord?: number
       audioAutoplay: boolean
       audioVolume: number
       ankiConfig: AnkiConfig | null
@@ -130,6 +133,8 @@ function PopoverApp() {
   const [ankiTriggerNonce, setAnkiTriggerNonce] = useState<number | undefined>(undefined)
   // Settings → Overlay → Dictionary pop-up opacity, for the whole card.
   const [popupOpacity] = useSetting<number>('dictionaryPopupOpacity', 100)
+  // Settings → Anki → Card enhancement → Bold the word: the looked-up word, bold in the card's sentence.
+  const [boldOn] = useSetting<boolean>('cardBoldWord', SETTINGS_DEFAULTS.cardBoldWord)
   // Stack of cross-reference lookups followed within the current popover. Empty
   // = showing the originally-scanned term. Reset whenever a new lookup arrives.
   const [xrefStack, setXrefStack] = useState<XrefFrame[]>([])
@@ -431,6 +436,14 @@ function PopoverApp() {
   }
 
   const isNotebook = notebookEntry !== null
+  // The scanned word's place in its sentence, for its card; not for a cross-reference followed
+  // from it, which isn't in the sentence.
+  const scannedAt = payload?.kind === 'loaded' && !activeXref && boldOn !== false ? payload.sentenceWord : undefined
+  const scannedTerm = payload?.kind === 'loaded' ? payload.term : ''
+  const sentenceWord = useMemo<SentenceWord | null>(
+    () => (typeof scannedAt === 'number' && scannedTerm ? { start: scannedAt, text: scannedTerm } : null),
+    [scannedAt, scannedTerm]
+  )
 
   useEffect(() => {
     if (!baseUrl) return
@@ -522,6 +535,7 @@ function PopoverApp() {
                 audioVolume={audioVolume}
                 ankiConfig={ankiConfig}
                 sentence={sentence}
+                sentenceWord={sentenceWord}
                 baseUrl={baseUrl}
                 showPitchAccents={displayPrefs.showPitchAccents}
                 ankiTriggerNonce={activeXref ? undefined : ankiTriggerNonce}
@@ -612,6 +626,7 @@ function EntryList({
   audioVolume,
   ankiConfig,
   sentence,
+  sentenceWord,
   baseUrl,
   showPitchAccents,
   ankiTriggerNonce,
@@ -628,6 +643,7 @@ function EntryList({
   audioVolume: number
   ankiConfig: AnkiConfig | null
   sentence: string | null
+  sentenceWord: SentenceWord | null
   baseUrl: string | null
   showPitchAccents: boolean
   ankiTriggerNonce?: number
@@ -709,6 +725,7 @@ function EntryList({
                     audioMedia={stableAudioMedia}
                     dictionaryMedia={stableDictMedia}
                     sentence={sentence}
+                    sentenceWord={sentenceWord}
                     config={ankiConfig}
                     triggerNonce={i === 0 ? ankiTriggerNonce : undefined}
                   />
@@ -735,6 +752,7 @@ function EntryList({
     audioVolume,
     ankiConfig,
     sentence,
+    sentenceWord,
     ankiTriggerNonce
   ])
   const slice = prepare(renderedLimit)

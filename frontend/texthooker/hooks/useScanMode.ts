@@ -74,7 +74,7 @@ export function useScanMode(enabled = true) {
         }),
       prefetch: (term) =>
         void invoke('yomitan_prefetch', { baseUrl: getSettings().yomitanApiUrl, term }).catch(() => {}),
-      show: ({ term, sentence, anchor, point }) => {
+      show: ({ term, sentence, sentenceWord, anchor, point }) => {
         const settings = getSettings()
         void (async () => {
           let cursorX = point.screenX
@@ -100,6 +100,7 @@ export function useScanMode(enabled = true) {
             baseUrl: settings.yomitanApiUrl,
             focus: false,
             sentence,
+            sentenceWord,
             includeMedia: settings.audioEnabled || settings.ankiEnabled,
             audioAutoplay: settings.audioEnabled && settings.audioAutoplay,
             audioVolume: settings.audioVolume,

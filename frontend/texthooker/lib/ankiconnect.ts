@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { AnkiConnectStatus } from '@ui/anki-connect'
 import { attachSentenceAudio } from './sentenceAudio'
 import { attachScreenshot } from './screenshots'
+import { boldWord, type SentenceWord } from './boldWord'
 import type { AnkiFieldMapping, AnkiMediaItem, AnkiStatus, YomitanAnkiFields } from './types'
 
 /* ---------------- status pub/sub ---------------- */
@@ -173,6 +174,8 @@ export interface SendCardOpts {
     dictionaryMedia: AnkiMediaItem[]
   }
   sentence: string | null
+  /** The looked-up word in `sentence`, bold in the sentence field (`cardBoldWord`); none: plain. */
+  sentenceWord?: SentenceWord | null
   /** The OCR scan the sentence was read in, when known: its screenshot goes on the card. */
   scan?: string | null
   /** Text the reader selected in the pop-up, for the `popup-selection-text` marker (as Yomitan). */
@@ -297,13 +300,16 @@ export async function sendCardForTerm(opts: SendCardOpts): Promise<SendCardResul
   }
   const markers = withStoredMediaNames(sentMarkers, renamed)
 
-  // 2. Build the fields record. Skip Anki fields with no mapping (default empty).
+  // 2. Build the fields record. Skip Anki fields with no mapping (default empty). The sentence
+  //    field has the looked-up word in bold; matching the card to its line (sentence audio, the
+  //    screenshot) uses the plain sentence.
+  const sentenceField = sentence === null ? null : boldWord(sentence, opts.sentenceWord)
   const fields: Record<string, string> = {}
   const mappingByField = new Map(mappings.map((m) => [m.ankiField, m]))
   for (const f of modelFields) {
     const m = mappingByField.get(f)
     if (m) {
-      fields[f] = resolveFieldValue(m, markers, sentence)
+      fields[f] = resolveFieldValue(m, markers, sentenceField)
     } else {
       fields[f] = ''
     }
@@ -315,7 +321,7 @@ export async function sendCardForTerm(opts: SendCardOpts): Promise<SendCardResul
     modelFields,
     mappings,
     markers,
-    sentence
+    sentenceField
   )
   const { id, duplicate } = await addNote(ankiUrl, deck, model, fields, tags, expressionFieldName, expressionValue, {
     term: yomitan.fields.expression ?? null,

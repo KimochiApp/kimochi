@@ -6,7 +6,9 @@ const { code } = await transform(await readFile(new URL('../ui/scan-text.ts', im
   loader: 'ts',
   format: 'esm'
 })
-const { wordAtStart } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
+const { wordAtStart, wordInSentence } = await import(
+  'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
+)
 
 // The shape of the Yomitan API's /tokenize answer: chunks of groups, each group's first entry the
 // anchor Yomitan matched, with the inflected spans it matched in its headwords' sources.
@@ -29,4 +31,27 @@ test('no word when the first anchor is not at the start', () => {
 test('nothing parsed, nothing found', () => {
   assert.equal(wordAtStart([], '猫'), null)
   assert.equal(wordAtStart(null, '猫'), null)
+})
+
+test('the word is found where it was looked up, not at its first match', () => {
+  // 猫 twice: the second one was hovered, with "猫と" before it on the page.
+  assert.equal(wordInSentence('猫と猫が遊ぶ', '猫', '猫と'), 2)
+  assert.equal(wordInSentence('猫と猫が遊ぶ', '猫', ''), 0)
+})
+
+test('an inflected word is found as it appears in the sentence', () => {
+  assert.equal(wordInSentence('昨日ケーキを食べました。', '食べました', '昨日ケーキを'), 6)
+})
+
+test('the page may show more or less than the sentence: the text right before the word decides', () => {
+  // The block had ruby readings or other lines before it; only the end of `before` matches.
+  assert.equal(wordInSentence('また世界を救えなかった…', '救えなかった', 'またせかい世界を'), 5)
+  // A trimmed sentence: the page had a leading space.
+  assert.equal(wordInSentence('本を読む。本を買う。', '本', '  本を読む。'), 5)
+})
+
+test('no place when the word is not in the sentence', () => {
+  assert.equal(wordInSentence('猫が遊ぶ', '犬', ''), null)
+  assert.equal(wordInSentence(null, '猫', ''), null)
+  assert.equal(wordInSentence('猫', '', ''), null)
 })

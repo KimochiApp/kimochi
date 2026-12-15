@@ -9,6 +9,7 @@ import {
   sendCardForTerm
 } from '@texthooker/lib/ankiconnect'
 import { mediaForFields } from '@texthooker/lib/audio'
+import type { SentenceWord } from '@texthooker/lib/boldWord'
 import type { AnkiFieldMapping, AnkiMediaItem, YomitanAnkiFields } from '@texthooker/lib/types'
 
 export interface AnkiConfig {
@@ -26,6 +27,8 @@ interface Props {
   audioMedia: AnkiMediaItem[]
   dictionaryMedia: AnkiMediaItem[]
   sentence: string | null
+  /** The looked-up word in `sentence`, bold on the card; none: the sentence stays plain. */
+  sentenceWord?: SentenceWord | null
   config: AnkiConfig
   /** When set, the popover dispatched a "fire now" signal (e.g. Cmd+Enter). */
   triggerNonce?: number
@@ -39,7 +42,16 @@ type State =
   | { kind: 'duplicate'; noteId: number }
   | { kind: 'error'; message: string }
 
-export function PopoverAddToAnki({ term, fields, audioMedia, dictionaryMedia, sentence, config, triggerNonce }: Props) {
+export function PopoverAddToAnki({
+  term,
+  fields,
+  audioMedia,
+  dictionaryMedia,
+  sentence,
+  sentenceWord,
+  config,
+  triggerNonce
+}: Props) {
   const [state, setState] = useState<State>({ kind: 'checking' })
   // The text the reader selected in the pop-up, for the `popup-selection-text` marker. Read as the
   // button is pressed, before anything the click does can change the selection (#93).
@@ -102,7 +114,8 @@ export function PopoverAddToAnki({ term, fields, audioMedia, dictionaryMedia, se
           audioMedia: mediaForFields(fields, audioMedia),
           dictionaryMedia: mediaForFields(fields, dictionaryMedia)
         },
-        sentence
+        sentence,
+        sentenceWord
       })
       setState(r.duplicate ? { kind: 'duplicate', noteId: r.noteId } : { kind: 'sent', noteId: r.noteId })
     } catch (err) {

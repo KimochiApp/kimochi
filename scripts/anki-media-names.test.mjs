@@ -130,3 +130,23 @@ test('the renaming touches only the files that were renamed, in every marker', (
   })
   assert.equal(anki.withStoredMediaNames(markers, new Map()), markers)
 })
+
+test('the looked-up word is bold in the sentence field; the line is still found by its plain text', async () => {
+  const state = backend((name) => name)
+  await anki.sendCardForTerm({ ...card(), sentence: '猫が猫を見た。', sentenceWord: { start: 2, text: '猫' } })
+  assert.equal(state.added.fields.Sentence, '猫が<b>猫</b>を見た。')
+  // Sentence audio and the screenshot match the card to its line by the plain sentence.
+  assert.deepEqual(
+    state.attached.map((a) => [a[0], a[3]]),
+    [
+      ['audio', '猫が猫を見た。'],
+      ['screenshot', '猫が猫を見た。']
+    ]
+  )
+})
+
+test('without the word (the setting off, or a cross-reference) the sentence stays plain', async () => {
+  const state = backend((name) => name)
+  await anki.sendCardForTerm({ ...card(), sentenceWord: null })
+  assert.equal(state.added.fields.Sentence, '猫が好きです。')
+})

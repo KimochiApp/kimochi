@@ -607,6 +607,10 @@ the API pop-up (`cursorX/Y` and `anchor` in desktop points: from a pointer event
 one below it shows. A word Shift-scanned inside the pop-up at one level opens the next;
 showing a level closes those above it. `hide_popover({level?})` closes a level and every
 one above it (default: all), and a click inside a pop-up closes only the ones on top of it.
+`sentence` is the text the word was found in (the card's sentence), and `sentenceWord` where `term`
+starts in it (UTF-16), the occurrence the reader looked up, found by the text before it
+(`wordInSentence` in ui/scan-text.ts); `popover:show` carries both, and a card bolds that
+occurrence when `cardBoldWord` is on (default on).
 
 - `popover:show` is addressed to one level's window.
 - `popover:hide` `{level}` goes to every window: the lowest level that closed. The Log and

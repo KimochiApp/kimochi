@@ -108,7 +108,7 @@ export function usePopupScan(level: number, lookup: PopupLookup | null): void {
       sentenceOf: (node) => node.parentElement?.closest(SCAN_BLOCK_SELECTOR)?.textContent?.trim() ?? null,
       tokenize: (text, scanLength) => invoke('yomitan_tokenize', { baseUrl, body: { text, scan_length: scanLength } }),
       prefetch: (term) => void invoke('yomitan_prefetch', { baseUrl, term }).catch(() => {}),
-      show: ({ term, sentence, anchor, point }) => {
+      show: ({ term, sentence, sentenceWord, anchor, point }) => {
         const current = lookupRef.current
         if (!current) return
         const card = document.querySelector('.popover-card')?.getBoundingClientRect()
@@ -141,6 +141,7 @@ export function usePopupScan(level: number, lookup: PopupLookup | null): void {
             baseUrl: current.baseUrl,
             focus: false,
             sentence,
+            sentenceWord,
             includeMedia: current.includeMedia,
             audioAutoplay: current.audioAutoplay,
             audioVolume: current.audioVolume,

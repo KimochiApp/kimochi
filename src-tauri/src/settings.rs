@@ -130,6 +130,8 @@ pub fn defaults() -> Value {
         "cardTags": { "enabled": true, "tags": crate::card_tags::DEFAULT_TAGS },
         // Card enhancement's screenshot (screenshots.rs).
         "cardScreenshot": { "enabled": true, "field": "Picture", "kept": 50 },
+        // Card enhancement's bold word, in the Yomitan API pop-up's cards (frontend boldWord.ts).
+        "cardBoldWord": true,
         "screenshotAnnotations": true,
         // The browser extension's connection (browser_bridge.rs): on unless turned off in
         // Settings → Sources, so the extension works as soon as it is installed.

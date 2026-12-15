@@ -152,7 +152,7 @@ export async function installApiLookup({
   // Empty means the helper's default address (resolveYomitanApiUrl in yomitan-api-setup.ts).
   const baseUrl = () => settings?.customApiUrl?.trim() || 'http://127.0.0.1:19633'
 
-  async function open({ term, cursorX, cursorY, anchor, sentence, focus }) {
+  async function open({ term, cursorX, cursorY, anchor, sentence, sentenceWord = null, focus }) {
     try {
       onVisibilityChange(true)
       await invoke('show_popover', {
@@ -165,6 +165,9 @@ export async function installApiLookup({
         baseUrl: baseUrl(),
         focus,
         sentence,
+        // Where the word is in the sentence, when it was found there: the card bolds it.
+        sentenceWord:
+          typeof sentenceWord === 'number' && sentence?.startsWith(term.trim(), sentenceWord) ? sentenceWord : null,
         ...popupAudio(reader),
         ankiConfig: popupAnkiConfig(reader)
       })
@@ -188,8 +191,8 @@ export async function installApiLookup({
     tokenize: (text, scanLength) =>
       invoke('yomitan_tokenize', { baseUrl: baseUrl(), body: { text, scan_length: scanLength } }),
     prefetch: (term) => void invoke('yomitan_prefetch', { baseUrl: baseUrl(), term }).catch(() => {}),
-    show: ({ term, sentence, anchor, point }) =>
-      void open({ term, cursorX: point.screenX, cursorY: point.screenY, anchor, sentence, focus: false }),
+    show: ({ term, sentence, sentenceWord, anchor, point }) =>
+      void open({ term, cursorX: point.screenX, cursorY: point.screenY, anchor, sentence, sentenceWord, focus: false }),
     spaces: () => languageOf(language).spaces
   })
 

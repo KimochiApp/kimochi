@@ -17,6 +17,8 @@
 
 /** Characters read from the pointer onwards; the longest word Yomitan can match. */
 export const SCAN_WINDOW = 16
+/** Characters before a word read to find it in its sentence (`wordInSentence`). */
+const BEFORE_CONTEXT = 64
 /** How often the pointer is looked at while it moves: about a frame. A word already found (`cache`)
     costs nothing to find again, and one lookup at a time keeps a fast glide from piling up. */
 const THROTTLE_MS = 10
@@ -51,6 +53,9 @@ export interface ScanHit {
   term: string
   /** The text the word was found in (the Anki card's sentence). */
   sentence: string | null
+  /** Where `term` starts in `sentence` (UTF-16), the occurrence the pointer was on; null when it
+      isn't found there. A card bolds it (`cardBoldWord`). */
+  sentenceWord: number | null
   /** The word's box on the desktop. */
   anchor: { x: number; y: number; width: number; height: number } | null
   point: ScanPoint
@@ -251,6 +256,46 @@ export function readForward(start: Text, offset: number, length: number, block: 
     if (out.length >= length) break
   }
   return out.slice(0, length)
+}
+
+/** Up to `length` characters before (start, offset), across text nodes within `block`, skipping
+    ruby readings. */
+export function readBackward(start: Text, offset: number, length: number, block: Element | null): string {
+  let out = start.data.slice(0, offset)
+  if (!block) return out.slice(-length)
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+  const before: string[] = []
+  for (let n = walker.nextNode(); n && n !== start; n = walker.nextNode()) {
+    if (n.parentElement?.nodeName !== 'RT') before.push((n as Text).data)
+  }
+  for (let i = before.length - 1; i >= 0 && out.length < length; i--) out = before[i] + out
+  return out.slice(-length)
+}
+
+/**
+ * Where `term` starts in `sentence`, at the occurrence whose preceding text best matches `before`
+ * (what was on the page before the word). The sentence may be the line's stored text rather than
+ * what the page shows, so the place is found by its context, not by counting: of the occurrences,
+ * the one with the longest run of the same characters before it, the nearest to `before`'s length
+ * on a tie. Null when the word isn't in the sentence.
+ */
+export function wordInSentence(sentence: string | null, term: string, before: string): number | null {
+  if (!sentence || !term) return null
+  let best: number | null = null
+  let bestScore = -1
+  let bestDistance = Infinity
+  for (let at = sentence.indexOf(term); at !== -1; at = sentence.indexOf(term, at + 1)) {
+    let score = 0
+    while (score < at && score < before.length && sentence[at - 1 - score] === before[before.length - 1 - score])
+      score++
+    const distance = Math.abs(at - before.length)
+    if (score > bestScore || (score === bestScore && distance < bestDistance)) {
+      best = at
+      bestScore = score
+      bestDistance = distance
+    }
+  }
+  return best
 }
 
 /** A Range over exactly `length` characters from (start, offset), or null if they run out. */
@@ -464,7 +509,8 @@ export function createScanner(options: ScannerOptions): Scanner {
       if (!active) return
       shown = key
       if (range) select(range)
-      options.show({ term, sentence, anchor, point })
+      const before = readBackward(hit.node, hit.offset, BEFORE_CONTEXT, block)
+      options.show({ term, sentence, sentenceWord: wordInSentence(sentence, term, before), anchor, point })
     }, DWELL_MS)
     pending = { key, timer }
   }

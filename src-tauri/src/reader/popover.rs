@@ -435,6 +435,10 @@ pub enum ShowPayload {
         #[serde(rename = "dictionaryMedia")]
         dictionary_media: Vec<MediaItem>,
         sentence: Option<String>,
+        /// Where `term` starts in `sentence` (UTF-16 code units): the occurrence the reader looked
+        /// up, which a card bolds (`cardBoldWord`).
+        #[serde(rename = "sentenceWord", skip_serializing_if = "Option::is_none")]
+        sentence_word: Option<u32>,
         #[serde(rename = "audioAutoplay")]
         audio_autoplay: bool,
         #[serde(rename = "audioVolume")]
@@ -529,6 +533,7 @@ pub async fn show_popover(
     base_url: String,
     #[allow(non_snake_case)] focus: Option<bool>,
     sentence: Option<String>,
+    sentence_word: Option<u32>,
     include_media: Option<bool>,
     audio_autoplay: Option<bool>,
     audio_volume: Option<f32>,
@@ -715,6 +720,7 @@ pub async fn show_popover(
             audio_media,
             dictionary_media,
             sentence: sentence.clone(),
+            sentence_word,
             audio_autoplay: audio_autoplay_v,
             audio_volume: audio_volume_v,
             anki_config: anki_config.clone(),
@@ -1171,6 +1177,7 @@ pub async fn smoke(app: AppHandle) -> Result<(), String> {
             300.,
             String::new(),
             Some(false),
+            None,
             None,
             Some(false),
             Some(false),
