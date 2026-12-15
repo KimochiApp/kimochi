@@ -20,6 +20,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - 🐧 **Niri (Flatpak):** choosing a window or screen in the system picker no longer fails straight away with "The shared screen or window has closed". The Flatpak reads Niri's screen sharing the same way the AppImage already does, and on any other desktop that shares the screen only through the graphics card, capture now adapts instead of failing.
 - 🐧 **Linux:** scrolling a dictionary pop-up or the Log with the mouse wheel no longer opens a lookup of whatever word ends up under the pointer. After you had used Shift once, a scroll with the pointer held still could open pop-up after pop-up until you switched windows.
 - 🐧 **Linux:** when a shared screen or window stops for good, Kimochi now lets it go. The desktop stops sharing straight away, and a shared screen clears back to choosing a source, as a closed window already did, instead of keeping a card whose Scan can't work.
+- 🔊 **Sentence audio records just the game on Linux and Windows too.** With a game's window selected, your music, calls and other apps stay out of your cards' audio, as they already did on Mac. It switches over when the game first makes a sound. If Kimochi can't tell which sound is the game's, it keeps recording all system audio, as before; so does choosing a whole screen. Thanks to foob2483 for the idea!
 
 ## [1.4.0] - 2026-12-10
 

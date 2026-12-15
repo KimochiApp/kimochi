@@ -22,6 +22,9 @@ mod imp {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub use linux::app_pids;
+
 /// This OS's backend. Cheap to call; each call returns a fresh value (the guard keeps one).
 pub fn backend() -> Box<dyn Backend> {
     imp::backend()

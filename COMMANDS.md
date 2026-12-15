@@ -1854,11 +1854,23 @@ the model is neither fetched nor loaded, lines are placed by timing and cards ge
 `loading`, `ready` or `failed {message}`) and `last`
 (`{at, ok, message}`: what happened to the last card's audio, or null).
 
-Where the audio comes from (`capture-core/src/audio/`): macOS, a ScreenCaptureKit display stream with
-`capturesAudio` and `excludesCurrentProcessAudio`; Windows, WASAPI process loopback of everything
-but Kimochi's process tree (WebView2 included; Windows 10 2004+), else loopback of the default
-output (Kimochi's sounds included), restarted when the default output changes; Linux, a PipeWire
-capture stream on the default output's monitor (`stream.capture.sink`; Kimochi's sounds included).
+Where the audio comes from (`capture-core/src/audio/`), with a screen or nothing selected: macOS, a
+ScreenCaptureKit display stream with `capturesAudio` and `excludesCurrentProcessAudio`; Windows,
+WASAPI process loopback of everything but Kimochi's process tree (WebView2 included; Windows 10
+2004+), else loopback of the default output (Kimochi's sounds included), restarted when the default
+output changes; Linux, a PipeWire capture stream on the default output's monitor
+(`stream.capture.sink`; Kimochi's sounds included). With a window selected, only its app's sound:
+- macOS: ScreenCaptureKit filtered to the window's process.
+- Windows: process loopback of the window's process tree, once it has made a sound.
+- Linux: the PipeWire playback streams of the app's processes (the ones game pause would stop: its
+  children, its game folder's and its Wine prefix's), linked to a capture stream of Kimochi's own
+  (`kimochi-app-audio`), once there is one; new streams join as they open. An app whose process is
+  not known (a portal window the compositor does not name, an XWayland window on Niri from the
+  Flatpak) is matched by its name.
+
+Until the app is found, and for good when it cannot be, Windows and Linux record everything as for a
+screen. `status` names which in `source`, and each step is in the log under `[sentence-audio]`,
+with the streams heard on Linux. `kimochi --check-audio [seconds] [pid]` tries it on one process.
 
 The listener (`speech-core/src/listener.rs`) follows its own copy of the recording, ten times a
 second. Speech is Silero VAD's, helped by loudness against the background (Silero misses
@@ -2195,8 +2207,8 @@ On X11 a window's process is the one the X
 server reports for its client (XRes), else `_NET_WM_PID`, which a sandboxed client sets to its id
 inside the sandbox.
 
-On macOS, sentence audio uses ScreenCaptureKit to record everything the Mac plays, excluding
-Kimochi itself. Voice DLL injection stays disabled: testing found that it crashes a 32-bit
+On macOS, sentence audio uses ScreenCaptureKit to record the selected window's app, or everything
+the Mac plays but Kimochi itself for a display. Voice DLL injection stays disabled: testing found that it crashes a 32-bit
 Wine WoW64 game. System audio capture remains available for native games, Wine and emulators.
 
 Native macOS Apple Silicon games and emulators use Agent scripts only when a script matches.

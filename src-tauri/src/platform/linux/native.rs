@@ -89,6 +89,11 @@ fn app_name(window: &NativeWindow) -> Option<String> {
     })
 }
 
+/// What the window system calls the app of native window source `id` (its app id or class).
+pub fn window_app_id(id: &str) -> Option<String> {
+    inventory()?.window(&nat::window_handle(id)?)?.app_id.clone()
+}
+
 /// Name a native source's app after its desktop entry where the compositor gave only an id.
 pub fn decorate(source: &mut Source, inventory: &Inventory) {
     if let Some(window) = nat::window_handle(&source.id).and_then(|h| inventory.window(&h).cloned()) {

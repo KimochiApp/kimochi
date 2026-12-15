@@ -12,6 +12,8 @@
 //!   cargo run --manifest-path capture-core/Cargo.toml --example system_audio
 //!   KIMOCHI_SECONDS=8 KIMOCHI_PLAY=/System/Library/Sounds/Glass.aiff KIMOCHI_WAV=/tmp/a.wav ...
 //!
+//! `KIMOCHI_AUDIO_PID=<pid>` records that process's sound alone.
+//!
 //! On Windows the probe's own children (`KIMOCHI_PLAY`) are left out, as Kimochi's are: play the
 //! sound from another terminal. `KIMOCHI_AUDIO_ENDPOINT_LOOPBACK=1` tries the fallback that records
 //! the default output device instead.
@@ -21,13 +23,22 @@ use std::time::Duration;
 
 fn main() {
     let seconds: f64 = std::env::var("KIMOCHI_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(5.0);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     let capture = match std::env::var("KIMOCHI_AUDIO_PID").ok().and_then(|pid| pid.parse().ok()) {
         Some(pid) => SystemAudio::start_for_process(pid),
         None => SystemAudio::start(),
     };
-    #[cfg(not(target_os = "macos"))]
-    let capture = SystemAudio::start();
+    // Linux: the streams of that process alone, by the pid PipeWire has for them.
+    #[cfg(target_os = "linux")]
+    let (capture, streams) = match std::env::var("KIMOCHI_AUDIO_PID").ok().and_then(|pid| pid.parse().ok()) {
+        Some(pid) => match SystemAudio::start_for_app() {
+            Ok((capture, streams)) => (Ok(capture), Some((streams, pid))),
+            Err(e) => (Err(e), None),
+        },
+        None => (SystemAudio::start(), None),
+    };
+    #[cfg(target_os = "linux")]
+    let mut revision = 0;
     let mut capture = match capture {
         Ok(capture) => capture,
         Err(e) => {
@@ -43,6 +54,17 @@ fn main() {
     while now_ms() - started < seconds * 1000.0 {
         std::thread::sleep(Duration::from_millis(50));
         capture.drain_into(&mut ring);
+        #[cfg(target_os = "linux")]
+        if let Some((streams, pid)) = streams.as_ref().filter(|(s, _)| s.revision() != revision) {
+            use kimochi_capture::audio::apps::{choose, Application};
+            revision = streams.revision();
+            let app = Application { pids: vec![*pid], ..Default::default() };
+            let chosen = choose(&streams.list(), &app);
+            for s in streams.list() {
+                println!("{} {}", if chosen.contains(&s.node) { "recording" } else { "leaving out" }, s.describe());
+            }
+            streams.record(chosen);
+        }
         if played_at.is_none() && now_ms() - started > 1000.0 {
             if let Ok(path) = std::env::var("KIMOCHI_PLAY") {
                 played_at = Some(now_ms());

@@ -6,6 +6,9 @@
 //! whatever device the sound plays on. Process loopback has no mix format of its own, so it is
 //! asked for 48 kHz 16-bit stereo and converts to it.
 //!
+//! With a process given, it is process loopback of that process's tree *alone*, and an error (never
+//! the fallback below) where Windows has none.
+//!
 //! Fallback: **endpoint loopback** of the default output device in its mix format, Kimochi's
 //! sounds included. It is checked every two seconds and ended when the default output changes,
 //! so the service starts again on the new one.
@@ -72,14 +75,14 @@ fn native(e: windows::core::Error) -> CaptureError {
     CaptureError::new("native", format!("WASAPI: {} ({:#010x})", e.message(), e.code().0 as u32))
 }
 
-pub(super) fn start(feed: Feed, health: Arc<Health>) -> Result<Stream> {
+pub(super) fn start(feed: Feed, health: Arc<Health>, pid: Option<u32>) -> Result<Stream> {
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(String, bool)>>();
     let stop = Arc::new(AtomicBool::new(false));
     let thread = {
         let stop = stop.clone();
         std::thread::Builder::new()
             .name("kimochi-wasapi".into())
-            .spawn(move || run(feed, health, stop, ready_tx))
+            .spawn(move || run(feed, health, stop, ready_tx, pid))
             .map_err(|e| CaptureError::new("native", e))?
     };
     match ready_rx.recv() {
@@ -92,9 +95,15 @@ pub(super) fn start(feed: Feed, health: Arc<Health>) -> Result<Stream> {
     }
 }
 
-fn run(mut feed: Feed, health: Arc<Health>, stop: Arc<AtomicBool>, ready: mpsc::Sender<Result<(String, bool)>>) {
+fn run(
+    mut feed: Feed,
+    health: Arc<Health>,
+    stop: Arc<AtomicBool>,
+    ready: mpsc::Sender<Result<(String, bool)>>,
+    pid: Option<u32>,
+) {
     let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-    match open() {
+    match open(pid) {
         Ok(capture) => {
             let _ = ready.send(Ok((capture.source.clone(), capture.excludes)));
             if let Err(e) = capture.pump(&mut feed, &health, &stop) {
@@ -125,12 +134,15 @@ struct Opened {
     endpoint: Option<(IMMDeviceEnumerator, String)>,
 }
 
-fn open() -> Result<Opened> {
+fn open(pid: Option<u32>) -> Result<Opened> {
+    if pid.is_some() {
+        return unsafe { open_process_loopback(pid) };
+    }
     // For testing the fallback on a Windows that has process loopback.
     if std::env::var_os("KIMOCHI_AUDIO_ENDPOINT_LOOPBACK").is_some() {
         return unsafe { open_endpoint_loopback() };
     }
-    match unsafe { open_process_loopback() } {
+    match unsafe { open_process_loopback(None) } {
         Ok(opened) => Ok(opened),
         Err(e) => {
             eprintln!("[audio] process loopback unavailable ({}); recording the default output instead", e.message);
@@ -155,13 +167,17 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Activation_Impl {
 
 impl IAgileObject_Impl for Activation_Impl {}
 
-unsafe fn open_process_loopback() -> Result<Opened> {
+unsafe fn open_process_loopback(only: Option<u32>) -> Result<Opened> {
+    let (target, mode, source) = match only {
+        Some(pid) => (pid, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, "The selected window's app"),
+        None => (std::process::id(), PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, "Everything this PC plays"),
+    };
     let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-                TargetProcessId: std::process::id(),
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+                TargetProcessId: target,
+                ProcessLoopbackMode: mode,
             },
         },
     };
@@ -219,7 +235,7 @@ unsafe fn open_process_loopback() -> Result<Opened> {
             None,
         )
         .map_err(native)?;
-    started(client, SampleFormat::I16, channels as usize, rate, "Everything this PC plays".into(), true, None)
+    started(client, SampleFormat::I16, channels as usize, rate, source.into(), true, None)
 }
 
 unsafe fn open_endpoint_loopback() -> Result<Opened> {

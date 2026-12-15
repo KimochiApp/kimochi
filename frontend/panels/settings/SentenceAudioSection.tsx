@@ -88,7 +88,8 @@ function problem(status: SentenceAudioStatus | null): { tone: Tone; title: strin
 }
 
 /** What turning it on does. */
-const SWITCH_DESCRIPTION = "Records system audio and adds each scanned line's clip to the new cards you make."
+const SWITCH_DESCRIPTION =
+  "Records the selected window's sound (all system audio for a screen) and adds each scanned line's clip to the new cards you make."
 
 /** The speech model's state once downloaded, when there is something to say. */
 function recogniserNote(status: SentenceAudioStatus | null): string | null {
