@@ -93,6 +93,8 @@ export interface SourceFocus {
   focused: boolean
   present: boolean
   held?: boolean
+  /** A display source: the process whose window is on top there, Kimochi's aside (macOS). */
+  display_app?: number | null
 }
 
 /**
@@ -109,7 +111,9 @@ export interface SourceFocus {
  *
  *  - a **screen** capture has no window whose focus could be lost, so it keeps the
  *    documented behaviour: visible unless the app the scan was attributed to has been
- *    left;
+ *    left. Where native says whose window is on top on that display (`display_app`), that is
+ *    the app, then and now: the frontmost one may have no window there at all (a menu-bar
+ *    utility, an app on another monitor), and text credited to it never came back (#428);
  *  - a **window** capture with no native answer yet falls back to those same rules,
  *    rather than blanking text the reader asked for.
  */
@@ -117,8 +121,11 @@ export function shouldShowScannedText(
   source: SourceDescriptor | undefined | null,
   focus: SourceFocus | null | undefined,
   focusedAppName: string | null,
-  scannedApp: string | null
+  scannedApp: string | null,
+  scannedDisplayApp: number | null = null
 ): boolean {
+  if (source && isScreen(source) && scannedDisplayApp && focus?.display_app)
+    return scannedDisplayApp === focus.display_app
   const byApp = isSourceInForeground(source, focusedAppName) && shouldShowOverlay(scannedApp, focusedAppName)
   if (!source || isScreen(source) || !focus) return byApp
   return focus.focused && focus.present

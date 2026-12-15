@@ -62,6 +62,20 @@ test('a screen capture still follows the application it was attributed to', () =
   assert.equal(shouldShowScannedText(SCREEN, here, 'Safari', 'OpenEmu'), false)
 })
 
+test('a screen capture belongs to the app on top on that display, not the frontmost one', () => {
+  // #428: the last app in front before Kimochi was a menu-bar utility with no window. Text
+  // credited to it was hidden the moment the reader went back to the game.
+  const game = { ...here, display_app: 501 }
+  assert.equal(shouldShowScannedText(SCREEN, game, 'OpenEmu', 'Ice', 501), true)
+  // Typing in an app on another monitor leaves the game, and its text, where they are.
+  assert.equal(shouldShowScannedText(SCREEN, game, 'Discord', 'OpenEmu', 501), true)
+  // Another window over the game takes the text with it.
+  assert.equal(shouldShowScannedText(SCREEN, { ...here, display_app: 777 }, 'Safari', 'Safari', 501), false)
+  // No answer on either side: the application rules decide, as on the other platforms.
+  assert.equal(shouldShowScannedText(SCREEN, { ...here, display_app: null }, 'Safari', 'OpenEmu', 501), false)
+  assert.equal(shouldShowScannedText(SCREEN, game, 'OpenEmu', 'OpenEmu', null), true)
+})
+
 test('before native has answered, the application rules still decide', () => {
   // Blanking the text the reader asked for would be a worse guess than showing it.
   assert.equal(shouldShowScannedText(WINDOW, null, 'OpenEmu', 'OpenEmu'), true)

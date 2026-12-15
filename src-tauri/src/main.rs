@@ -5746,6 +5746,17 @@ fn spawn_focus_watch(handle: tauri::AppHandle, service: Shared) {
                 .unwrap_or_else(desktop);
             #[cfg(not(target_os = "linux"))]
             let current = desktop();
+            // Whose window is on top on the display being read: the frontmost application can be
+            // one with no window there (a menu-bar utility, an app on another monitor) (#428).
+            #[cfg(target_os = "macos")]
+            let current = SourceFocus {
+                display_app: watching
+                    .as_deref()
+                    .and_then(SourceId::parse)
+                    .filter(|id| id.is_display() && id.is_local())
+                    .and_then(|id| platform::display_front_pid(id.handle_u32()?, own_pid)),
+                ..current
+            };
             if previous != Some(current) {
                 previous = Some(current);
                 service.view.lock().unwrap().source_focus = current;

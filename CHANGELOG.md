@@ -20,6 +20,10 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - 🐧 **Niri (Flatpak):** choosing a window or screen in the system picker no longer fails straight away with "The shared screen or window has closed". The Flatpak reads Niri's screen sharing the same way the AppImage already does, and on any other desktop that shares the screen only through the graphics card, capture now adapts instead of failing.
 - 🐧 **Linux:** scrolling a dictionary pop-up or the Log with the mouse wheel no longer opens a lookup of whatever word ends up under the pointer. After you had used Shift once, a scroll with the pointer held still could open pop-up after pop-up until you switched windows.
 - 🐧 **Linux:** when a shared screen or window stops for good, Kimochi now lets it go. The desktop stops sharing straight away, and a shared screen clears back to choosing a source, as a closed window already did, instead of keeping a card whose Scan can't work.
+- 🔁 **Auto OCR** now stays on when the window you were reading closes or you switch to another source: it waits, then carries on with the next source you choose. It used to turn itself off, so you had to switch it back on each time.
+- 🍎 On Mac, text scanned from a whole **display** now stays on the game when you go back to it, so you can look words up. Before, if another app (even a menu-bar utility) had been in front before Kimochi, the text was read into the Log but never appeared over the game.
+- 🍎 On a Mac with a Retina display, capturing **Parallels Desktop** in full screen (and other apps that keep their title bar in a separate window) no longer leaves a black strip down the right side with the picture slightly shrunk.
+- 🍎 On Mac, the small icons some dictionaries use, like the 一 二 三 四 of 三省堂国語辞典, are now light on the dark theme in Yomitan's pop-up and search, instead of nearly invisible. On the light theme they're a proper black rather than grey.
 
 ## [1.4.0] - 2026-12-10
 

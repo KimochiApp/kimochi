@@ -368,7 +368,9 @@ not the scan on screen. The snapshot carries the selected source's as `ankiCrop`
 
 `clear_source` deselects the source: `lastSelectedSource` becomes null, so nothing is restored at
 the next launch either, and the scan on screen is dropped (a new revision). Saved crops stay, so
-choosing that source again brings its region back.
+choosing that source again brings its region back. Auto OCR keeps its setting (`autoOcrEnabled`):
+its loop stops while nothing is selected and starts again with the next source. A source that
+closes is deselected the same way.
 
 ## Capture and OCR
 
@@ -532,7 +534,9 @@ by z-order alone the captured window would never be in front once the overlay wa
 and its text would never come back.
 
 Three rules make it usable rather than merely correct. A **display** capture is always
-in front, because there is no window whose focus could be lost. While one of Kimochi's
+in front, because there is no window whose focus could be lost. On macOS it carries
+`display_app` instead, the pid whose window is on top on that display (ours aside): the overlay
+notes it when it scans and shows the text while it is the same. While one of Kimochi's
 **own** windows is the frontmost ordinary window the previous answer is *held*, because
 hovering the scanned text focuses the overlay and clicking the dictionary focuses the
 popup — recomputing then would hide the text being read and close the popup that took

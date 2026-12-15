@@ -448,6 +448,10 @@ pub struct SourceFocus {
     /// ever explained by which two windows were compared.
     pub front_window: u32,
     pub source_window: u32,
+    /// With a display as the source, the process whose window is on top on that display, our
+    /// own aside (`platform::display_front_pid`): what is being read there. `None` for a
+    /// window, and where the platform cannot say.
+    pub display_app: Option<u32>,
 }
 
 impl Default for SourceFocus {
@@ -464,6 +468,7 @@ impl Default for SourceFocus {
             covered: false,
             front_window: 0,
             source_window: 0,
+            display_app: None,
         }
     }
 }
@@ -526,6 +531,7 @@ pub fn source_focus(
         covered: false,
         front_window,
         source_window: 0,
+        display_app: None,
     };
     // No source chosen: nothing to hide.
     let Some(source_id) = source_id else {
@@ -545,6 +551,7 @@ pub fn source_focus(
         covered: false,
         front_window,
         source_window: window.handle_u32().unwrap_or(0),
+        display_app: None,
     };
     match front {
         None => seen,

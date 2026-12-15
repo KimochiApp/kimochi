@@ -59,6 +59,7 @@ import {
   installLinuxDictionaryImages,
   installPageActions,
   installLinuxScanInput,
+  installMonochromeImages,
   installScrollbarClearance,
   removeServiceWorker,
   RUNTIME_ID,
@@ -674,6 +675,7 @@ function install() {
   // (see /spike/audio-bridge.js). Fetching is the backend's, in the overlay.
   installAudioValidity(window, root, (value) => hub.log(value))
   installScrollbarClearance(window)
+  installMonochromeImages(window)
 
   // Links, downloads and file drops in Yomitan's own pages (/host/page-actions.js). The
   // dictionary window lets file drops reach Yomitan's import zone, so its own document refuses

@@ -267,6 +267,8 @@ const state = {
   rawAnnotations: [],
   geometry: true,
   scannedApp: null,
+  /** A display scan: the process whose window was on top there (`SourceFocus.display_app`). */
+  scannedDisplayApp: null,
   source: null,
   /** The selection as the shared view describes it (`{sourceId, type, ...}`). */
   viewSource: null,
@@ -1533,7 +1535,13 @@ function draw() {
     (controller.holdsText ||
       (overlayTextOn() &&
         ((waylandLayer && gamescopeFront) ||
-          shouldShowScannedText(state.source, state.sourceFocus, foreground.current, state.scannedApp))))
+          shouldShowScannedText(
+            state.source,
+            state.sourceFocus,
+            foreground.current,
+            state.scannedApp,
+            state.scannedDisplayApp
+          ))))
 
   const reason = !overlayTextOn()
     ? 'disabled'
@@ -3054,6 +3062,7 @@ async function applyResult(result, frame, job, outcome = { publish: true }) {
   state.source = job.source
   const kind = state.source?.kind ?? state.source?.type
   state.scannedApp = kind === 'window' ? (state.source.app ?? state.source.appName ?? null) : foreground.current
+  state.scannedDisplayApp = kind === 'window' ? null : (state.sourceFocus?.display_app ?? null)
   // Whichever native scan produced this is now accounted for, so the poll loop
   // does not treat its revision as new work and publish the same text twice.
   state.appliedScanId = result.nativeScanId ?? frame?.id ?? null
@@ -6107,11 +6116,15 @@ async function processView(view) {
     }
     state.crop = view.crop ?? null
     state.ankiCrop = view.ankiCrop ?? null
+    const hadSource = Boolean(state.viewSource?.sourceId)
     state.viewSource = view.source ?? null
     selectionVersion++
     cachedSelection = selection.sourceId
       ? { sourceId: selection.sourceId, source: view.source ?? null, crop: view.crop ?? null }
       : null
+    // Auto OCR stays on when its source closes: the loop stops here, and starts again with the
+    // next source chosen (#427).
+    if (hadSource !== Boolean(state.viewSource?.sourceId)) syncAutoScanner()
     syncReliableChannel()
     const kind = view.source?.kind ?? view.source?.type
     state.hover.isWindow = kind === 'window'

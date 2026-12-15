@@ -156,7 +156,9 @@ export function Transcript({ onOpenNotebook, visible }: TranscriptProps) {
   const openShot = useOpenShot()
   const hasActivity = useActivity().length > 0
   // Auto OCR running: the ticker then just says so (and the Log keeps room for it).
-  const autoOcr = Boolean(useViewState().state.autoOcrEnabled) && settings.inputSource === 'ocr'
+  // It stays on with no source chosen (the last one closed), but nothing is running then.
+  const view = useViewState().state
+  const autoOcr = Boolean(view.autoOcrEnabled && view.source) && settings.inputSource === 'ocr'
   // The scan feed is OCR's (a hooked game's lines speak for themselves: then it only says why a
   // scan read nothing into the Log), and it can be turned off.
   const showTicker = settings.showActivityTicker

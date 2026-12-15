@@ -1514,9 +1514,11 @@ try {
           return true
         })
         await evidence('restored')
-        await check('close-stops-auto', async () => {
+        // The closed window is let go; Auto OCR stays on for the next source (#427).
+        await check('close-clears-source', async () => {
           await command('close')
-          await until(async () => !(await state()).autoOcrEnabled, 10000)
+          await until(async () => !(await state()).source, 10000)
+          assert((await state()).autoOcrEnabled, 'Auto OCR stays enabled')
           return true
         })
       }

@@ -794,6 +794,68 @@ fn front_window_number(pid: i32) -> Option<(u32, i32)> {
     })
 }
 
+/// The process whose window is on top on one display, leaving out `own_pid`'s.
+///
+/// Not the frontmost application: a menu-bar utility is frontmost with no window at all, and so
+/// is an application on another monitor. A scan of a display belongs to what is seen there.
+/// Geometry and pids only, so it needs no Screen Recording permission.
+pub fn display_front_pid(display: u32, own_pid: u32) -> Option<u32> {
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let screen = CGDisplayBounds(display);
+        // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, front to back.
+        let ptr = CGWindowListCopyWindowInfo(1 | (1 << 4), 0);
+        if ptr.is_null() {
+            return None;
+        }
+        let list: Retained<objc2_foundation::NSArray<NSDictionary<NSString, AnyObject>>> =
+            Retained::from_raw(ptr.cast())?;
+        top_pid(
+            list.iter().filter_map(|entry| {
+                let number = |key: &NSString| -> Option<f64> {
+                    entry.objectForKey(key).map(|value| msg_send![&*value, doubleValue])
+                };
+                let dict = entry.objectForKey(ns_string!("kCGWindowBounds"))?;
+                let mut b = Bounds { origin: Point { x: 0., y: 0. }, size: Size { width: 0., height: 0. } };
+                if !CGRectMakeWithDictionaryRepresentation(Retained::as_ptr(&dict).cast(), &mut b) {
+                    return None;
+                }
+                Some(Stacked {
+                    pid: number(ns_string!("kCGWindowOwnerPID"))? as u32,
+                    layer: number(ns_string!("kCGWindowLayer")).unwrap_or(1.) as u32,
+                    alpha: number(ns_string!("kCGWindowAlpha")).unwrap_or(1.),
+                    bounds: rect_of(&b),
+                })
+            }),
+            &rect_of(&screen),
+            own_pid,
+        )
+    })
+}
+
+fn rect_of(b: &Bounds) -> Rect {
+    Rect { x: b.origin.x, y: b.origin.y, width: b.size.width, height: b.size.height }
+}
+
+/// One window of the window server's front-to-back list.
+struct Stacked {
+    pid: u32,
+    layer: u32,
+    alpha: f64,
+    bounds: Rect,
+}
+
+/// The first window with a readable part on `screen` that is not ours.
+fn top_pid(windows: impl IntoIterator<Item = Stacked>, screen: &Rect, own_pid: u32) -> Option<u32> {
+    windows
+        .into_iter()
+        .find(|w| {
+            let across = (w.bounds.x + w.bounds.width).min(screen.x + screen.width) - w.bounds.x.max(screen.x);
+            let down = (w.bounds.y + w.bounds.height).min(screen.y + screen.height) - w.bounds.y.max(screen.y);
+            w.pid != own_pid && readable_window(w.layer, w.alpha, across, down)
+        })
+        .map(|w| w.pid)
+}
+
 /// PNG for an application's icon, chosen from the representation closest to `target`
 /// so a 32-point row does not carry a 512-pixel icon.
 ///
@@ -933,6 +995,19 @@ mod window_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_display_belongs_to_the_window_on_top_of_it() {
+        let screen = Rect { x: 0., y: 0., width: 1728., height: 1117. };
+        let at =
+            |pid, layer, x, width| Stacked { pid, layer, alpha: 1., bounds: Rect { x, y: 40., width, height: 600. } };
+        // Ours, a menu-bar utility's panel, and an app on the monitor to the right, then the game.
+        let stack = || vec![at(1, 0, 0., 800.), at(2, 25, 0., 800.), at(3, 0, 1728., 900.), at(4, 0, 100., 900.)];
+        assert_eq!(top_pid(stack(), &screen, 1), Some(4));
+        // A window with only its edge on this display is not what is being read here.
+        assert_eq!(top_pid([at(5, 0, 1700., 900.), at(4, 0, 100., 900.)], &screen, 1), Some(4));
+        assert_eq!(top_pid([at(1, 0, 0., 800.)], &screen, 1), None);
+    }
 
     #[test]
     fn picker_rejects_helper_surfaces_but_keeps_normal_windows() {

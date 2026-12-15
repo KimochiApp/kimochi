@@ -371,17 +371,44 @@ export function installAudioValidity(win, root, log) {
  */
 export function installScrollbarClearance(win) {
   if (win.__KIMOCHI_PLATFORM__?.os !== 'linux') return
+  addResultStyle(
+    win,
+    'kimochiScrollbarClearance',
+    '.entry { padding-right: calc(var(--entry-horizontal-padding) + 20px); }'
+  )
+}
+
+/** One `<style>` of ours, last in the head of a page that shows dictionary results. */
+function addResultStyle(win, name, css) {
   if (!['/popup.html', '/search.html'].includes(win.location.pathname)) return
   const d = win.document
   const inject = () => {
-    if (!d.head || d.head.querySelector('style[data-kimochi-scrollbar-clearance]')) return
+    if (!d.head || [...d.head.querySelectorAll('style')].some((style) => name in style.dataset)) return
     const style = d.createElement('style')
-    style.dataset.kimochiScrollbarClearance = ''
-    style.textContent = '.entry { padding-right: calc(var(--entry-horizontal-padding) + 20px); }'
+    style.dataset[name] = ''
+    style.textContent = css
     d.head.append(style)
   }
   if (d.head) inject()
   else d.addEventListener('DOMContentLoaded', inject, { once: true })
+}
+
+/**
+ * Dictionary images marked `appearance: monochrome` (三省堂国語辞典's 一 二 三 四 sense icons) in the
+ * text's colour. Yomitan colours them with a `drop-shadow` filter (css/structured-content.css), and
+ * WebKit draws no shadow with less than a pixel of blur: they stayed dark on the dark theme and
+ * came out grey on the light one (#430). Painted black, then lightened for the theme, they end up
+ * the colour Chrome gives them. Only WebKit knows `-webkit-hyphens`; WebView2 keeps Yomitan's own.
+ */
+const MONOCHROME_IMAGES_CSS = `
+@supports (-webkit-hyphens: none) {
+  :root .gloss-image-link[data-appearance=monochrome] .gloss-image { filter: brightness(0) invert(0.067); }
+  :root[data-theme=dark] .gloss-image-link[data-appearance=monochrome] .gloss-image { filter: brightness(0) invert(0.94); }
+}`
+
+/** The rule above, in every pop-up and search page: over the game, from the Log and in the panels. */
+export function installMonochromeImages(win) {
+  addResultStyle(win, 'kimochiMonochromeImages', MONOCHROME_IMAGES_CSS)
 }
 
 /**

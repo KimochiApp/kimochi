@@ -156,6 +156,7 @@ pub fn source_focus(source: Option<&str>) -> Option<crate::state::SourceFocus> {
         covered: !focused && Some(front) == own,
         front_window: front,
         source_window: source.and_then(linux_gamescope::app_of).unwrap_or(0),
+        display_app: None,
     })
 }
 

@@ -679,9 +679,9 @@ pub fn anki_crop_for_key(service: &Service, key: &str) -> Option<Crop> {
 pub fn clear(service: &Service) -> Result<Value, String> {
     service.settings.set_many(&[(&["lastSelectedSource"], Value::Null)])?;
     let previous = service.selection.lock().unwrap().take();
+    // Auto OCR stays as the reader set it (#427): the loop waits while nothing is selected
+    // (`syncAutoScanner` in `ui/overlay.js`) and carries on with the next source chosen.
     let mut view = service.view.lock().unwrap();
-    // With nothing to watch, automatic scanning could only fail until it gave up.
-    view.auto_ocr = false;
     if previous.is_some() {
         view.scan = None;
         view.regions.clear();

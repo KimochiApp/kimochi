@@ -247,11 +247,16 @@ impl Live {
 /// drawn below and to the left of the one it read. Measured from a frame that was scaled, the
 /// stream is started again at the surface's own size, and frames are cut to the window's frame:
 /// the bottom of the surface, where the hidden title bar is above it.
-fn surface_of(scale: f64, content: screencapturekit::cg::CGRect) -> Option<(u32, u32)> {
+///
+/// `content` is in points and `backing` is the display's pixels per point: on a Retina display the
+/// surface is twice what the rect alone says. Left out, it came to less than the window's own
+/// frame and was ignored, so Parallels Desktop in full screen kept its band (#429).
+fn surface_of(backing: f64, scale: f64, content: screencapturekit::cg::CGRect) -> Option<(u32, u32)> {
     if !(scale > 0.05 && scale < 0.995) {
         return None;
     }
-    let (width, height) = ((content.size.width / scale).round(), (content.size.height / scale).round());
+    let pixels = |points: f64| (points * backing / scale).round();
+    let (width, height) = (pixels(content.size.width), pixels(content.size.height));
     // The same bound as a source's own size (`resolve`): a frame with a nonsense scale or rect
     // must not ask ScreenCaptureKit for a stream of any size at all.
     (width.is_finite() && height.is_finite() && width >= 1. && height >= 1. && width * height <= MAX_PIXELS)
@@ -385,7 +390,7 @@ fn frame_from_stream(
         }
         bounds = Some(rect(on_screen));
         let content = info.as_ref().and_then(|i| Some((i.content_scale?, i.content_rect?)));
-        if let Some((width, height)) = content.and_then(|(scale, rect)| surface_of(scale, rect)) {
+        if let Some((width, height)) = content.and_then(|(fit, rect)| surface_of(scale, fit, rect)) {
             // Scaled to fit: a stream at the frame's size of a larger surface, or a surface
             // that has grown since.
             let grown = width.abs_diff(live.width) > 1 || height.abs_diff(live.height) > 1;
@@ -678,18 +683,28 @@ mod tests {
             origin: CGPoint { x: 0., y: 0. },
             size: CGSize { width: 3338.005_323_410_034, height: 1_439.999_970_912_933_3 },
         };
-        assert_eq!(surface_of(0.970_350_384_712_219_2, content), Some((3440, 1484)));
-        assert_eq!(surface_of(1.0, content), None, "an unscaled frame needs no surface");
-        assert_eq!(surface_of(f64::NAN, content), None);
+        assert_eq!(surface_of(1.0, 0.970_350_384_712_219_2, content), Some((3440, 1484)));
+        assert_eq!(surface_of(1.0, 1.0, content), None, "an unscaled frame needs no surface");
+        assert_eq!(surface_of(1.0, f64::NAN, content), None);
+    }
+
+    #[test]
+    fn a_retina_surface_is_measured_in_pixels() {
+        // Recorded on a 2x display: a 756x474 pt window with a 38 pt title bar above it, the shape
+        // of Parallels Desktop in full screen (#429). The rect is in points, the stream in pixels.
+        let content = CGRect { origin: CGPoint { x: 0., y: 0. }, size: CGSize { width: 699.890625, height: 474. } };
+        let surface = surface_of(2.0, 0.92578125, content);
+        assert_eq!(surface, Some((1512, 1024)));
+        assert_eq!(frame_in_surface(surface.unwrap(), (1512, 948)), [0, 76, 1512, 948]);
     }
 
     #[test]
     fn a_surface_past_the_size_limit_is_not_streamed() {
         let content = CGRect { origin: CGPoint { x: 0., y: 0. }, size: CGSize { width: 3000., height: 2000. } };
-        assert_eq!(surface_of(0.5, content), Some((6000, 4000)));
-        assert_eq!(surface_of(0.06, content), None, "50000x33333 is past 64 megapixels");
+        assert_eq!(surface_of(1.0, 0.5, content), Some((6000, 4000)));
+        assert_eq!(surface_of(1.0, 0.06, content), None, "50000x33333 is past 64 megapixels");
         let empty = CGRect { origin: CGPoint { x: 0., y: 0. }, size: CGSize { width: 0., height: 0. } };
-        assert_eq!(surface_of(0.5, empty), None);
+        assert_eq!(surface_of(1.0, 0.5, empty), None);
     }
 
     #[test]
