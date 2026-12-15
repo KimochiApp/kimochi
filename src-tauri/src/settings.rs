@@ -129,7 +129,7 @@ pub fn defaults() -> Value {
         // Card enhancement's tags, on every new card (card_tags.rs).
         "cardTags": { "enabled": true, "tags": crate::card_tags::DEFAULT_TAGS },
         // Card enhancement's screenshot (screenshots.rs).
-        "cardScreenshot": { "enabled": true, "field": "Picture", "kept": 50 },
+        "cardScreenshot": { "enabled": true, "field": "Picture", "kept": 50, "cropBars": true },
         // Card enhancement's bold word, in the Yomitan API pop-up's cards (frontend boldWord.ts).
         "cardBoldWord": true,
         "screenshotAnnotations": true,
@@ -578,7 +578,7 @@ fn default_hotkeys_for(steam_deck: bool) -> Map<String, Value> {
         json!({
             "name": "Scan",
             "accelerator": DEFAULT_KEYS.0,
-            "description": "Trigger OCR scan on current source",
+            "description": "Read the text on the source",
             "enabled": true,
             "gamepadButtons": []
         }),
@@ -588,7 +588,7 @@ fn default_hotkeys_for(steam_deck: bool) -> Map<String, Value> {
         json!({
             "name": "Quick Shot",
             "accelerator": QUICK_SHOT_KEY,
-            "description": "Draw an area anywhere on screen and read it",
+            "description": "Draw an area anywhere and read it",
             "enabled": true,
             "gamepadButtons": []
         }),
@@ -598,7 +598,7 @@ fn default_hotkeys_for(steam_deck: bool) -> Map<String, Value> {
         json!({
             "name": "Radial menu",
             "accelerator": DEFAULT_KEYS.1,
-            "description": "Open the radial menu over your source",
+            "description": "Open the radial menu",
             "enabled": true,
             "gamepadButtons": menu_chord
         }),

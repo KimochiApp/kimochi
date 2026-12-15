@@ -8,13 +8,13 @@
 //! - **Keeping**: JPEG files in `<app local data>/screenshots/`, indexed by `shots.json`, the newest
 //!   `cardScreenshot.kept`. Served at `capture://localhost/shot/<scan>` (the picture) and
 //!   `…/shot/<scan>/card` (what a card gets: the Anki crop area, if the source has one, at card
-//!   size). Announced as `screenshot-added`.
+//!   size, without black bars: `letterbox`). Announced as `screenshot-added`.
 //! - **Cards**: after a card is added (a dictionary extension's `addNote` through the AnkiConnect
 //!   relay, or Kimochi's own pop-up through `screenshot_attach`), the scan whose text matches the
 //!   card's sentence puts its picture in the card's picture field, when that is empty.
 //!   Hachidori's own screenshot (`capture_frame_source`) is the same card picture.
 //!
-//! Settings: `cardScreenshot` `{enabled, field, kept}`.
+//! Settings: `cardScreenshot` `{enabled, field, kept, cropBars}`.
 use crate::reader::ankiconnect;
 use crate::settings::Settings;
 use base64::Engine as _;
@@ -47,11 +47,13 @@ pub struct Config {
     pub field: String,
     /// Screenshots kept on disk.
     pub kept: usize,
+    /// Cut black letterbox and pillarbox bars from a card's picture (`letterbox`).
+    pub crop_bars: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: true, field: "Picture".into(), kept: 50 }
+        Self { enabled: true, field: "Picture".into(), kept: 50, crop_bars: true }
     }
 }
 
@@ -291,8 +293,8 @@ impl Screenshots {
     }
 }
 
-/// `scan`'s picture as a card gets it: the source's Anki crop area when it has one, no larger
-/// than `CARD_EDGE`, as JPEG.
+/// `scan`'s picture as a card gets it: the source's Anki crop area when it has one, without its
+/// black bars (`cropBars`), no larger than `CARD_EDGE`, as JPEG.
 pub fn card_picture(app: &tauri::AppHandle, shot: &Shot) -> Result<Vec<u8>, String> {
     let service = app.try_state::<Arc<Screenshots>>().ok_or("Screenshots are not available.")?;
     let jpeg = service.read(shot).ok_or("The screenshot is no longer kept.")?;
@@ -307,6 +309,9 @@ pub fn card_picture(app: &tauri::AppHandle, shot: &Shot) -> Result<Vec<u8>, Stri
         if let Some([x, y, w, h]) = scaled_crop(&crop, picture.width(), picture.height()) {
             picture = image::imageops::crop_imm(&picture, x, y, w, h).to_image();
         }
+    }
+    if service.config().crop_bars {
+        picture = crate::letterbox::crop(picture);
     }
     encode(picture, CARD_EDGE, CARD_QUALITY)
 }

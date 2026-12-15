@@ -125,7 +125,7 @@ if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
         await controller.runItem(id === 'pause-scan' ? 'scan' : 'dictionary')
         return rpc('action', { name: 'pauseRan', reading: controller.mode !== 'idle' })
       }
-      return rpc('action', { name: { auto: 'toggleAutoOcr', pause: 'menuPause' }[id] ?? id })
+      return rpc('action', { name: { auto: 'toggleAutoOcr', pause: 'menuPause', 'quick-shot': 'quickShot' }[id] ?? id })
     },
     scan: async () => {
       const result = await rpc('scan')

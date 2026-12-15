@@ -1,7 +1,7 @@
 /**
- * Settings → Shortcuts & Controls, second half: enable gamepad input, scan after a game button,
- * the buttons Game Mode uses (the controller menu and Read along), pick the primary controller,
- * test it.
+ * Settings → Shortcuts & Controls, last part: turn controller input on, the buttons the radial menu
+ * and Read along use, scan after a game's button, pick the primary controller, test it. The
+ * commands' own buttons are in their rows above; the lookup button is under Look up.
  */
 import { lookupKeyWord } from '@ui/lookup-key'
 import { useLookupKey } from '../../bridge/useLookupKey'
@@ -30,55 +30,22 @@ const BUTTON_GROUPS: {
   rows: { key: keyof ControllerButtons; label: string; description: string }[]
 }[] = [
   {
-    title: 'Radial menu buttons',
-    description:
-      'Buttons used while the radial menu or the dictionary is open. The D-pad moves between items and words.',
+    title: 'Menu buttons',
+    description: 'While the radial menu or a pop-up is open. The D-pad moves between items and words.',
     rows: [
-      {
-        key: 'confirm',
-        label: 'Select',
-        description:
-          'Choose a menu item. On a word, move into the dictionary pop-up to use its buttons; there, press the chosen button. In the full-screen dictionary, add the entry to Anki.'
-      },
-      {
-        key: 'back',
-        label: 'Back',
-        description: 'Close the menu, leave the pop-up for the text, or leave the dictionary for the game.'
-      }
+      { key: 'confirm', label: 'Select', description: 'Choose an item, or press a button in the pop-up.' },
+      { key: 'back', label: 'Back', description: 'Close the menu or the pop-up.' }
     ]
   },
   {
-    title: 'Reading',
-    description:
-      'While stepping through the text. The left stick moves a free cursor that looks up the character it rests on; the right stick scrolls the pop-up.',
+    title: 'Read along buttons',
+    description: 'The left stick looks up the character it rests on; the right stick scrolls the pop-up.',
     rows: [
-      {
-        key: 'toggleUnit',
-        label: 'Word or character',
-        description: 'Step by word, or by character to start a lookup anywhere in a word.'
-      },
-      {
-        key: 'playAudio',
-        label: 'Play audio',
-        description: "Play the word's pronunciation from the dictionary pop-up."
-      },
-      {
-        key: 'previousDefinition',
-        label: 'Previous definition',
-        description:
-          'Jump up the dictionary pop-up to the definition before, or to the entry before in the full-screen dictionary.'
-      },
-      {
-        key: 'nextDefinition',
-        label: 'Next definition',
-        description:
-          'Jump down the dictionary pop-up to the next definition, or to the next entry in the full-screen dictionary.'
-      },
-      {
-        key: 'showControls',
-        label: 'Show all controls',
-        description: 'A list of every control, over the game.'
-      }
+      { key: 'toggleUnit', label: 'Word or character', description: 'Step by word, or by character.' },
+      { key: 'playAudio', label: 'Play audio', description: "Play the word's audio." },
+      { key: 'previousDefinition', label: 'Previous definition', description: 'Jump to the definition before.' },
+      { key: 'nextDefinition', label: 'Next definition', description: 'Jump to the next definition.' },
+      { key: 'showControls', label: 'Show all controls', description: 'List every control over the game.' }
     ]
   }
 ]
@@ -98,7 +65,7 @@ function sharedWith(buttons: ControllerButtons, key: keyof ControllerButtons): s
  * and moving the pointer. A Steam Deck's L4 by default, read from the Deck itself whatever Steam's
  * layout makes of it.
  */
-function LookupButtonRow({ disabled }: { disabled: boolean }): ReactNode {
+export function LookupButtonRow({ disabled }: { disabled: boolean }): ReactNode {
   const [settings, setSettings] = useSetting<GamepadSettings>('gamepadSettings', { enabled: true })
   const key = useLookupKey()
   const { os } = useCapabilities()
@@ -117,7 +84,7 @@ function LookupButtonRow({ disabled }: { disabled: boolean }): ReactNode {
       label="Lookup button"
       disabled={disabled}
       badge={shared.length > 0 ? <Badge tone="warn">Same as {shared.join(', ')}</Badge> : undefined}
-      description={`Hold it and move the pointer over text to look words up, as if you held ${name}.`}
+      description={`Hold it to look up words under the pointer, like ${name}.`}
     >
       <GamepadButtonCapture
         value={settings.lookupButton ?? undefined}
@@ -153,9 +120,9 @@ function ScanAfterButtonSection(): ReactNode {
   return (
     <SettingsSection
       title="Scan after a button press"
-      description="Automatically scan after you press a button on your gamepad."
+      description="Scan when you press a game's button, such as the one that moves its text on."
     >
-      <SettingsRow label="Button" controlId="autoscan-enabled" description="Choose the button that triggers a scan.">
+      <SettingsRow label="Button" controlId="autoscan-enabled">
         <GamepadButtonCapture
           value={settings.gamepadButton}
           onChange={(button) =>
@@ -175,7 +142,7 @@ function ScanAfterButtonSection(): ReactNode {
           onCheckedChange={(enabled) => update({ enabled })}
         />
       </SettingsRow>
-      <SettingsRow label="Delay" description="How long to wait before scanning.">
+      <SettingsRow label="Delay" description="How long to wait for the next line.">
         <Select
           aria-label="Scan delay"
           value={settings.scanDelay.toString()}
@@ -277,31 +244,30 @@ export function GamepadSections(): ReactNode {
 
   return (
     <>
-      <SettingsSection title="Gamepad">
+      <SettingsSection title="Controller">
         <SettingsRow
-          label="Enable gamepad support"
+          label="Use a controller"
           controlId="gamepad-enabled"
-          description="Use a gamepad controller to trigger shortcuts and scans."
+          description="Its buttons run the commands above."
         >
           <Switch id="gamepad-enabled" checked={enabled} onCheckedChange={(checked) => setGamepadEnabled(checked)} />
         </SettingsRow>
         {enabled && gamepadSource === 'none' && (
           <div className="settings-note">
-            <Callout tone="warn">No gamepad has been detected.</Callout>
+            <Callout tone="warn">No controller detected.</Callout>
           </div>
         )}
-        <LookupButtonRow disabled={!enabled} />
       </SettingsSection>
-
-      {/* Shown with gamepad support off too (the buttons disabled), so the bindings stay visible. */}
-      <ScanAfterButtonSection />
 
       <ControllerButtonSections />
 
+      {/* Shown with gamepad support off too, so the binding stays visible. */}
+      <ScanAfterButtonSection />
+
       {enabled && (
-        <SettingsSection title="Connected gamepads">
+        <SettingsSection title="Connected controllers">
           {gamepads.length === 0 ? (
-            <SettingsRow label="No gamepads detected" description="Connect a controller and press any button." />
+            <SettingsRow label="No controllers detected" description="Connect one and press any button." />
           ) : (
             gamepads.map((gp) => {
               const active = gp.index === gamepadState.activeGamepadIndex
@@ -341,7 +307,7 @@ export function GamepadSections(): ReactNode {
       )}
 
       {enabled && gamepads.length > 0 && (
-        <SettingsSection title="Button test" description="Press buttons on your controller to see them light up.">
+        <SettingsSection title="Button test" description="Press buttons to see them light up.">
           <div className="gamepad-test" role="group" aria-label="Button test">
             {gamepadState.buttonStates.map((pressed, index) => (
               <span key={index} className="gamepad-key" data-pressed={pressed ? '' : undefined}>

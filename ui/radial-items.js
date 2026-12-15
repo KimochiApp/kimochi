@@ -7,88 +7,45 @@
  * Controls → Radial menu, which edits it. Nothing stored means the default menu, so a menu saved
  * before an action existed, or with ids since retired, still comes out usable, and never empty.
  *
- * Each item's shortcut is an ordinary hotkey (`hotkeys.<hotkey>`: keys and a controller chord),
- * registered natively like Scan's; native emits it as an action the overlay runs with
- * `controller.runItem`. Mirrored by `HOTKEY_ACTIONS` and `default_hotkeys` in Rust.
+ * Each item runs a command (ui/commands.js) whose shortcut is an ordinary hotkey
+ * (`hotkeys.<hotkey>`: keys and a controller chord), registered natively like Scan's; native emits
+ * it as an action the overlay runs with `controller.runItem` (Quick Shot's runs Quick Shot itself).
+ * Mirrored by `HOTKEY_ACTIONS` and `default_hotkeys` in Rust.
  */
 
+import { command } from './commands.js'
+
 /**
- * Every action the menu can hold, in the default order. `hotkey` is the action name native
- * dispatches for its shortcut; `when` says where the item applies: `ocr` only with an OCR source,
- * `hooker` only with the Text Hooker, otherwise always. `optional` items are not in the menu as it
- * ships: the reader adds them (Settings → Radial menu) or only uses their shortcut.
+ * Every action the menu can hold, in the default order. `hotkey` is the command it runs, whose
+ * binding (ui/commands.js) is the same one the Shortcuts & Controls list sets; `label` is its name
+ * on the ring, and its description is the command's. `when` says where the item applies: `ocr`
+ * only with an OCR source, `hooker` only with the Text Hooker, otherwise always. `optional` items
+ * are not in the menu as it ships: the reader adds them (Settings → Radial menu) or only uses
+ * their shortcut.
  *
  * @type {readonly {id: string, label: string, hotkey: string, description: string, when?: 'ocr'|'hooker', optional?: boolean}[]}
  */
 export const RADIAL_ITEMS = [
-  {
-    id: 'scan',
-    label: 'Scan',
-    hotkey: 'menuScan',
-    description: 'Scan the game, then read along with the new text.',
-    when: 'ocr'
-  },
-  {
-    id: 'dictionary',
-    label: 'Read along',
-    hotkey: 'menuReadAlong',
-    description: 'Step through the text word by word with the dictionary.'
-  },
-  {
-    id: 'auto',
-    label: 'Auto OCR',
-    hotkey: 'menuAutoOcr',
-    description: 'Turn automatic scanning on or off.',
-    when: 'ocr'
-  },
-  {
-    id: 'card',
-    label: 'Text Hooker',
-    hotkey: 'menuTextHooker',
-    description: "The hooked text and the card's settings.",
-    when: 'hooker'
-  },
-  {
-    id: 'history',
-    label: 'Recent text',
-    hotkey: 'menuRecentText',
-    description: 'Lines read earlier, to read along with again.'
-  },
-  {
-    id: 'controls',
-    label: 'Kimochi',
-    hotkey: 'menuKimochi',
-    description: "Open Kimochi's window."
-  },
-  {
-    id: 'ocr-settings',
-    label: 'Settings',
-    hotkey: 'menuSettings',
-    description: "Open Kimochi's settings: OCR settings with an OCR source."
-  },
-  {
-    id: 'pause',
-    label: 'Pause game',
-    hotkey: 'menuPause',
-    description: 'Pause the game so a pop-up or tooltip stays up while you read it. Again, Escape or B to resume.',
-    optional: true
-  },
-  {
-    id: 'pause-scan',
-    label: 'Pause & scan',
-    hotkey: 'menuPauseScan',
-    description: 'Pause the game, then scan it and read along with the new text.',
-    when: 'ocr',
-    optional: true
-  },
-  {
-    id: 'pause-read-along',
-    label: 'Pause & read along',
-    hotkey: 'menuPauseReadAlong',
-    description: 'Pause the game, then step through its text word by word with the dictionary.',
-    optional: true
-  }
-]
+  { id: 'scan', label: 'Scan', hotkey: 'menuScan', when: 'ocr' },
+  { id: 'dictionary', label: 'Read along', hotkey: 'menuReadAlong' },
+  { id: 'auto', label: 'Auto OCR', hotkey: 'menuAutoOcr', when: 'ocr' },
+  { id: 'card', label: 'Text Hooker', hotkey: 'menuTextHooker', when: 'hooker' },
+  { id: 'history', label: 'Recent text', hotkey: 'menuRecentText' },
+  { id: 'controls', label: 'Kimochi', hotkey: 'menuKimochi' },
+  { id: 'ocr-settings', label: 'Settings', hotkey: 'menuSettings' },
+  { id: 'pause', label: 'Pause game', hotkey: 'menuPause', optional: true },
+  { id: 'pause-scan', label: 'Pause & scan', hotkey: 'menuPauseScan', when: 'ocr', optional: true },
+  { id: 'pause-read-along', label: 'Pause & read along', hotkey: 'menuPauseReadAlong', optional: true },
+  // Runs the Quick Shot command itself (`quickShot`), as its own shortcut does.
+  { id: 'quick-shot', label: 'Quick Shot', hotkey: 'quickShot', optional: true }
+].map((item) => ({ ...item, description: command(item.hotkey)?.description ?? '' }))
+
+/**
+ * The most items the ring shows for one kind of source. Eight is what the stick and the D-pad
+ * can still aim at comfortably: each item gets 45° (one per direction, diagonals included), and
+ * the names under the icons stay clear of one another on the ring.
+ */
+export const RADIAL_MENU_MAX = 8
 
 /** The menu as it ships: every action that is not optional, in catalogue order. */
 export const DEFAULT_RADIAL_MENU = RADIAL_ITEMS.filter((item) => !item.optional).map((item) => item.id)
@@ -141,7 +98,7 @@ export function missingRadialItems(menu) {
  */
 export function addRadialItem(menu, id) {
   const ids = effectiveRadialMenu(menu)
-  if (!radialItem(id) || ids.includes(id)) return ids
+  if (!canAddRadialItem(ids, id)) return ids
   const rank = catalogueRank(id)
   const at = ids.findIndex((other) => catalogueRank(other) > rank)
   return at < 0 ? [...ids, id] : [...ids.slice(0, at), id, ...ids.slice(at)]
@@ -186,13 +143,30 @@ export function reorderShownItems(menu, shown) {
  */
 export function radialItemsFor(stored, hooked) {
   const ids = effectiveRadialMenu(stored)
-  const applies = (id) => {
-    const when = radialItem(id)?.when
-    return when === undefined || (when === 'hooker') === hooked
-  }
-  const shown = ids.filter(applies)
+  const shown = ids.filter((id) => appliesTo(id, hooked))
   if (shown.length > 0) return shown.map((id) => ({ id, inapplicable: false }))
   return ids.map((id) => ({ id, inapplicable: true }))
+}
+
+/** Whether an item applies with one kind of source (`hooked`: the Text Hooker). */
+function appliesTo(id, hooked) {
+  const when = radialItem(id)?.when
+  return when === undefined || (when === 'hooker') === hooked
+}
+
+/** How many of `menu`'s items the ring shows with one kind of source (`hooked`: the Text Hooker). */
+export function radialMenuCount(menu, hooked) {
+  return effectiveRadialMenu(menu).filter((id) => appliesTo(id, hooked)).length
+}
+
+/**
+ * Whether `id` can be added: it is not in the menu yet, and the ring of every kind of source it
+ * shows with has room for it (`RADIAL_MENU_MAX`). A menu saved fuller than that keeps its items.
+ */
+export function canAddRadialItem(menu, id) {
+  const ids = effectiveRadialMenu(menu)
+  if (!radialItem(id) || ids.includes(id)) return false
+  return [false, true].every((hooked) => !appliesTo(id, hooked) || radialMenuCount(ids, hooked) < RADIAL_MENU_MAX)
 }
 
 /** A hotkey's chord: `gamepadButtons`, or the legacy single `gamepadButton`; sorted, each once. */
@@ -233,12 +207,15 @@ export default {
   RADIAL_ITEMS,
   DEFAULT_RADIAL_MENU,
   RADIAL_MENU_SETTING,
+  RADIAL_MENU_MAX,
   radialItem,
   radialItemForHotkey,
   effectiveRadialMenu,
   isDefaultRadialMenu,
   missingRadialItems,
   addRadialItem,
+  canAddRadialItem,
+  radialMenuCount,
   canRemoveRadialItem,
   removeRadialItem,
   reorderShownItems,

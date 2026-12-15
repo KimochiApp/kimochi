@@ -30,7 +30,7 @@ export function HoverLookupRow(): ReactNode {
       description={
         forced
           ? 'Always on here: this desktop doesn’t report Shift to the overlay, so hovering a word looks it up without a key.'
-          : 'Rest the pointer on a word on the overlay to look it up, no key needed. The pop-up closes once the pointer leaves the line and the pop-up.'
+          : 'Rest the pointer on a word to look it up, no key needed.'
       }
     >
       <Switch

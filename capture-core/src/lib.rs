@@ -41,6 +41,7 @@ pub use linux_gamescope::GamescopeCapture;
 pub use linux_native::NativeCapture;
 
 pub mod audio;
+pub mod counters;
 pub mod hash;
 pub mod ids;
 pub mod pixels;

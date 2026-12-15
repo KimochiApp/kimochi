@@ -146,10 +146,20 @@ fn start_heartbeat(app: &tauri::AppHandle, restored: Option<u64>) {
 fn heartbeat(app: &tauri::AppHandle, mut restored: Option<u64>) {
     let mut sampler = crate::vitals::Sampler::default();
     let mut last: Option<std::time::Instant> = None;
+    let mut surges = Surges::default();
     loop {
-        std::thread::sleep(HEARTBEAT);
+        // Between beats, memory is checked every second: a leak of a gigabyte a second (#420)
+        // fills a machine in the time a few beats take, so its first moments are caught as they
+        // happen, in detail (`memory-surge`).
+        for _ in 0..HEARTBEAT.as_secs() {
+            std::thread::sleep(SURGE_CHECK);
+            if verbose() {
+                surges.check(app, &mut sampler);
+            }
+        }
         if !verbose() {
             last = None;
+            surges = Surges::default();
             continue;
         }
         if let Some(until) = restored.take() {
@@ -174,6 +184,63 @@ fn heartbeat(app: &tauri::AppHandle, mut restored: Option<u64>) {
                 let _ = file.sync_data();
             }
         }
+    }
+}
+
+/// How often the heartbeat checks Kimochi's own memory between beats.
+const SURGE_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
+/// Growth since the last surge record (or since checking began) that makes a `memory-surge`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const SURGE_KB: u64 = 256 * 1024;
+/// At most this many `memory-surge` records per run of verbose logging: a runaway leak makes
+/// one a second, and the first minute says everything.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const SURGE_LIMIT: u32 = 60;
+
+/// Watches Kimochi's resident memory for sudden growth (#420).
+#[derive(Default)]
+struct Surges {
+    /// The resident size the next surge is measured from, in kB.
+    baseline: Option<u64>,
+    /// Records made so far.
+    made: u32,
+}
+
+impl Surges {
+    #[cfg(target_os = "linux")]
+    fn check(&mut self, app: &tauri::AppHandle, sampler: &mut crate::vitals::Sampler) {
+        let Some(rss) = crate::vitals::own_rss_kb() else { return };
+        let Some(baseline) = self.baseline else {
+            self.baseline = Some(rss);
+            return;
+        };
+        if rss < baseline {
+            // Shrinking moves the baseline down, so growth back up counts from the low point.
+            self.baseline = Some(rss);
+            return;
+        }
+        if rss - baseline < SURGE_KB || self.made >= SURGE_LIMIT {
+            return;
+        }
+        self.made += 1;
+        self.baseline = Some(rss);
+        // The events counted since the last beat, without taking them from it.
+        let counts = COUNTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or_default();
+        let mut record = json!({
+            "check": "memory-surge",
+            "rssMb": rss / 1024,
+            "grewMb": (rss - baseline) / 1024,
+            "counts": counts,
+        });
+        if let (Some(object), Value::Object(detail)) = (record.as_object_mut(), sampler.surge()) {
+            object.extend(detail);
+        }
+        trace(app, record);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn check(&mut self, _: &tauri::AppHandle, _: &mut crate::vitals::Sampler) {
+        let _ = (self.baseline, self.made);
     }
 }
 

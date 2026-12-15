@@ -79,7 +79,7 @@ Keys and defaults mirror `src/main/settings.ts`:
 account and synced), `windowPositions.<id>`, `nativeWindowBounds.<label>`,
 `nativeWindowPinned.<label>`, `cropRegions.<appName>`, `cropScanEnabled.<appName>`,
 `ankiCropRegions.<appName>`, `textHookerGames.<exe path>`,
-`hotkeys.<name>.{accelerator,enabled,gamepadButton}`, `controllerMenuItems` (absent: the default menu; the controller menu's item ids in order, clockwise from the top, from `RADIAL_ITEMS` in `ui/radial-items.js`; unknown ids are dropped and an empty list is the default menu), `overlayLookupKey` (`shift`; or `ctrl`, `alt`,
+`hotkeys.<name>.{accelerator,enabled,gamepadButton}`, `controllerMenuItems` (absent: the default menu; the controller menu's item ids in order, clockwise from the top, from `RADIAL_ITEMS` in `ui/radial-items.js`; unknown ids are dropped and an empty list is the default menu; Settings adds no item past `RADIAL_MENU_MAX` (8) shown for either kind of source, and keeps a fuller saved menu as it is), `overlayLookupKey` (`shift`; or `ctrl`, `alt`,
 `meta`: the modifier that opens the overlay's click-through gate, main.rs cursor poll; or a mouse
 button, `MouseMiddle`, `MouseBack` or `MouseForward`, where `keys.lookupButtons` allows one: the
 cursor poll sends it held as `shift` in every sample, and real Shift is then not the lookup key;
@@ -660,7 +660,8 @@ part Electron performed: restoring the overlay for `triggerScan`, `setCropArea`,
 
 **Controller menu items** — `menuScan`, `menuReadAlong`, `menuAutoOcr`, `menuTextHooker`,
 `menuRecentText`, `menuKimochi`, `menuSettings`, `menuPause`, `menuPauseScan`,
-`menuPauseReadAlong` (`actions::MENU_ITEM_ACTIONS`). Bindable, and
+`menuPauseReadAlong` (`actions::MENU_ITEM_ACTIONS`; names and descriptions mirror `COMMANDS` in
+`ui/commands.js`, which Settings shows). The menu's `quick-shot` item runs `quickShot` itself. Bindable, and
 unbound by default (an empty `accelerator` registers nothing). Rust restores the overlay; the
 overlay runs that item of the radial menu without opening it (`controller.runItem`; on GNOME it
 sends `gnome-controller-open` `{item, request}` to the controller host, which answers
@@ -1594,9 +1595,25 @@ text.
 Every 5 s a `vitals` record (`src-tauri/src/vitals.rs`) gives `gapMs` (time since the last one;
 well over 5000 means Kimochi or the machine stalled) and `counts` (how often, since the last
 one, the overlay switched click-through on or off, had its input region set, was placed or
-shown, and Kimochi raised, focused or activated a window). On Linux it adds Kimochi's own and
+shown, and Kimochi raised, focused or activated a window, a dictionary pop-up was shown or hidden
+(`popover-show`, `popover-hide`), and Linux's native pop-up audio took a clip, opened, freed or
+failed a PulseAudio stream (`audio-clip`, `audio-stream-open`, `audio-stream-free`,
+`audio-stream-failed`, `audio-write-failed`)). On Linux it adds Kimochi's own and
 its child processes' CPU (% of one core), memory and threads, the system's free memory and
-swap, memory/CPU/IO pressure (`avg10`) and load. The file is flushed to disk after each one.
+swap, memory/CPU/IO pressure (`avg10`) and load. Kimochi's own entry also has `memory` (resident
+memory by kind, MB: `anonMb` heap and anonymous, `fileMb` mapped files, `shmemMb` shared memory such
+as Wayland and PipeWire buffers, `swapMb`) and `busiest` (its threads by name with their CPU since
+the last record, a pool summed with its count `n`). `capture` is what the capture threads did since
+the last record (`kimochi_capture::counters`): `pwBuffers` taken from PipeWire, `pwShmFrames` and
+`pwDmabufFrames` kept, `frameBytes` copied, `pwFormats` negotiated, `conversions` to RGBA for a
+capture, and `pwThreads` running now. Between records Kimochi's resident memory is checked every
+second; growth of 256 MB or more since the last `memory-surge` (or the lowest reading since)
+records another at once (#420) (at most 60 per run): `rssMb`, `grewMb`, the `counts` so far, `memory`, `busiest`, `capture`,
+`malloc` (glibc's heap: `inUseMb` allocated and not freed, `freeMb` kept for reuse, `arenaMb`,
+`mmapMb`) and `mappings` (the dozen largest resident groups from `/proc/self/smaps`, swap included:
+`[heap]`, `[anon]`, `memfd:…` shared buffers, `/dev/dri/…` GPU memory, files by name). Growth in
+`inUseMb` is memory allocated and never freed; growth outside it is GPU or shared buffers. The
+file is flushed to disk after each `vitals`.
 The bundle carries the last 2 MB of each log.
 The shared `ocr_frame` path records `scan` phases `started`, `complete` and `failed`, with
 engine, frame id, dimensions, elapsed milliseconds, annotation/line counts and backend where
@@ -1885,13 +1902,15 @@ cut to the OCR crop area), and keeps it as JPEG (longest edge 1920) in
 `<app local data>/screenshots/`, indexed by `shots.json`, the newest `cardScreenshot.kept` (0–500,
 default 50) (`src-tauri/src/screenshots.rs`). A Quick Shot's source is its display. Each Log line
 finds its scan's screenshot by `ocr.scanId` (or, for a scan read as one text, its ingest id).
-Setting `cardScreenshot`: `{enabled (default on), field (default Picture), kept}`;
+Setting `cardScreenshot`: `{enabled (default on), field (default Picture), kept, cropBars (default on)}`;
 `screenshotAnnotations` (default on) is the viewer's eye. The image retention control is in
 Settings → Log & Sessions. Setting `kept` to 0 removes retained screenshots and skips capturing,
 encoding and saving new screenshots for retention, and skips the diagnostic `last-ocr-frame.png` write.
 
 The `capture:` protocol serves `shot/<scan>` (the kept JPEG) and `shot/<scan>/card` (a card's
-picture: the source's Anki crop area, from `ankiCropRegions`, when it has one; longest edge 1280).
+picture: the source's Anki crop area, from `ankiCropRegions`, when it has one; then, with `cropBars`,
+without black letterbox or pillarbox bars (`src-tauri/src/letterbox.rs`: only plain, even bars that
+end at a lit edge, so dark scenes and fades stay whole); longest edge 1280).
 `capture_frame_source` (Hachidori's `tabs.captureVisibleTab`) answers with `shot/<scan>/card` while
 the scan's screenshot is kept (the newest one without a scan), `id` 0, before falling back to the
 image store's frames.

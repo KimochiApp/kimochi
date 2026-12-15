@@ -41,6 +41,7 @@ mod history_merge;
 mod hotkeys;
 mod incremental;
 mod language;
+mod letterbox;
 #[cfg(target_os = "macos")]
 #[path = "platform/macos/livetext.rs"]
 mod livetext;

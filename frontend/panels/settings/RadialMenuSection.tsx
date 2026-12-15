@@ -29,12 +29,15 @@ import { Badge, Button, IconButton, Menu, MenuContent, MenuItem, MenuTrigger, Se
 import { ICONS, ORBIT, RadialMenu } from '@ui/radial-menu.js'
 import {
   RADIAL_ITEMS,
+  RADIAL_MENU_MAX,
   RADIAL_MENU_SETTING,
   addRadialItem,
+  canAddRadialItem,
   canRemoveRadialItem,
   effectiveRadialMenu,
   hotkeyConflicts,
   isDefaultRadialMenu,
+  radialMenuCount,
   removeRadialItem,
   reorderShownItems
 } from '@ui/radial-items.js'
@@ -48,6 +51,7 @@ import { usePrefs } from '../../kit/appearance-state'
 import { GamepadButtonCapture } from '../../components/GamepadButtonCapture'
 import { gamepadChord } from '../../vendor/shared-defaults'
 import { ShortcutRecorder } from './ShortcutRecorder'
+import { commandLabel } from '@ui/commands.js'
 import { GridField } from '../../components/GridField'
 import '@ui/controller.css'
 import '@ui/controller-variants.css'
@@ -85,7 +89,8 @@ const ITEM_ICONS: Record<string, () => string> = {
   'ocr-settings': () => ICONS.settings,
   pause: () => ICONS.pause,
   'pause-scan': () => ICONS.pauseScan,
-  'pause-read-along': () => ICONS.pauseReadAlong
+  'pause-read-along': () => ICONS.pauseReadAlong,
+  'quick-shot': () => ICONS.quickShot
 }
 
 /** The parts of a shown RadialMenu the drag moves (ui/radial-menu.js). */
@@ -409,7 +414,8 @@ export function RadialMenuSection({ withShortcut = false }: { withShortcut?: boo
     <ItemPanel
       key={open.id}
       item={open}
-      label={shown.find(({ item }) => item.id === open.id)?.label ?? open.label}
+      // The command's own name, as Shortcuts & Controls lists it: the same shortcut.
+      label={commandLabel(open.hotkey, open.label)}
       binding={hotkeys[open.hotkey]}
       clashes={conflicts ? [...new Set([...conflicts.keys, ...conflicts.buttons])] : []}
       removable={canRemoveRadialItem(menu, open.id)}
@@ -422,36 +428,56 @@ export function RadialMenuSection({ withShortcut = false }: { withShortcut?: boo
     />
   ) : null
 
-  const add =
-    outside.length > 0 ? (
-      <Menu>
-        <MenuTrigger asChild>
-          <Button size="sm" variant="ghost">
-            <Plus />
-            Add item
-          </Button>
-        </MenuTrigger>
-        <MenuContent align="end">
-          {outside.map((item) => (
-            <MenuItem
-              key={item.id}
-              icon={<ItemIcon id={item.id} />}
-              onSelect={() => {
-                save(addRadialItem(menu, item.id))
-                setSelected(item.id)
-              }}
+  // How full the ring is with the source shown, out of the most it holds.
+  const count = radialMenuCount(menu, source === 'hooker')
+  const addable = outside.filter((item) => canAddRadialItem(menu, item.id))
+  const full = count >= RADIAL_MENU_MAX
+  const add = (
+    <>
+      <span
+        className="radial-preview-count k-num"
+        data-full={full ? '' : undefined}
+        title={`The menu holds up to ${RADIAL_MENU_MAX} items`}
+      >
+        {count} / {RADIAL_MENU_MAX}
+      </span>
+      {outside.length > 0 && (
+        <Menu>
+          <MenuTrigger asChild>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={addable.length === 0}
+              title={addable.length === 0 ? `The menu is full (${RADIAL_MENU_MAX} items)` : undefined}
             >
-              {item.label}
-            </MenuItem>
-          ))}
-        </MenuContent>
-      </Menu>
-    ) : null
+              <Plus />
+              Add item
+            </Button>
+          </MenuTrigger>
+          <MenuContent align="end">
+            {outside.map((item) => (
+              <MenuItem
+                key={item.id}
+                icon={<ItemIcon id={item.id} />}
+                disabled={!addable.includes(item)}
+                onSelect={() => {
+                  save(addRadialItem(menu, item.id))
+                  setSelected(item.id)
+                }}
+              >
+                {commandLabel(item.hotkey, item.label)}
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
+      )}
+    </>
+  )
 
   return (
     <SettingsSection
       title="Radial menu"
-      description="The actions in the radial menu, clockwise from the top. Click one to give it a shortcut that runs it without opening the menu."
+      description={`What the radial menu holds, clockwise from the top: up to ${RADIAL_MENU_MAX} items.`}
     >
       <RadialPreview
         items={shown}

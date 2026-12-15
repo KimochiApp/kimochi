@@ -1,15 +1,17 @@
 /**
- * One global shortcut's row (`hotkeys[name]`): its keys, its gamepad button or combination, and
- * whether it is on. Settings → Shortcuts & Controls lists them; Settings → Overlay → Radial menu
- * shows the radial menu's own.
+ * One command's row (`hotkeys[name]`): its name and what it does (ui/commands.js), its keys, its
+ * controller button or combination, and whether it is on. Settings → Shortcuts & Controls lists
+ * every command; the radial menu's editor sets the same bindings for the items it holds.
  */
 import { useCallback, type ReactNode } from 'react'
-import { SettingsRow, Switch } from '@kit'
+import { Badge, SettingsRow, Switch } from '@kit'
 import { useHotkeys } from '../../bridge/useHotkeys'
 import type { HotkeyName } from '../../bridge/types'
 import { GamepadButtonCapture } from '../../components/GamepadButtonCapture'
 import { gamepadChord } from '../../vendor/shared-defaults'
 import { ShortcutRecorder } from './ShortcutRecorder'
+import { command } from '@ui/commands.js'
+import { hotkeyConflicts } from '@ui/radial-items.js'
 
 export function HotkeyRow({ name }: { name: HotkeyName }): ReactNode {
   const [hotkeys, setHotkeys] = useHotkeys()
@@ -24,10 +26,21 @@ export function HotkeyRow({ name }: { name: HotkeyName }): ReactNode {
   )
   const def = hotkeys[name]
   if (!def) return null
+  const label = command(name)?.label ?? def.name ?? name
+  const description = command(name)?.description ?? def.description
+  // Another command on the same keys or buttons: one press would run both.
+  const conflicts = hotkeyConflicts(hotkeys, name)
+  const clashes = [...new Set([...conflicts.keys, ...conflicts.buttons])]
   return (
-    <SettingsRow className="shortcut-row" label={def.name} description={def.description} controlId={`hotkey-${name}`}>
+    <SettingsRow
+      className="shortcut-row"
+      label={label}
+      description={description}
+      controlId={`hotkey-${name}`}
+      badge={clashes.length > 0 ? <Badge tone="warn">Same as {clashes.join(', ')}</Badge> : undefined}
+    >
       <ShortcutRecorder
-        label={def.name ?? name}
+        label={label}
         value={def.accelerator || ''}
         onChange={(accelerator) => update('accelerator', accelerator)}
       />
@@ -39,7 +52,7 @@ export function HotkeyRow({ name }: { name: HotkeyName }): ReactNode {
       />
       <Switch
         id={`hotkey-${name}`}
-        aria-label={`Enable ${def.name}`}
+        aria-label={`Enable ${label}`}
         checked={def.enabled === true}
         onCheckedChange={(checked) => update('enabled', checked)}
       />

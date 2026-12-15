@@ -435,6 +435,7 @@ const controller = createController({
       await controller.runItem(id === 'pause-scan' ? 'scan' : 'dictionary')
       return readingPause.ran(controller.mode !== 'idle')
     }
+    if (id === 'quick-shot') return toast('Quick Shot: draw an area to read')
     toast(id === 'controls' ? 'Opens Kimochi (the main window)' : 'Opens Settings → OCR')
   },
   history: async () => history,

@@ -9,7 +9,9 @@ import { readFile } from 'node:fs/promises'
 import {
   RADIAL_ITEMS,
   DEFAULT_RADIAL_MENU,
+  RADIAL_MENU_MAX,
   addRadialItem,
+  canAddRadialItem,
   canRemoveRadialItem,
   effectiveRadialMenu,
   hotkeyConflicts,
@@ -17,9 +19,11 @@ import {
   missingRadialItems,
   radialItemForHotkey,
   radialItemsFor,
+  radialMenuCount,
   removeRadialItem,
   reorderShownItems
 } from '../ui/radial-items.js'
+import { COMMANDS, COMMAND_GROUPS, command } from '../ui/commands.js'
 
 test('nothing stored is the shipped menu, which is the menu as it was before it could be changed', () => {
   assert.deepEqual(effectiveRadialMenu(undefined), DEFAULT_RADIAL_MENU)
@@ -61,7 +65,7 @@ test('an item added goes back where it was in the shipped menu, once', () => {
   const menu = removeRadialItem(removeRadialItem(DEFAULT_RADIAL_MENU, 'auto'), 'scan')
   assert.deepEqual(
     missingRadialItems(menu).map((item) => item.id),
-    ['scan', 'auto', 'pause', 'pause-scan', 'pause-read-along']
+    ['scan', 'auto', 'pause', 'pause-scan', 'pause-read-along', 'quick-shot']
   )
   assert.deepEqual(addRadialItem(menu, 'auto'), ['dictionary', 'auto', 'card', 'history', 'controls', 'ocr-settings'])
   assert.deepEqual(addRadialItem(menu, 'scan')[0], 'scan')
@@ -72,7 +76,7 @@ test('an item added goes back where it was in the shipped menu, once', () => {
   // Only the optional items are missing from the menu as it ships.
   assert.deepEqual(
     missingRadialItems(DEFAULT_RADIAL_MENU).map((item) => item.id),
-    ['pause', 'pause-scan', 'pause-read-along']
+    ['pause', 'pause-scan', 'pause-read-along', 'quick-shot']
   )
 })
 
@@ -128,9 +132,55 @@ test('every item has its own shortcut action, which native knows, in the same or
     assert.ok(list('ACTIONS').includes(name), `${name} in ACTIONS`)
     assert.ok(list('HOTKEY_ACTIONS').includes(name), `${name} in HOTKEY_ACTIONS`)
   }
-  // Native's defaults come from MENU_ITEM_ACTIONS, unbound (settings.rs tests the values).
+  // Native's defaults come from MENU_ITEM_ACTIONS, unbound (settings.rs tests the values); Quick
+  // Shot's item runs the Quick Shot command, which has its own default keys.
   const items = [...actions.matchAll(/\("(menu\w+)", "/g)].map((m) => m[1])
-  assert.deepEqual(items, hotkeys)
+  assert.deepEqual(
+    items,
+    hotkeys.filter((name) => name !== 'quickShot')
+  )
+  assert.equal(radialItemForHotkey('quickShot')?.id, 'quick-shot')
+})
+
+test('every command has a group, and native names the menu items as the page does', async () => {
+  const groups = COMMAND_GROUPS.map((group) => group.id)
+  for (const entry of COMMANDS) {
+    assert.ok(groups.includes(entry.group), `${entry.hotkey} in a known group`)
+    assert.ok(entry.label && entry.description, `${entry.hotkey} has a name and a description`)
+  }
+  const actions = await readFile(new URL('../src-tauri/src/actions.rs', import.meta.url), 'utf8')
+  const bindable = [...actions.match(/pub const HOTKEY_ACTIONS[^=]*=\s*&\[([\s\S]*?)\];/)[1].matchAll(/"(\w+)"/g)].map(
+    (m) => m[1]
+  )
+  // Every bindable action is listed, once; every item runs one of them.
+  assert.deepEqual([...COMMANDS.map((entry) => entry.hotkey)].sort(), [...bindable].sort())
+  for (const item of RADIAL_ITEMS) assert.ok(command(item.hotkey), `${item.id} runs a command`)
+  for (const [, hotkey, label, description] of actions.matchAll(/\("(menu\w+)", "([^"]+)", "([^"]+)"\)/g)) {
+    assert.equal(label, command(hotkey).label, `${hotkey}'s name`)
+    assert.equal(`${description}.`, command(hotkey).description, `${hotkey}'s description`)
+  }
+})
+
+test('the ring holds up to eight items for each kind of source, and a fuller saved menu is kept', () => {
+  assert.equal(RADIAL_MENU_MAX, 8)
+  // The shipped menu: six with an OCR source, five with the Text Hooker.
+  assert.equal(radialMenuCount(DEFAULT_RADIAL_MENU, false), 6)
+  assert.equal(radialMenuCount(DEFAULT_RADIAL_MENU, true), 5)
+  let menu = addRadialItem(addRadialItem(DEFAULT_RADIAL_MENU, 'pause'), 'pause-scan')
+  assert.equal(radialMenuCount(menu, false), 8)
+  // Full with OCR: nothing more that an OCR source shows...
+  assert.equal(canAddRadialItem(menu, 'pause-read-along'), false)
+  assert.deepEqual(addRadialItem(menu, 'quick-shot'), menu)
+  // ...but the hooker's ring still has room, for an item only it shows.
+  menu = removeRadialItem(menu, 'card')
+  assert.equal(canAddRadialItem(menu, 'card'), true)
+  // Not addable: already in, or unknown.
+  assert.equal(canAddRadialItem(menu, 'scan'), false)
+  assert.equal(canAddRadialItem(menu, 'nope'), false)
+  // A menu saved before the limit, with every item, keeps them all.
+  const everything = RADIAL_ITEMS.map((item) => item.id)
+  assert.deepEqual(effectiveRadialMenu(everything), everything)
+  assert.equal(radialMenuCount(everything, false), 10)
 })
 
 test('a shortcut that another one already uses is named, by keys and by buttons', () => {
