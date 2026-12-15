@@ -305,7 +305,7 @@ async function logEntries() {
   const p = await page('panel.html')
   try {
     return await p.eval(
-      `[...document.querySelectorAll('[data-line-text]')].map(e=>({id:e.dataset.lineId,text:e.dataset.lineText}))`
+      `[...document.querySelectorAll('[data-line-text]')].map(e=>({id:e.dataset.lineId,text:e.dataset.lineText,ocr:Boolean(e.dataset.ocrScan)}))`
     )
   } finally {
     p.close()
@@ -313,7 +313,9 @@ async function logEntries() {
 }
 const logLines = async () => (await logEntries()).map((e) => e.text)
 /** The texts of lines added since `seen` (a set of line ids). */
-const newLines = async (seen) => (await logEntries()).filter((e) => !seen.has(e.id)).map((e) => e.text)
+// The hooked lines added since `seen`: a line OCR read (`data-ocr-scan`) is not the hook's. Since
+// the unified sidebar, the card's OCR readings of the game reach the Log in Hook mode too.
+const newLines = async (seen) => (await logEntries()).filter((e) => !seen.has(e.id) && !e.ocr).map((e) => e.text)
 const hookStatus = () => invoke(overlay, 'texthook_status')
 /**
  * A dialogue line no earlier run has shown (the Log drops repeats of recent lines): hiragana
@@ -348,25 +350,29 @@ async function hookScenario() {
         await click(p, 'button[aria-label="Choose a source"]')
       else await click(p, 'button.src-card')
       await sleep(150)
-      // A game is hooked from its window: choose the window, then turn Text hooking on under its
-      // card (there is no separate Text Hooker source any more).
+      // A game is hooked from its window: choose the window, then choose Hook in the Text select
+      // under its card (the Text hooking switch it replaced went with the unified sidebar).
       await click(p, '[role="menuitem"]', 'Window or screen')
       await sleep(350)
       await click(p, '[role="menuitem"]', 'Kimochi E2E Fake Game')
-      const textHooking = 'button[aria-label="Text hooking"]'
-      const was = await until(
-        () => p.eval(`document.querySelector(${JSON.stringify(textHooking)})?.getAttribute('aria-checked') ?? false`),
-        20000
-      )
-      const on = () =>
-        p.eval(`document.querySelector(${JSON.stringify(textHooking)})?.getAttribute('aria-checked')==='true'`)
-      // The switch's row slides in under the card once the game is known: clicked mid-way, the
-      // click lands on the card above it. Clicked again once it has settled, if it didn't take.
+      const textMode = 'button[aria-label="Text"]'
+      const mode = () => p.eval(`document.querySelector(${JSON.stringify(textMode)})?.innerText.trim() ?? ''`)
+      // The select appears once the source is chosen; Hook is enabled once the window is known to
+      // be hookable.
+      const was = await until(mode, 20000)
+      const on = async () => (await mode()).startsWith('Hook')
       for (let tries = 0; tries < 3 && !(await on()); tries++) {
-        await sleep(600)
-        if (await on()) break
-        await click(p, textHooking)
-        await sleep(400)
+        await click(p, textMode)
+        await sleep(300)
+        const hook = await until(
+          () =>
+            p.eval(
+              `Boolean([...document.querySelectorAll('[role="option"]')].find(o=>o.innerText.startsWith('Hook')&&!o.hasAttribute('data-disabled')))`
+            ),
+          10000
+        ).catch(() => false)
+        if (hook) await click(p, '[role="option"]', 'Hook')
+        await sleep(500)
       }
       await until(on, 5000)
       return { textHookingWas: was }
