@@ -9,6 +9,8 @@
 //! graph cycle after it played, so it is stamped "it just finished playing" (accurate to a quantum,
 //! about 20 ms). A suspended output delivers nothing; a timer pads the ring with silence then.
 //!
+//! One application's streams are recorded on their own by `linux_apps.rs`.
+//!
 //! PipeWire cannot leave one process out of a monitor, so Kimochi's own sounds are recorded too.
 use super::{mono_frame, now_ms, Backend, Feed, Health, SampleFormat};
 use crate::{CaptureError, Result};
@@ -51,7 +53,7 @@ impl Drop for Stream {
     }
 }
 
-fn unavailable(message: impl ToString) -> CaptureError {
+pub(super) fn unavailable(message: impl ToString) -> CaptureError {
     CaptureError::new("unavailable", message)
 }
 
@@ -93,15 +95,48 @@ struct Shared {
     pending: Option<(Instant, Ready, pw::channel::Sender<()>)>,
 }
 
-fn run(feed: Feed, health: Arc<Health>, ready: Rc<RefCell<Option<Ready>>>) -> Result<()> {
+pub(super) fn no_pipewire(e: pw::Error) -> CaptureError {
+    eprintln!("[audio] PipeWire: {e}");
+    unavailable("PipeWire is not running, so Kimochi cannot record what this computer plays. Systems with only PulseAudio are not supported.")
+}
+
+/// A main loop of this thread's own, connected to PipeWire.
+pub(super) fn connect() -> Result<(pw::main_loop::MainLoopRc, pw::core::CoreRc)> {
     pw::init();
-    let no_pipewire = |e: pw::Error| {
-        eprintln!("[audio] PipeWire: {e}");
-        unavailable("PipeWire is not running, so Kimochi cannot record what this computer plays. Systems with only PulseAudio are not supported.")
-    };
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(no_pipewire)?;
     let context = pw::context::ContextRc::new(&mainloop, None).map_err(no_pipewire)?;
     let core = context.connect_rc(None).map_err(no_pipewire)?;
+    Ok((mainloop, core))
+}
+
+/// The rate and channels of the 32-bit float format a stream agreed on.
+pub(super) fn agreed_format(id: u32, param: Option<&spa::pod::Pod>) -> Option<(u32, usize)> {
+    let param = param.filter(|_| id == spa::param::ParamType::Format.as_raw())?;
+    let (media, sub) = spa::param::format_utils::parse_format(param).ok()?;
+    if media != spa::param::format::MediaType::Audio || sub != spa::param::format::MediaSubtype::Raw {
+        return None;
+    }
+    let mut info = spa::param::audio::AudioInfoRaw::default();
+    info.parse(param).ok()?;
+    (info.format() == spa::param::audio::AudioFormat::F32LE).then(|| (info.rate(), info.channels() as usize))
+}
+
+/// Queue a buffer that has just finished playing, as mono. False when it did not fit.
+pub(super) fn mono(buffer: &mut pw::buffer::Buffer<'_>, feed: &mut Feed, rate: u32, channels: usize) -> bool {
+    if rate == 0 || channels == 0 {
+        return true;
+    }
+    let Some(data) = buffer.datas_mut().first_mut() else { return true };
+    let (offset, size) = (data.chunk().offset() as usize, data.chunk().size() as usize);
+    let Some(bytes) = data.data() else { return true };
+    let Some(bytes) = bytes.get(offset..offset.saturating_add(size).min(bytes.len())) else { return true };
+    let frames = bytes.len() / (channels * 4);
+    let wall = now_ms() - frames as f64 * 1000.0 / rate as f64;
+    feed.push(wall, rate, frames, |i| mono_frame(bytes, channels, SampleFormat::F32, i))
+}
+
+fn run(feed: Feed, health: Arc<Health>, ready: Rc<RefCell<Option<Ready>>>) -> Result<()> {
+    let (mainloop, core) = connect()?;
 
     let (stop_tx, stop_rx) = pw::channel::channel::<()>();
     let pending = ready.borrow_mut().take().map(|ready| (Instant::now(), ready, stop_tx.clone()));
@@ -163,24 +198,13 @@ fn run(feed: Feed, health: Arc<Health>, ready: Rc<RefCell<Option<Ready>>>) -> Re
             }
         })
         .param_changed(|_, shared, id, param| {
-            let Some(param) = param else { return };
-            if id != spa::param::ParamType::Format.as_raw() {
-                return;
-            }
-            let Ok((media, sub)) = spa::param::format_utils::parse_format(param) else { return };
-            if media != spa::param::format::MediaType::Audio || sub != spa::param::format::MediaSubtype::Raw {
-                return;
-            }
-            let mut info = spa::param::audio::AudioInfoRaw::default();
-            if info.parse(param).is_err() || info.format() != spa::param::audio::AudioFormat::F32LE {
-                return;
-            }
+            let Some((rate, channels)) = agreed_format(id, param) else { return };
             let mut shared = shared.borrow_mut();
-            shared.rate = info.rate();
-            shared.channels = info.channels() as usize;
-            shared.feed.begin(now_ms(), info.rate());
+            shared.rate = rate;
+            shared.channels = channels;
+            shared.feed.begin(now_ms(), rate);
             if let Some((_, ready, stop)) = shared.pending.take() {
-                let source = format!("Everything this computer plays (PipeWire, {} Hz)", info.rate());
+                let source = format!("Everything this computer plays (PipeWire, {rate} Hz)");
                 let _ = ready.send(Ok((stop, source)));
             }
         })
@@ -188,23 +212,15 @@ fn run(feed: Feed, health: Arc<Health>, ready: Rc<RefCell<Option<Ready>>>) -> Re
             let Some(mut buffer) = stream.dequeue_buffer() else { return };
             let mut shared = shared.borrow_mut();
             let (rate, channels) = (shared.rate, shared.channels);
-            if rate == 0 || channels == 0 {
-                return;
-            }
-            let Some(data) = buffer.datas_mut().first_mut() else { return };
-            let (offset, size) = (data.chunk().offset() as usize, data.chunk().size() as usize);
-            let Some(bytes) = data.data() else { return };
-            let Some(bytes) = bytes.get(offset..offset.saturating_add(size).min(bytes.len())) else { return };
-            let frames = bytes.len() / (channels * 4);
-            let wall = now_ms() - frames as f64 * 1000.0 / rate as f64;
-            if !shared.feed.push(wall, rate, frames, |i| mono_frame(bytes, channels, SampleFormat::F32, i)) {
+            if !mono(&mut buffer, &mut shared.feed, rate, channels) {
                 shared.health.dropped_chunks.fetch_add(1, Ordering::Relaxed);
             }
         })
         .register()
         .map_err(|e| CaptureError::new("native", e.to_string()))?;
 
-    let format = format_pod().ok_or_else(|| CaptureError::new("native", "could not build the audio format request"))?;
+    let format =
+        format_pod(None).ok_or_else(|| CaptureError::new("native", "could not build the audio format request"))?;
     let format =
         spa::pod::Pod::from_bytes(&format).ok_or_else(|| CaptureError::new("native", "invalid audio format pod"))?;
     stream
@@ -249,10 +265,18 @@ fn run(feed: Feed, health: Arc<Health>, ready: Rc<RefCell<Option<Ready>>>) -> Re
     Ok(())
 }
 
-/// 32-bit float, at whatever rate and channels the graph runs.
-fn format_pod() -> Option<Vec<u8>> {
+/// 32-bit float: at whatever rate and channels the graph runs, or in stereo at `stereo` Hz.
+pub(super) fn format_pod(stereo: Option<u32>) -> Option<Vec<u8>> {
     let mut info = spa::param::audio::AudioInfoRaw::new();
     info.set_format(spa::param::audio::AudioFormat::F32LE);
+    if let Some(rate) = stereo {
+        info.set_rate(rate);
+        info.set_channels(2);
+        let mut position = [0; spa::param::audio::MAX_CHANNELS];
+        position[0] = spa::sys::SPA_AUDIO_CHANNEL_FL;
+        position[1] = spa::sys::SPA_AUDIO_CHANNEL_FR;
+        info.set_position(position);
+    }
     let object = spa::pod::Object {
         type_: spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
         id: spa::param::ParamType::EnumFormat.as_raw(),

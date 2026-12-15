@@ -712,3 +712,17 @@ fn print_plan() {
         Err(refusal) => println!("REFUSAL {}", serde_json::to_string(&refusal).unwrap()),
     }
 }
+
+#[test]
+fn an_apps_processes_are_found_for_its_sound_also_while_it_is_stopped() {
+    let mut paused = proc(501, 500, "renderer", "/opt/vn/renderer");
+    paused.state = 'T';
+    let mut dead = proc(502, 500, "gone", "/opt/vn/gone");
+    dead.state = 'Z';
+    let table =
+        Table::new(vec![proc(500, 1, "vn", "/opt/vn/vn"), paused, dead, proc(900, 1, "spotify", "/opt/sp/spotify")]);
+    assert_eq!(app_pids_in(&table, &game(Some(500), None), &me()).unwrap(), vec![500, 501]);
+    // Niri's XWayland bridge stands for every X11 window: never an app.
+    let bridge = Table::new(vec![proc(700, 1, "xwayland-satell", "/usr/bin/xwayland-satellite")]);
+    assert_eq!(app_pids_in(&bridge, &game(Some(700), None), &me()).unwrap_err().kind, RefusalKind::Denylisted);
+}

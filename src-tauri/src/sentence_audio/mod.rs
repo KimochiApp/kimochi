@@ -4,7 +4,9 @@
 //! and listening to what was said.
 //!
 //! - **Capture** (`kimochi_capture::audio`, the `record` thread): what the computer plays, mono,
-//!   into a ring of `sentenceAudio.seconds`. Restarted when it stops.
+//!   into a ring of `sentenceAudio.seconds`. Restarted when it stops. With a window selected,
+//!   only its app's sound (Linux and Windows: `window_audio`, which says what happens until that
+//!   is found).
 //! - **Listening** (`kimochi_speech::listener`, the `listen` thread): follows a copy of the ring,
 //!   hears where speech is and, once the speech model is downloaded (Settings → Anki), what was
 //!   said; decides for each line the Log reports (`sentence_audio_line`) what its voice was. The
@@ -24,6 +26,8 @@
 //!
 //! Settings: `sentenceAudio` (a machine key, never synced: recording is this computer's choice).
 pub(crate) mod voice_hook;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod window_audio;
 use crate::reader::ankiconnect;
 use crate::settings::Settings;
 use base64::Engine as _;
@@ -254,6 +258,9 @@ pub struct Host {
     /// to Settings' Resume and Retry).
     pub fetch_model: Box<dyn Fn() + Send + Sync>,
     pub emit: Box<dyn Fn(&LineAudio) + Send + Sync>,
+    /// The app, for the selected window (none in tests: everything is recorded).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub app: Option<tauri::AppHandle>,
 }
 
 /// The game's pauses, from "Pause the game while reading".
@@ -353,7 +360,7 @@ impl SentenceAudio {
             .app_local_data_dir()
             .map(|d| d.join("sentence-audio"))
             .unwrap_or_else(|_| std::env::temp_dir().join("kimochi-sentence-audio"));
-        let (runtime_app, model_app, fetch_app, emit_app) = (app.clone(), app.clone(), app.clone(), app);
+        let (runtime_app, model_app, fetch_app, emit_app) = (app.clone(), app.clone(), app.clone(), app.clone());
         let host = Host {
             runtime: Box::new(move || crate::meiki_ocr::onnx_runtime(&runtime_app)),
             model_dir: Box::new(move || {
@@ -365,6 +372,7 @@ impl SentenceAudio {
             emit: Box::new(move |line| {
                 let _ = emit_app.emit("sentence-audio-line", line);
             }),
+            app: Some(app),
         };
         Self::with_pauses(settings, host, clips_dir, Pauses::new(Box::new(GamePauses)))
     }
@@ -437,10 +445,10 @@ impl SentenceAudio {
         *lock(&self.state) = State::Starting;
         let (ring, state, current) = (self.ring.clone(), self.state.clone(), self.generation.clone());
         let pauses = self.pauses.clone();
-        let settings = self.settings.clone();
+        let (settings, host) = (self.settings.clone(), self.host.clone());
         std::thread::Builder::new()
             .name("sentence-audio".into())
-            .spawn(move || record(generation, current, ring, state, pauses, settings))
+            .spawn(move || record(generation, current, ring, state, pauses, settings, host))
             .ok();
         let service = self.clone();
         std::thread::Builder::new().name("sentence-audio-listen".into()).spawn(move || service.listen(generation)).ok();
@@ -1227,9 +1235,10 @@ impl Anki {
     }
 }
 
-/// `kimochi --check-audio [seconds]`: records what this computer plays for a few seconds (3 by
+/// `kimochi --check-audio [seconds] [pid]`: records what this computer plays for a few seconds (3 by
 /// default) with the capture this binary carries (in an AppImage, the bundled PipeWire), says how
-/// it went and exits, for support and for checking a build over SSH.
+/// it went and exits, for support and for checking a build over SSH. With a window's process `pid`
+/// (Linux, Windows), as with that window selected: its app's sound alone once there is some.
 pub fn run_check() -> bool {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() != Some("--check-audio") {
@@ -1244,9 +1253,18 @@ pub fn run_check() -> bool {
         }
     };
     let mut ring = AudioRing::new(48_000, seconds + 1.0);
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    let mut window = args.next().and_then(|s| s.parse().ok()).map(window_audio::Follow::process);
     let until = Instant::now() + Duration::from_secs_f64(seconds);
     while Instant::now() < until {
         std::thread::sleep(DRAIN_EVERY);
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        if let Some(window_audio::Next::App(app)) = window.as_mut().map(window_audio::Follow::poll) {
+            // Only the app's sound counts here.
+            capture = *app;
+            capture.take_over();
+            ring.clear();
+        }
         capture.drain_into(&mut ring);
         if let Some(why) = capture.ended() {
             eprintln!("Audio check failed: recording stopped: {why}");
@@ -1303,6 +1321,7 @@ fn record(
     state: Arc<Mutex<State>>,
     pauses: Arc<Pauses>,
     _settings: Arc<Settings>,
+    _host: Arc<Host>,
 ) {
     #[cfg(target_os = "macos")]
     let mut previous = None;
@@ -1338,8 +1357,26 @@ fn record(
                 set(State::Recording { source: capture.source(), excludes_own_audio: capture.excludes_own_audio() });
                 // What played while the game was paused is cut out, the rest stamped in game time.
                 let mut splicer = Splicer::new();
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
+                let mut window = window_audio::Follow::new(_host.app.clone());
                 while live() {
                     std::thread::sleep(DRAIN_EVERY);
+                    #[cfg(any(target_os = "linux", target_os = "windows"))]
+                    match window.poll() {
+                        window_audio::Next::Keep => {}
+                        window_audio::Next::Everything => continue 'capture,
+                        window_audio::Next::App(mut app) => {
+                            let clock = pauses.clock().clone();
+                            capture.drain_spliced(&mut splicer, &clock, &mut lock(&ring));
+                            splicer.flush(&clock, &mut lock(&ring));
+                            app.take_over();
+                            capture = *app;
+                            set(State::Recording {
+                                source: capture.source(),
+                                excludes_own_audio: capture.excludes_own_audio(),
+                            });
+                        }
+                    }
                     #[cfg(target_os = "macos")]
                     if requested_audio_target(&_settings) != target {
                         continue 'capture;
@@ -1652,6 +1689,7 @@ mod tests {
             model_dir: Box::new(|| None),
             fetch_model: Box::new(|| {}),
             emit: Box::new(|_| {}),
+            app: None,
         };
         let service = SentenceAudio::with_pauses(
             Arc::new(Settings::load(dir.join("settings.json"))),
@@ -1757,6 +1795,7 @@ mod tests {
             model_dir: Box::new(|| None),
             fetch_model: Box::new(|| {}),
             emit: Box::new(|_| {}),
+            app: None,
         };
         let service = SentenceAudio::with_host(settings, host, clips);
         let fields =
@@ -1787,6 +1826,7 @@ mod tests {
             model_dir: Box::new(|| None),
             fetch_model: Box::new(|| {}),
             emit: Box::new(move |line| seen.lock().unwrap().push(line.clone())),
+            app: None,
         };
         let service = SentenceAudio::with_host(Arc::new(Settings::load(dir.join("settings.json"))), host, clips);
         // An empty recording: whatever the lines' voices were, they are no longer held.
@@ -1835,6 +1875,7 @@ mod tests {
             model_dir: Box::new(|| None),
             fetch_model: Box::new(|| {}),
             emit: Box::new(move |line| seen.lock().unwrap().push(line.clone())),
+            app: None,
         };
         let service = SentenceAudio::with_host(Arc::new(Settings::load(dir.join("settings.json"))), host, clips);
         // A game whose voice stream an earlier session established, its capture running.
@@ -1882,6 +1923,7 @@ mod tests {
                 counter.fetch_add(1, Ordering::SeqCst);
             }),
             emit: Box::new(|_| {}),
+            app: None,
         };
         let service = SentenceAudio::with_host(settings.clone(), host, dir.join("clips"));
         service.settings_changed();
@@ -1917,6 +1959,7 @@ mod tests {
                 counter.fetch_add(1, Ordering::SeqCst);
             }),
             emit: Box::new(|_| {}),
+            app: None,
         };
         let service = SentenceAudio::with_host(settings.clone(), host, dir.join("clips"));
         assert!(!service.recognises());
@@ -1959,6 +2002,7 @@ mod tests {
             model_dir: Box::new(move || model.clone()),
             fetch_model: Box::new(|| {}),
             emit: Box::new(|line| eprintln!("line {line:?}")),
+            app: None,
         };
         let service = SentenceAudio::with_host(settings, host, dir.join("clips"));
         service.settings_changed();
@@ -2060,6 +2104,7 @@ mod hooked_integration_tests {
             model_dir: Box::new(|| None),
             fetch_model: Box::new(|| {}),
             emit: Box::new(|_| {}),
+            app: None,
         };
         let service =
             SentenceAudio::with_host(Arc::new(Settings::load(dir.join("settings.json"))), host, dir.join("clips"));

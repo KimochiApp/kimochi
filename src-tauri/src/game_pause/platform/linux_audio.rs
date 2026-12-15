@@ -153,14 +153,17 @@ pub fn park_sinks(dump: &Value) -> Vec<(u32, String)> {
         .collect()
 }
 
-/// Whether `node` is linked to `sink` and to nothing else.
+/// Whether `node` is linked to `sink` and to nothing else (Kimochi's own recording of the game
+/// aside: it plays nothing, and no other app is linked to it).
 pub fn linked_only_to(dump: &Value, node: u32, sink: u32) -> bool {
     let Some(objects) = dump.as_array() else { return false };
+    let tap = node_named(dump, kimochi_capture::audio::APP_AUDIO_NODE);
     let targets: Vec<u32> = objects
         .iter()
         .filter(|o| kind(o) == "Link")
         .filter(|o| as_u32(&o["info"]["output-node-id"]) == Some(node))
         .filter_map(|o| as_u32(&o["info"]["input-node-id"]))
+        .filter(|id| Some(*id) != tap)
         .collect();
     !targets.is_empty() && targets.iter().all(|t| *t == sink)
 }
@@ -488,6 +491,8 @@ mod tests {
             {"id": 44, "type": "PipeWire:Interface:Node", "info": {"props": {"client.id": 30, "media.class": "Stream/Output/Audio", "node.name": "game-sfx"}}},
             {"id": 55, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink", "node.name": "alsa_output"}}},
             {"id": 90, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Audio/Sink", "node.name": "kimochi-pause-park-123"}}},
+            {"id": 91, "type": "PipeWire:Interface:Node", "info": {"props": {"media.class": "Stream/Input/Audio", "node.name": "kimochi-app-audio"}}},
+            {"id": 69, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 40, "input-node-id": 91}},
             {"id": 70, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 40, "input-node-id": 90}},
             {"id": 71, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 40, "input-node-id": 90}},
             {"id": 72, "type": "PipeWire:Interface:Link", "info": {"output-node-id": 44, "input-node-id": 55}},

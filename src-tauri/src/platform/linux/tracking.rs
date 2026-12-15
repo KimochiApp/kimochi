@@ -108,6 +108,15 @@ pub fn linked_pid(source: &str) -> Option<u32> {
         hyprland::linked_pid(source)
     }
 }
+/// [`linked_pid`], also on Niri, for recording the window's app: there it can be the XWayland
+/// bridge's, which the caller must tell apart.
+pub fn window_pid(source: &str) -> Option<u32> {
+    if on_niri() {
+        niri::window_pid(source)
+    } else {
+        linked_pid(source)
+    }
+}
 pub fn status(source: &str) -> Value {
     if on_niri() {
         niri::status(source)

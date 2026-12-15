@@ -126,6 +126,10 @@ pub fn status(source: &str) -> Value {
     json!({"available":inv.is_some(),"linked":linked,"bounds":current.map(|c|c.0),"visible":current.is_some_and(|c|c.1)})
 }
 
+pub fn window_pid(source: &str) -> Option<u32> {
+    snapshot()?.window(&binding(source)?.handle)?.pid
+}
+
 pub fn identity(source: &str) -> Option<Value> {
     let inv = snapshot()?;
     let w = inv.window(&binding(source)?.handle)?;

@@ -14,19 +14,28 @@
 //!   else loopback of the default output device (`windows.rs`).
 //! - Linux: a PipeWire capture stream on the default output's monitor (`linux.rs`).
 //!
+//! One application alone: macOS by its pid, Windows by process loopback of its process tree
+//! (`start_for_process`), Linux by linking its PipeWire streams (`start_for_app`, `linux_apps.rs`).
+//!
 //! Elsewhere `start` reports `unsupported`.
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 use crate::CaptureError;
 use crate::Result;
 use std::sync::{Arc, Mutex};
 
+pub mod apps;
 pub mod pause;
 pub mod ring;
 pub use pause::{GameClock, NoPauses, PauseSpan, PauseSpans, Splicer};
 pub use ring::{AudioRing, Clip};
 
 #[cfg(target_os = "linux")]
+pub use linux_apps::{AppStreams, NODE_NAME as APP_AUDIO_NODE};
+
+#[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_apps;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "windows")]
@@ -42,6 +51,9 @@ const PAD_AFTER_MS: f64 = 400.0;
 /// …up to this long ago, leaving room for audio that is on its way.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 const PAD_LAG_MS: f64 = 200.0;
+
+/// Below this a sample is silence (an idle stream's dither included).
+const SILENCE: f32 = 1e-4;
 
 /// A running platform capture. Dropping it stops the capture.
 pub(crate) trait Backend: Send {
@@ -220,6 +232,8 @@ pub struct SystemAudio {
     drain: Drain,
     health: Arc<Health>,
     backend: Box<dyn Backend>,
+    /// Audio from before this (wall ms) is thrown away.
+    from_ms: f64,
 }
 
 impl SystemAudio {
@@ -231,11 +245,21 @@ impl SystemAudio {
         Self::start_inner(None)
     }
 
-    /// Record one macOS application's audio. A missing app is an error, never a fallback to
-    /// recording the whole computer. The PID is the host macOS PID, also for a Wine game.
-    #[cfg(target_os = "macos")]
+    /// Record one application's audio: on macOS the app with that host PID (also for a Wine game),
+    /// on Windows the process and its children. An app that cannot be recorded is an error, never
+    /// a fallback to recording the whole computer.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub fn start_for_process(pid: u32) -> Result<Self> {
         Self::start_inner(Some(pid))
+    }
+
+    /// Record only the playback streams given to `AppStreams::record`: none to begin with.
+    #[cfg(target_os = "linux")]
+    pub fn start_for_app() -> Result<(Self, AppStreams)> {
+        let (feed, drain) = queue();
+        let health = Arc::new(Health::default());
+        let (backend, streams) = linux_apps::start(feed, health.clone())?;
+        Ok((Self { drain, health, backend: Box::new(backend), from_ms: 0.0 }, streams))
     }
 
     fn start_inner(_pid: Option<u32>) -> Result<Self> {
@@ -244,7 +268,7 @@ impl SystemAudio {
         #[cfg(target_os = "macos")]
         let backend: Box<dyn Backend> = Box::new(macos::start(feed, health.clone(), _pid)?);
         #[cfg(target_os = "windows")]
-        let backend: Box<dyn Backend> = Box::new(windows::start(feed, health.clone())?);
+        let backend: Box<dyn Backend> = Box::new(windows::start(feed, health.clone(), _pid)?);
         #[cfg(target_os = "linux")]
         let backend: Box<dyn Backend> = Box::new(linux::start(feed, health.clone())?);
         #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
@@ -252,7 +276,7 @@ impl SystemAudio {
             let _ = feed;
             return Err(CaptureError::new("unsupported", "Recording system audio is not available on this system."));
         };
-        Ok(Self { drain, health, backend })
+        Ok(Self { drain, health, backend, from_ms: 0.0 })
     }
 
     /// Move the audio that has arrived into `ring`; the number of samples moved.
@@ -263,7 +287,24 @@ impl SystemAudio {
     /// Move the audio that has arrived into `ring` through `splicer`, which cuts out what played
     /// while the game was paused (`clock`); the number of samples moved.
     pub fn drain_spliced(&mut self, splicer: &mut Splicer, clock: &GameClock, ring: &mut AudioRing) -> usize {
-        self.drain.each(|wall_ms, rate, samples| splicer.push(clock, ring, wall_ms, rate, samples))
+        let from = self.from_ms;
+        self.drain.each(|wall_ms, rate, samples| {
+            if wall_ms >= from {
+                splicer.push(clock, ring, wall_ms, rate, samples)
+            }
+        })
+    }
+
+    /// Take over from another capture now: what played before was that one's to deliver.
+    pub fn take_over(&mut self) {
+        self.from_ms = now_ms();
+    }
+
+    /// Throw away the audio that has arrived; whether any of it was more than silence.
+    pub fn discard(&mut self) -> bool {
+        let mut heard = false;
+        self.drain.each(|_, _, samples| heard |= samples.iter().any(|s| s.abs() > SILENCE));
+        heard
     }
 
     /// Why the capture stopped, once it has (the stream must then be started again).

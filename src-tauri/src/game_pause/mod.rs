@@ -26,4 +26,6 @@ pub mod target;
 pub use app::{paused, send, spans_since, wait_until_resumed, EVENT_NOTICE, EVENT_SPAN, EVENT_STATUS, SETTING};
 #[allow(unused_imports)]
 pub use manager::{Input, PauseSpan, Reason};
+#[cfg(target_os = "linux")]
+pub use platform::app_pids;
 pub use platform::capability;

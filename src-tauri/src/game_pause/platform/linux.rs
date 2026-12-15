@@ -73,6 +73,7 @@ const NEVER: &[&str] = &[
     "flatpak-spawn",
     // display servers and compositors
     "Xwayland",
+    "xwayland-satellite",
     "Xorg",
     "X",
     "gnome-shell",
@@ -355,9 +356,9 @@ fn steam_app(game: &GameRef) -> Option<u32> {
     })
 }
 
-/// The plan for `game` over the snapshot `table`. Pure.
-pub fn plan_in(table: &Table, game: &GameRef, me: &Me) -> Result<Plan, Refusal> {
-    let own = me.own(table);
+/// The processes that make up `game` over the snapshot `table`, before anything is left out:
+/// (process, role, why), a process possibly more than once. Pure.
+fn family_in(table: &Table, game: &GameRef, me: &Me, own: &HashSet<u32>) -> Result<Vec<(u32, Role, String)>, Refusal> {
     let refuse_root = |p: &Proc| -> Result<(), Refusal> {
         if p.kernel || p.pid <= 1 {
             return Err(Refusal::new(RefusalKind::Protected, format!("pid {} is part of the system", p.pid)));
@@ -461,6 +462,32 @@ pub fn plan_in(table: &Table, game: &GameRef, me: &Me) -> Result<Plan, Refusal> 
             candidates.push((q.pid, Role::Sibling, format!("same Wine prefix {prefix}")));
         }
     }
+    Ok(candidates)
+}
+
+/// The processes of the app `game` names (Kimochi's and other users' left out), for telling which
+/// playback streams are its own (`sentence_audio/window_audio.rs`). Pure.
+fn app_pids_in(table: &Table, game: &GameRef, me: &Me) -> Result<Vec<u32>, Refusal> {
+    let own = me.own(table);
+    let mut pids: Vec<u32> = family_in(table, game, me, &own)?
+        .into_iter()
+        .map(|(pid, _, _)| pid)
+        .filter(|pid| !own.contains(pid) && table.get(*pid).is_some_and(|p| p.uid == me.uid && !p.dead()))
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+    Ok(pids)
+}
+
+/// [`app_pids_in`] now.
+pub fn app_pids(game: &GameRef) -> Result<Vec<u32>, Refusal> {
+    app_pids_in(&Table::read(), game, &Me::current())
+}
+
+/// The plan for `game` over the snapshot `table`. Pure.
+pub fn plan_in(table: &Table, game: &GameRef, me: &Me) -> Result<Plan, Refusal> {
+    let own = me.own(table);
+    let candidates = family_in(table, game, me, &own)?;
 
     let mut members = Vec::new();
     let mut excluded = Vec::new();
