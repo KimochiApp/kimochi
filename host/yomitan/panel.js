@@ -85,7 +85,7 @@ function install() {
   // Yomitan's own documents too, its pop-up's frames included, before Yomitan listens: WebKitGTK's
   // move after a scroll under a still pointer can carry a Shift let go long ago, and Yomitan's
   // scanner would open a nested lookup from it (#419).
-  if (platformInfo().os === 'linux') installPointerDedupe(window)
+  if (platformInfo().os === 'linux') installPointerDedupe(window, { linux: true })
 
   const tauri = root.__TAURI__
   const OVERLAY = 'overlay'
