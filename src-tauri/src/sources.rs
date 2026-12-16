@@ -948,6 +948,44 @@ fn same_description(saved: &Value, source: &Source) -> bool {
     kind_matches && name_matches && app_matches
 }
 
+/// Whether a live source with the saved id is a Mac display saved under another number. Its
+/// number follows which displays are connected, and before #439 it was the id itself, so the
+/// id decides. Elsewhere a display's id is as session-scoped as a window's.
+fn renumbered_display(saved: &Value, source: &Source) -> bool {
+    field(saved, "type") == Some("screen")
+        && SourceId::parse(&source.id).is_some_and(|id| id.is_display() && id.platform() == Platform::MacOs)
+}
+
+/// The settings changes that bring the saved selection up to date with the live source it was
+/// restored to. A display whose number changed takes its new name, and its crops come along
+/// unless that name already has its own.
+pub fn restored_changes(settings: &crate::settings::Settings, source: &Source) -> Vec<(Vec<String>, Value)> {
+    let path = |segments: &[&str]| segments.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let mut changes = vec![(path(&["lastSelectedSource", "sourceId"]), json!(source.id))];
+    let saved = settings.get("lastSelectedSource").ok().flatten().unwrap_or(Value::Null);
+    if same_description(&saved, source) || !renumbered_display(&saved, source) {
+        return changes;
+    }
+    changes.push((path(&["lastSelectedSource", "name"]), json!(source.name)));
+    let Some(old_key) = record_crop_key(&saved, false) else { return changes };
+    let new_key = descriptor_key(source.kind, &source.name, source.app.as_deref());
+    let get = |map: &str, key: &str| settings.get_path(&[map, key]).ok().flatten().filter(|v| !v.is_null());
+    let mut carry = |maps: &[&str]| {
+        for map in maps {
+            if let Some(value) = get(map, &old_key) {
+                changes.push((path(&[map, &new_key]), value));
+            }
+        }
+    };
+    if !crop_decided(settings, &new_key) {
+        carry(&["cropRegions", "cropScanEnabled"]);
+    }
+    if get("ankiCropRegions", &new_key).is_none() {
+        carry(&["ankiCropRegions"]);
+    }
+    changes
+}
+
 /// Resolve a persisted record against a fresh enumeration.
 ///
 /// Capture source ids are session-scoped: capture-core says so explicitly, and reusing
@@ -957,7 +995,9 @@ fn same_description(saved: &Value, source: &Source) -> bool {
 pub fn resolve_saved_source(saved: &Value, live: &[Source]) -> Restored {
     let saved_id = field(saved, "sourceId").unwrap_or_default();
     if !saved_id.is_empty() {
-        if let Some(source) = live.iter().find(|s| s.id == saved_id && same_description(saved, s)) {
+        if let Some(source) =
+            live.iter().find(|s| s.id == saved_id && (same_description(saved, s) || renumbered_display(saved, s)))
+        {
             return Restored::Exact(source.id.clone());
         }
     }
@@ -1169,6 +1209,60 @@ mod tests {
             resolve_saved_source(&saved("macos:display:7", "screen", "Display 7", ""), &live),
             Restored::Exact("macos:display:7".into())
         );
+    }
+
+    #[test]
+    fn a_mac_display_restores_by_id_when_its_number_changed() {
+        let live = [
+            source("macos:display:1", "display", "Display 1", None),
+            source("macos:display:3", "display", "Display 2", None),
+        ];
+        // Saved before #439, when the number was the id.
+        assert_eq!(
+            resolve_saved_source(&saved("macos:display:3", "screen", "Display 3", ""), &live),
+            Restored::Exact("macos:display:3".into())
+        );
+        // A reconnected iPad: a new id under the same number.
+        assert_eq!(
+            resolve_saved_source(&saved("macos:display:12", "screen", "Display 2", ""), &live),
+            Restored::Matched("macos:display:3".into())
+        );
+        let windows = [source("windows:display:0x1", "display", "Display 2", None)];
+        assert_eq!(
+            resolve_saved_source(&saved("windows:display:0x1", "screen", "Display 1", ""), &windows),
+            Restored::Gone
+        );
+    }
+
+    #[test]
+    fn a_renumbered_display_brings_its_crops() {
+        let dir = std::env::temp_dir().join(format!("kimochi-renumbered-display-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = crate::settings::Settings::load(dir.join("settings.json"));
+        let apply = |source: &Source| {
+            for (path, value) in restored_changes(&settings, source) {
+                settings.set_path(&path.iter().map(String::as_str).collect::<Vec<_>>(), value).unwrap();
+            }
+        };
+        let get = |path: &[&str]| settings.get_path(path).unwrap().unwrap_or(Value::Null);
+        settings
+            .set_many(&[
+                (&["lastSelectedSource"], saved("macos:display:3", "screen", "Display 3", "")),
+                (&["cropRegions", "Display 3"], json!({"x": 1})),
+                (&["cropScanEnabled", "Display 3"], json!(true)),
+                (&["ankiCropRegions", "Display 3"], json!({"x": 2})),
+            ])
+            .unwrap();
+        apply(&source("macos:display:3", "display", "Display 2", None));
+        assert_eq!(get(&["lastSelectedSource", "name"]), "Display 2");
+        assert_eq!(get(&["cropRegions", "Display 2", "x"]), 1);
+        assert_eq!(get(&["cropScanEnabled", "Display 2"]), true);
+        assert_eq!(get(&["ankiCropRegions", "Display 2", "x"]), 2);
+
+        // A name with crops of its own keeps them.
+        settings.set_path(&["cropRegions", "Display 1"], json!({"x": 9})).unwrap();
+        apply(&source("macos:display:3", "display", "Display 1", None));
+        assert_eq!(get(&["cropRegions", "Display 1", "x"]), 9);
     }
 
     #[test]

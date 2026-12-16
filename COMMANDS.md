@@ -533,6 +533,14 @@ Not the topmost window on the desktop: Kimochi's own windows float above everyth
 by z-order alone the captured window would never be in front once the overlay was up,
 and its text would never come back.
 
+On macOS "ordinary" includes one kind of window above layer 0: a window of the frontmost
+application that covers a display, when that application has a Dock icon. CrossOver and Wine put
+a game there (layer 26, or just above the shielding window) when it goes full screen from its own
+settings, without a Space of its own. While such a game is in front, Kimochi's always-on-top
+windows (the overlay, the pop-ups, pinned windows) float one level above it, and they go back to
+their own level when it steps down (`platform/macos/raised.rs`; the evidence log's
+`over-raised-game`).
+
 Three rules make it usable rather than merely correct. A **display** capture is always
 in front, because there is no window whose focus could be lost. On macOS it carries
 `display_app` instead, the pid whose window is on top on that display (ours aside): the overlay

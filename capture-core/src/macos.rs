@@ -12,6 +12,7 @@
 //! The one-shot path remains for thumbnails, which are scaled on the GPU rather than
 //! captured at full size, and as the fallback when a stream cannot produce a frame.
 use super::*;
+use crate::display_number::{display_number, Connected};
 use crate::pixels::{bgra_crop_to_rgba_straight, crop_pixels, unpremultiply};
 use screencapturekit::{
     cm::{CMSampleBufferSCExt, SCFrameStatus},
@@ -29,6 +30,8 @@ use std::time::Duration;
 extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGRequestScreenCaptureAccess() -> bool;
+    fn CGGetActiveDisplayList(count: u32, ids: *mut u32, actual: *mut u32) -> i32;
+    fn CGDisplayIsBuiltin(id: u32) -> u32;
 }
 
 /// The largest source, or window surface, captured: 64 megapixels.
@@ -105,11 +108,23 @@ fn window_source(w: &SCWindow) -> Source {
         on_screen: Some(w.is_on_screen()),
     }
 }
+/// The name of a display, numbered among those connected now (`display_number`). The picker and
+/// this backend both name displays with it: saved sources and crops are matched by name.
+pub fn display_name(id: u32) -> String {
+    let mut ids = [0; 32];
+    let mut count = 0;
+    let listed = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) } == 0;
+    let connected: Vec<_> = ids[..if listed { count as usize } else { 0 }]
+        .iter()
+        .map(|&id| Connected { id, built_in: unsafe { CGDisplayIsBuiltin(id) } != 0 })
+        .collect();
+    format!("Display {}", display_number(id, &connected))
+}
 fn display_source(d: &SCDisplay) -> Source {
     Source {
         id: display_id(d),
         kind: "display",
-        name: format!("Display {}", d.display_id()),
+        name: display_name(d.display_id()),
         app: None,
         bounds: Some(rect(d.frame())),
         on_screen: Some(true),

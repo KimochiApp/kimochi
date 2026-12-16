@@ -746,7 +746,7 @@ fn persist_bounds(settings: &Settings, label: &str, rect: Rect) {
 }
 
 pub fn info(window: &WebviewWindow) -> Result<Value, String> {
-    let pinned = window.is_always_on_top().map_err(|e| e.to_string())?;
+    let pinned = crate::platform::always_on_top(window)?;
     #[cfg(target_os = "linux")]
     let pinned = platform::gnome::pinned(window).unwrap_or(pinned);
     Ok(json!({

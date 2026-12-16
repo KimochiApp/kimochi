@@ -4808,8 +4808,17 @@ fn spawn_source_restore(app: tauri::AppHandle, service: Shared) {
         match sources::resolve_saved_source(&saved, &live) {
             sources::Restored::Exact(id) | sources::Restored::Matched(id) => {
                 *service.selection.lock().unwrap() = Some(id.clone());
+                let source = live.iter().find(|s| s.id == id);
                 // Persist the live id so the next launch starts from a current hint.
-                let _ = service.settings.set_path(&["lastSelectedSource", "sourceId"], json!(id));
+                if let Some(source) = source {
+                    let changes = sources::restored_changes(&service.settings, source);
+                    let paths: Vec<Vec<&str>> =
+                        changes.iter().map(|(path, _)| path.iter().map(String::as_str).collect()).collect();
+                    let writes: Vec<(&[&str], Value)> =
+                        paths.iter().zip(&changes).map(|(path, (_, v))| (path.as_slice(), v.clone())).collect();
+                    let _ = service.settings.set_many(&writes);
+                }
+                let name = source.filter(|s| s.kind == "display").map_or(name, |s| s.name.clone());
                 service.set_status(format!("Restored source · {name}"));
                 // A game that runs as administrator hides its keys from Kimochi (#216).
                 elevation::notify(&app, &service);
@@ -5724,15 +5733,39 @@ fn spawn_focus_watch(handle: tauri::AppHandle, service: Shared) {
     std::thread::spawn(move || {
         let own_pid = crate::flatpak::own_pid();
         let mut previous: Option<SourceFocus> = None;
+        #[cfg(target_os = "macos")]
+        let mut unwatched = 0_u32;
         loop {
             let watching = service.watching.lock().unwrap().clone();
             let watched = watching.as_deref().and_then(SourceId::parse).filter(|id| id.is_window() && id.is_local());
             // macOS front_window resolves the workspace pid before walking the
-            // window list. Without a watched source only the pid is needed.
+            // window list. Without a watched source only the pid is needed most ticks.
             #[cfg(target_os = "macos")]
-            let front = watching.as_ref().and_then(|_| platform::front_window());
+            let (front, raised) = {
+                // Once a second without a source: only Quick Shot needs the answer then.
+                unwatched = if watching.is_some() { 0 } else { (unwatched + 1) % 7 };
+                let seen = (unwatched == 0).then(platform::front_window).flatten();
+                (seen.as_ref().map(|(front, _)| front.clone()), seen.and_then(|(_, layer)| layer))
+            };
+            // A game that raised itself over everything (CrossOver's full screen) would cover the
+            // overlay and the pop-up (#438).
+            #[cfg(target_os = "macos")]
+            if unwatched == 0 {
+                if let Some(level) =
+                    platform::raised::follow(&handle, front.as_ref().map(|front| (front.pid, raised)), own_pid)
+                {
+                    record(
+                        &handle,
+                        &service,
+                        json!({ "check": "over-raised-game", "gameLayer": raised, "windowLevel": level }),
+                    );
+                }
+            }
             #[cfg(target_os = "macos")]
             let pid = front.as_ref().map(|f| f.pid).or_else(platform::frontmost_pid);
+            // Not part of the answer without a source, or it would change with every sample.
+            #[cfg(target_os = "macos")]
+            let front = front.filter(|_| watching.is_some());
             let desktop = || {
                 let bounds = watched.as_ref().and_then(platform::window_bounds);
                 source_focus(
