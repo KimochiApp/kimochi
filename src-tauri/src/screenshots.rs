@@ -13,8 +13,10 @@
 //!   relay, or Kimochi's own pop-up through `screenshot_attach`), the scan whose text matches the
 //!   card's sentence puts its picture in the card's picture field, when that is empty.
 //!   Hachidori's own screenshot (`capture_frame_source`) is the same card picture.
+//! - **Quality** (`Quality`): how large and how finely both the kept picture and the card's are
+//!   encoded. A card's picture is made from the kept one, so it can be no better than that.
 //!
-//! Settings: `cardScreenshot` `{enabled, field, kept, cropBars}`.
+//! Settings: `cardScreenshot` `{enabled, field, kept, cropBars, quality}`.
 use crate::reader::ankiconnect;
 use crate::settings::Settings;
 use base64::Engine as _;
@@ -29,15 +31,49 @@ use tauri::{Emitter, Manager};
 pub const KEY: &str = "cardScreenshot";
 /// The enhancement's mark on a card in the Anki tab (`anki_cards`).
 pub const SCREENSHOT: &str = "screenshot";
-/// The kept picture's longest edge: sharp on any screen, a few hundred KB.
-const KEEP_EDGE: u32 = 1920;
-const KEEP_QUALITY: u8 = 85;
-/// A card's picture: enough to recognise the scene without bloating the collection.
-const CARD_EDGE: u32 = 1280;
-const CARD_QUALITY: u8 = 80;
 /// How recent the newest screenshot must be to go on a card no scan's text matches: a card
 /// mined minutes after the line was read still gets it, one mined from elsewhere much later not.
 const NEWEST_FOR_CARD_MS: f64 = 10.0 * 60.0 * 1000.0;
+
+/// How a picture is encoded: its longest edge, and its JPEG quality.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Encoding {
+    edge: u32,
+    quality: u8,
+}
+
+/// The screenshot quality setting (`cardScreenshot.quality`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Quality {
+    High,
+    Highest,
+    /// Enough to recognise the scene without bloating the collection. Also what a value this
+    /// build does not know reads as, so it does not take the rest of the setting with it.
+    #[default]
+    #[serde(other)]
+    Standard,
+}
+
+impl Quality {
+    /// The picture kept on disk.
+    fn kept(self) -> Encoding {
+        match self {
+            Quality::Standard => Encoding { edge: 1920, quality: 85 },
+            Quality::High => Encoding { edge: 1920, quality: 90 },
+            // Not the whole of a 4K source: the Log decodes these for its thumbnails too.
+            Quality::Highest => Encoding { edge: 2560, quality: 95 },
+        }
+    }
+
+    /// A card's picture, made from the kept one.
+    fn card(self) -> Encoding {
+        match self {
+            Quality::Standard => Encoding { edge: 1280, quality: 80 },
+            Quality::High | Quality::Highest => self.kept(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -49,11 +85,12 @@ pub struct Config {
     pub kept: usize,
     /// Cut black letterbox and pillarbox bars from a card's picture (`letterbox`).
     pub crop_bars: bool,
+    pub quality: Quality,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: true, field: "Picture".into(), kept: 50, crop_bars: true }
+        Self { enabled: true, field: "Picture".into(), kept: 50, crop_bars: true, quality: Quality::Standard }
     }
 }
 
@@ -294,13 +331,14 @@ impl Screenshots {
 }
 
 /// `scan`'s picture as a card gets it: the source's Anki crop area when it has one, without its
-/// black bars (`cropBars`), no larger than `CARD_EDGE`, as JPEG.
+/// black bars (`cropBars`), at the card size and quality of the `quality` setting, as JPEG.
 pub fn card_picture(app: &tauri::AppHandle, shot: &Shot) -> Result<Vec<u8>, String> {
     let service = app.try_state::<Arc<Screenshots>>().ok_or("Screenshots are not available.")?;
     let jpeg = service.read(shot).ok_or("The screenshot is no longer kept.")?;
     let mut picture = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
         .map_err(|e| format!("The screenshot could not be read: {e}"))?
         .to_rgb8();
+    let kept_size = picture.dimensions();
     let anki_crop = shot.key.as_deref().and_then(|key| {
         let state = app.try_state::<crate::state::Shared>()?;
         crate::sources::anki_crop_for_key(&state, key)
@@ -310,10 +348,27 @@ pub fn card_picture(app: &tauri::AppHandle, shot: &Shot) -> Result<Vec<u8>, Stri
             picture = image::imageops::crop_imm(&picture, x, y, w, h).to_image();
         }
     }
-    if service.config().crop_bars {
+    let config = service.config();
+    if config.crop_bars {
         picture = crate::letterbox::crop(picture);
     }
-    encode(picture, CARD_EDGE, CARD_QUALITY)
+    card_jpeg(jpeg, kept_size, picture, config.quality)
+}
+
+/// `picture`, cut from the kept `jpeg` of `kept_size`, as a card's JPEG. Above Standard, a picture
+/// nothing was cut from and that is small enough is the kept file itself: compressing it a second
+/// time would only lose detail.
+fn card_jpeg(
+    jpeg: Vec<u8>,
+    kept_size: (u32, u32),
+    picture: image::RgbImage,
+    quality: Quality,
+) -> Result<Vec<u8>, String> {
+    let card = quality.card();
+    if quality != Quality::Standard && picture.dimensions() == kept_size && kept_size.0.max(kept_size.1) <= card.edge {
+        return Ok(jpeg);
+    }
+    encode(picture, card)
 }
 
 /// A saved crop (pixels against its own reference size) in a `width`×`height` picture of the
@@ -335,7 +390,7 @@ fn scaled_crop(crop: &kimochi_capture::Crop, width: u32, height: u32) -> Option<
 /// which are compiled in that crate and so optimized in development builds too (Cargo.toml); the
 /// generic `imageops::resize` and `encode_image` would be compiled here, unoptimized, and took
 /// about a second per screenshot.
-fn encode(picture: image::RgbImage, edge: u32, quality: u8) -> Result<Vec<u8>, String> {
+fn encode(picture: image::RgbImage, Encoding { edge, quality }: Encoding) -> Result<Vec<u8>, String> {
     let (w, h) = picture.dimensions();
     let picture = if w.max(h) > edge {
         let scale = edge as f64 / w.max(h) as f64;
@@ -432,9 +487,10 @@ fn take(app: &tauri::AppHandle, scan: Scan) -> Result<(), String> {
         }
         None => capture_source(&state, &scan)?,
     };
-    let jpeg = encode(picture, KEEP_EDGE, KEEP_QUALITY)?;
+    let kept = service.config().quality.kept();
+    let jpeg = encode(picture, kept)?;
     // The size it was kept at.
-    let scale = (KEEP_EDGE as f64 / full.0.max(full.1) as f64).min(1.0);
+    let scale = (kept.edge as f64 / full.0.max(full.1) as f64).min(1.0);
     let (width, height) =
         (((full.0 as f64 * scale).round() as u32).max(1), ((full.1 as f64 * scale).round() as u32).max(1));
     let (crop, marks) = marks(&scan.groups, scan.info.as_ref(), width, height);
@@ -679,6 +735,69 @@ mod tests {
         let outside =
             kimochi_capture::Crop { x: 998, y: 0, width: 2, height: 2, reference_width: 1000, reference_height: 500 };
         assert_eq!(scaled_crop(&outside, 1000, 500), None);
+    }
+
+    /// A picture with detail everywhere, so its JPEG's size follows the quality.
+    fn detailed(width: u32, height: u32) -> image::RgbImage {
+        image::RgbImage::from_fn(width, height, |x, y| {
+            let v = ((x * 31) ^ (y * 17)) as u8;
+            image::Rgb([v, v.wrapping_mul(3), v.wrapping_add(90)])
+        })
+    }
+
+    #[test]
+    fn the_quality_setting_is_read_and_an_unknown_one_is_standard() {
+        let dir = std::env::temp_dir().join(format!("kimochi-shots-quality-{}", std::process::id()));
+        let settings = Settings::load(dir.join("settings.json"));
+        let read = |value: Value| {
+            settings.set(KEY, value).unwrap();
+            Config::load(&settings)
+        };
+        // Saved before the setting existed.
+        assert_eq!(read(json!({ "kept": 10 })).quality, Quality::Standard);
+        assert_eq!(read(json!({ "quality": "standard" })).quality, Quality::Standard);
+        assert_eq!(read(json!({ "quality": "high" })).quality, Quality::High);
+        assert_eq!(read(json!({ "quality": "highest" })).quality, Quality::Highest);
+        let unknown = read(json!({ "quality": "lossless", "field": "Image", "kept": 10 }));
+        assert_eq!((unknown.quality, unknown.field.as_str(), unknown.kept), (Quality::Standard, "Image", 10));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn standard_is_the_size_and_quality_cards_always_had() {
+        assert_eq!(Quality::Standard.kept(), Encoding { edge: 1920, quality: 85 });
+        assert_eq!(Quality::Standard.card(), Encoding { edge: 1280, quality: 80 });
+    }
+
+    #[test]
+    fn a_higher_quality_gives_cards_a_larger_finer_picture() {
+        let source = detailed(2880, 1620);
+        let card = |quality: Quality| {
+            let jpeg = encode(source.clone(), quality.kept()).unwrap();
+            let kept = image::load_from_memory(&jpeg).unwrap().to_rgb8();
+            let card = card_jpeg(jpeg, kept.dimensions(), kept, quality).unwrap();
+            (image::load_from_memory(&card).unwrap().to_rgb8().dimensions(), card.len())
+        };
+        let (standard, high, highest) = (card(Quality::Standard), card(Quality::High), card(Quality::Highest));
+        assert_eq!((standard.0, high.0, highest.0), ((1280, 720), (1920, 1080), (2560, 1440)));
+        assert!(standard.1 < high.1 && high.1 < highest.1, "{standard:?} {high:?} {highest:?}");
+    }
+
+    #[test]
+    fn above_standard_an_uncut_picture_is_not_compressed_again() {
+        let picture = detailed(640, 360);
+        let jpeg = encode(picture.clone(), Quality::High.kept()).unwrap();
+        let card =
+            |picture: &image::RgbImage, quality| card_jpeg(jpeg.clone(), (640, 360), picture.clone(), quality).unwrap();
+        assert_eq!(card(&picture, Quality::High), jpeg);
+        assert_ne!(card(&picture, Quality::Standard), jpeg);
+        // Cropped: encoded anew, at the cut size.
+        let cut = image::imageops::crop_imm(&picture, 0, 40, 640, 280).to_image();
+        assert_eq!(image::load_from_memory(&card(&cut, Quality::High)).unwrap().to_rgb8().dimensions(), (640, 280));
+        // Kept larger, before the setting was lowered: shrunk to the card's size.
+        let large = encode(detailed(2560, 1440), Quality::Highest.kept()).unwrap();
+        let shrunk = card_jpeg(large, (2560, 1440), detailed(2560, 1440), Quality::High).unwrap();
+        assert_eq!(image::load_from_memory(&shrunk).unwrap().to_rgb8().dimensions(), (1920, 1080));
     }
 
     #[test]

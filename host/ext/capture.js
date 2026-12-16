@@ -34,7 +34,7 @@ export function captureArgs(windowId, options) {
       `Error in invocation of tabs.captureVisibleTab(optional integer windowId, optional extensionTypes.ImageDetails options, optional function callback): Error at parameter 'options': Error at property 'quality': Value must be an integer between 0 and 100.`
     )
   }
-  return { format, quality }
+  return { format, quality, anyQuality: options?.quality == null }
 }
 
 /** `data:<type>;base64,…` of a blob, in chunks so a large frame does not overflow the stack. */
@@ -48,11 +48,12 @@ export async function dataUrlOf(blob, type) {
 
 /**
  * Fetch the frame at `url` and answer with a data URL in `format`. A PNG asked of a PNG source
- * passes through untouched; anything else is drawn to a canvas and encoded there (JPEG over
- * black, as Chrome's capture is opaque). A frame the store no longer holds is `gone`, which the
- * hub retries once with a fresh frame.
+ * passes through untouched, and so does a JPEG (a card's picture, already at the quality set in
+ * Settings) when the extension named no quality; anything else is drawn to a canvas and encoded
+ * there (JPEG over black, as Chrome's capture is opaque). A frame the store no longer holds is
+ * `gone`, which the hub retries once with a fresh frame.
  */
-export async function encodeFrame(win, url, { format, quality }) {
+export async function encodeFrame(win, url, { format, quality, anyQuality = false }) {
   const type = `image/${format}`
   const response = await win.fetch(url)
   if (!response.ok) {
@@ -61,7 +62,7 @@ export async function encodeFrame(win, url, { format, quality }) {
     throw error
   }
   const blob = await response.blob()
-  if (blob.type === type && format === 'png') return dataUrlOf(blob, type)
+  if (blob.type === type && (format === 'png' || anyQuality)) return dataUrlOf(blob, type)
   const bitmap = await win.createImageBitmap(blob)
   const canvas = win.document.createElement('canvas')
   canvas.width = bitmap.width

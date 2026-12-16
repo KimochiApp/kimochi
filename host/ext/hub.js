@@ -780,7 +780,7 @@ export class Hub {
    * its picture.
    */
   async captureVisibleTab({ windowId, options }) {
-    const { format, quality } = captureArgs(windowId, options)
+    const { format, quality, anyQuality } = captureArgs(windowId, options)
     const started = Date.now()
     const rec = this.contexts.get(this.activeContent)
     const scan = rec?.captureHint?.scan ?? null
@@ -800,7 +800,7 @@ export class Hub {
       // retention table answers false, and the retry below covers the gap).
       const held = await this.invoke('retain_frame', { id: source.id, retain: true }).catch(() => false)
       try {
-        const dataUrl = await this.encode(source.url, { format, quality })
+        const dataUrl = await this.encode(source.url, { format, quality, anyQuality })
         this.report({
           check: 'ext-host-capture',
           ok: true,

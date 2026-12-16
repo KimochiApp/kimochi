@@ -69,6 +69,7 @@ const SETTINGS: &[&str] = &[
     "appearance",
     "sentenceAudio.enabled",
     "cardScreenshot.enabled",
+    "cardScreenshot.quality",
 ];
 
 static VERBOSE: AtomicBool = AtomicBool::new(false);

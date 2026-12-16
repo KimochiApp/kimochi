@@ -2,13 +2,13 @@
  * Settings → Anki → Card enhancement → Screenshot: new cards get the screenshot of the scan their
  * sentence was read in (`cardScreenshot`; src-tauri/src/screenshots.rs). The whole source, or its
  * Anki crop area when the source has one (set from the source's Crop area menu in the main
- * window), without the black bars around a game that doesn't fill it (`cropBars`). The Picture
- * field is found in Anki when it is turned on.
+ * window), without the black bars around a game that doesn't fill it (`cropBars`), at the size and
+ * compression of `quality`. The Picture field is found in Anki when it is turned on.
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import { Info } from 'lucide-react'
-import { Callout, SettingsRow, SettingsSection, Switch } from '@kit'
-import { SETTINGS_DEFAULTS, type CardScreenshotSettings } from '@ui/settings'
+import { Callout, Segmented, SettingsRow, SettingsSection, Switch } from '@kit'
+import { SETTINGS_DEFAULTS, type CardScreenshotSettings, type ScreenshotQuality } from '@ui/settings'
 import { screenshotStatus } from '@texthooker/lib/screenshots'
 import { useSetting } from '../../bridge/useSetting'
 import { FieldInput } from './SentenceAudioSection'
@@ -16,6 +16,17 @@ import { useFieldDetection } from './fieldDetection'
 import { detectPictureField } from './sentenceAudioField'
 
 const DEFAULTS = SETTINGS_DEFAULTS.cardScreenshot
+
+/** The quality choices, with what each saves (`Quality` in src-tauri/src/screenshots.rs). */
+const QUALITIES: readonly { value: ScreenshotQuality; label: string; description: string }[] = [
+  { value: 'standard', label: 'Standard', description: 'Small files, up to 1280 pixels wide.' },
+  { value: 'high', label: 'High', description: 'Sharper, up to 1920 pixels wide.' },
+  {
+    value: 'highest',
+    label: 'Highest',
+    description: 'Largest files, up to 2560 pixels wide.'
+  }
+]
 
 /** The last card's screenshot, when it failed, checked every few seconds while the section shows. */
 function useLastFailure(enabled: boolean): string | null {
@@ -45,6 +56,8 @@ export function ScreenshotSection(): ReactNode {
   const update = (patch: Partial<CardScreenshotSettings>): void => {
     void save({ ...config, ...patch })
   }
+  // A value this build doesn't know is Standard, as the native side reads it.
+  const quality = QUALITIES.find((q) => q.value === config.quality) ?? QUALITIES[0]
   const detection = useFieldDetection(config.enabled, detectPictureField)
   const failure = useLastFailure(config.enabled)
 
@@ -105,6 +118,14 @@ export function ScreenshotSection(): ReactNode {
               id="card-screenshot-crop-bars"
               checked={config.cropBars}
               onCheckedChange={(cropBars) => update({ cropBars })}
+            />
+          </SettingsRow>
+          <SettingsRow label="Screenshot quality" description={`${quality.description} Applies from your next scan.`}>
+            <Segmented
+              aria-label="Screenshot quality"
+              value={quality.value}
+              onValueChange={(value) => update({ quality: value })}
+              options={QUALITIES}
             />
           </SettingsRow>
         </>

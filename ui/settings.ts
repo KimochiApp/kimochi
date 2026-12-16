@@ -487,6 +487,9 @@ export interface StatsApiSettings {
   apiKey: string
 }
 
+/** How large and how finely a screenshot is saved (`Quality` in src-tauri/src/screenshots.rs). */
+export type ScreenshotQuality = 'standard' | 'high' | 'highest'
+
 export interface CardScreenshotSettings {
   /** Give new cards the screenshot of the scan their sentence was read in. */
   enabled: boolean
@@ -496,6 +499,7 @@ export interface CardScreenshotSettings {
   kept: number
   /** Cut black letterbox and pillarbox bars from a card's screenshot (src-tauri/src/letterbox.rs). */
   cropBars: boolean
+  quality: ScreenshotQuality
 }
 
 export interface CardTagsSettings {
@@ -582,7 +586,7 @@ export const SETTINGS_DEFAULTS: Settings = {
     trim: true
   },
   cardTags: { enabled: true, tags: 'kimochi, {{session-name}}' },
-  cardScreenshot: { enabled: true, field: 'Picture', kept: 50, cropBars: true },
+  cardScreenshot: { enabled: true, field: 'Picture', kept: 50, cropBars: true, quality: 'standard' },
   cardBoldWord: true,
   screenshotAnnotations: true,
   statsApi: { enabled: false, port: 4649, lan: false, apiKey: '' }

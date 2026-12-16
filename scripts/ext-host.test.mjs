@@ -2788,6 +2788,22 @@ test('captureVisibleTab answers with the captured source frame, not the overlay,
   assert.ok(!JSON.stringify(world.reports).includes('base64'), 'no pixels in diagnostics')
 })
 
+test("captureVisibleTab hands over a card's JPEG as it is, unless the extension names a quality", async () => {
+  const { world, overlay, background } = await hachidoriSession()
+  const served = serveFrames(overlay)
+  const card = [0xff, 0xd8, 0xff, 0xe0, 7, 7, 7]
+  overlay.fetch = async () => new Response(new Uint8Array(card), { headers: { 'content-type': 'image/jpeg' } })
+  await result(overlay, 'chrome.runtime.sendMessage({ case: "sender" })')
+  world.frameSource = () => ({ id: 0, url: 'capture://localhost/shot/S1/card', matched: true })
+
+  const kept = await result(background, 'chrome.tabs.captureVisibleTab(1, { format: "jpeg" })')
+  assert.equal(kept, `data:image/jpeg;base64,${Buffer.from(card).toString('base64')}`)
+  assert.equal(served.encodes.length, 0, 'not compressed a second time')
+
+  await result(background, 'chrome.tabs.captureVisibleTab(1, { format: "jpeg", quality: 40 })')
+  assert.equal(served.encodes[0].quality, 0.4)
+})
+
 test('from the Log, captureVisibleTab asks for the frame of the transcript line being read, and retries an evicted frame', async () => {
   const { world, overlay, background } = await hachidoriSession()
   const log = world.load(
