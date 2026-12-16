@@ -32,6 +32,18 @@ export async function installLinuxScanInput(win = window, { passive = false, hov
     type === 'mousemove'
       ? new win.MouseEvent(type, init)
       : new win.PointerEvent(type, { ...init, pointerType: 'mouse', isPrimary: true })
+  // The corrected copy of an event that is stopped here. Listeners registered after this one get
+  // only the copy, so it says it stands for a real move (ui/real-pointer.js).
+  const replace = (event, copy) => {
+    event.stopImmediatePropagation()
+    copy.kimochiStandsForReal = event.isTrusted || event.kimochiStandsForReal === true
+    forwarding = true
+    try {
+      event.target.dispatchEvent(copy)
+    } finally {
+      forwarding = false
+    }
+  }
   const scan = () => {
     if (passive && host.__linuxLayerPointerInside === false) return
     if (!passive && !host.document.hasFocus()) return
@@ -91,24 +103,8 @@ export async function installLinuxScanInput(win = window, { passive = false, hov
       held = down()
       // WebKit's pointer modifiers can lag its keyboard/portal modifier event.
       // Never let an old Shift=true mouse move initiate a lookup after release.
-      if (known() && e.shiftKey !== held) {
-        e.stopImmediatePropagation()
-        forwarding = true
-        try {
-          e.target.dispatchEvent(
-            new win.PointerEvent('pointermove', {
-              ...point,
-              bubbles: true,
-              cancelable: true,
-              pointerType: 'mouse',
-              isPrimary: true,
-              shiftKey: held
-            })
-          )
-        } finally {
-          forwarding = false
-        }
-      }
+      if (known() && e.shiftKey !== held)
+        replace(e, move('pointermove', { ...point, bubbles: true, cancelable: true, shiftKey: held }))
     },
     true
   )
@@ -119,29 +115,23 @@ export async function installLinuxScanInput(win = window, { passive = false, hov
       if (forwarding || host.__kimochiScanForwarding || !moveTypes().includes('mousemove')) return
       if (passive && host.__linuxLayerPointerInside === false) return
       held = down()
-      if (known() && e.shiftKey !== held) {
-        e.stopImmediatePropagation()
-        forwarding = true
-        try {
-          e.target.dispatchEvent(
-            move('mousemove', {
-              clientX: e.clientX,
-              clientY: e.clientY,
-              screenX: e.screenX,
-              screenY: e.screenY,
-              buttons: e.buttons,
-              ctrlKey: e.ctrlKey,
-              altKey: e.altKey,
-              metaKey: e.metaKey,
-              bubbles: true,
-              cancelable: true,
-              shiftKey: held
-            })
-          )
-        } finally {
-          forwarding = false
-        }
-      }
+      if (known() && e.shiftKey !== held)
+        replace(
+          e,
+          move('mousemove', {
+            clientX: e.clientX,
+            clientY: e.clientY,
+            screenX: e.screenX,
+            screenY: e.screenY,
+            buttons: e.buttons,
+            ctrlKey: e.ctrlKey,
+            altKey: e.altKey,
+            metaKey: e.metaKey,
+            bubbles: true,
+            cancelable: true,
+            shiftKey: held
+          })
+        )
     },
     true
   )

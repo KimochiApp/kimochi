@@ -25,6 +25,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - 🍎 On a Mac with a Retina display, capturing **Parallels Desktop** in full screen (and other apps that keep their title bar in a separate window) no longer leaves a black strip down the right side with the picture slightly shrunk.
 - 🍎 On Mac, the small icons some dictionaries use, like the 一 二 三 四 of 三省堂国語辞典, are now light on the dark theme in Yomitan's pop-up and search, instead of nearly invisible. On the light theme they're a proper black rather than grey.
 - 🔊 **Sentence audio records just the game on Linux and Windows too.** With a game's window selected, your music, calls and other apps stay out of your cards' audio, as they already did on Mac. It switches over when the game first makes a sound. If Kimochi can't tell which sound is the game's, it keeps recording all system audio, as before; so does choosing a whole screen. Thanks to foob2483 for the idea!
+- 🐧 **Linux (Niri and other desktops where Kimochi can't read Shift):** with Hachidori, the card behind a word on the overlay now shows reliably while you hover it.
 
 ## [1.4.0] - 2026-12-10
 

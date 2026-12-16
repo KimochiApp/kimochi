@@ -31,6 +31,7 @@ import { layoutParts, characterCells, charsOf, squeezeMargins, wholeWords } from
 import { textStyle, textUnits, wordPieces, estimateAdvance, TEXT_FONT_PROPERTY } from './language-style.js'
 import { hexToRgbTriplet, highlightStrength } from './settings.js'
 import { shownForHits } from './hit-visible.js'
+import { isRealPointer } from './real-pointer.js'
 
 const LOOKAHEAD = 10
 const PROXIMITY_MAX_DISTANCE = 300
@@ -901,7 +902,7 @@ export class TextOverlayRenderer {
     // stay unlit (click-through without Shift): taking those too relit the box right after the
     // native feed had cleared it, so its fade reversed on every sample and stuttered.
     this.onMouseMove = (event) => {
-      if (event.isTrusted) this.setPointer(event.clientX, event.clientY)
+      if (isRealPointer(event)) this.setPointer(event.clientX, event.clientY)
     }
     // mouseenter does not bubble. Capture the event for each box itself,
     // ignoring enters for spans and glyphs within it.
