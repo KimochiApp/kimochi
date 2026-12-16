@@ -134,6 +134,7 @@ import * as native from './native.js'
 import { cropFor } from './crop-geometry.js'
 import { createReadingPause } from './reading-pause.js'
 import { isRealPointer } from './real-pointer.js'
+import { textShown, whenShown } from './shown-text.js'
 import { waitForYomitanBackend } from './yomitan-backend-ready.js'
 
 let waylandDisabled = false
@@ -152,6 +153,8 @@ let lookupOnHover = false
 let surfaceButtonDown = false
 /** Whether the last move the native feed handed the engine carried Shift. */
 let lastScanShift = false
+/** Where the native feed last put the pointer, so a move resent later can tell it has not moved (`whenShown`). */
+let lastPointerSample = null
 /**
  * Whether clicks on the overlay's text (`words`) or the hook card (`card`) go to the game unless
  * Shift is held (`overlayClickThrough`, on unless turned off). Off, they take the mouse as before;
@@ -181,6 +184,16 @@ function hoverLookup() {
  */
 function waylandFeedHover() {
   return waylandLayer && shiftGated && hoverLookup()
+}
+/**
+ * Shift held over a Wayland layer-shell overlay that can read it (`shiftGate`): the native feed
+ * follows the pointer over the words, which Shift has opened to it, so the surface's own edges
+ * don't decide. They can be stale: the words let the pointer through until Shift is held, so a
+ * pointer that left the surface, came back onto them and rested there while Shift went down
+ * never entered it, and the word under it could not light.
+ */
+function waylandFeedGate() {
+  return waylandLayer && shiftGated && gateOpen
 }
 /**
  * Look up on hover with 10ten: 10ten hovers by itself, as in a browser (host/ext/app.js
@@ -1227,7 +1240,7 @@ function readingPopupShown() {
 function syncReadingHold(readWordRects = null) {
   if (layerPointerExit) {
     window.__linuxLayerPointerInside = !layerPointerExit.outside()
-    if (layerPointerExit.outside() && !waylandFeedHover()) renderer.clearPointer()
+    if (layerPointerExit.outside() && !waylandFeedHover() && !waylandFeedGate()) renderer.clearPointer()
   }
   const popup = readingPopupShown()
   const enabled = overlayTextOn() && !state.regionSelecting
@@ -7041,6 +7054,7 @@ function noteReadAlongPointer(payload) {
   })
 }
 listenAtStartup('pointer', ({ payload }) => {
+  lastPointerSample = payload
   // Wayland: the compositor feed has no buttons over a Wayland window; a press on this surface does.
   if (waylandLayer && surfaceButtonDown && !payload?.down) payload = { ...payload, down: true }
   noteReadAlongPointer(payload)
@@ -7153,6 +7167,31 @@ listenAtStartup('pointer', ({ payload }) => {
       }
     } finally {
       window.__kimochiScanForwarding = false
+    }
+    // The same Shift lit the card this move is for, so the word's text was still see-through and
+    // 10ten found nothing to look up (ui/shown-text.js). Once the text shows, if the pointer has
+    // not moved and Shift is still held, it hears the move again.
+    if (prime && !textShown(target)) {
+      const sample = payload
+      const still = () => lastPointerSample?.x === sample.x && lastPointerSample?.y === sample.y
+      whenShown(
+        () => deepElementFromPoint(document, local.x, local.y),
+        (shown) => {
+          window.__kimochiScanForwarding = true
+          try {
+            for (const type of types) {
+              shown.dispatchEvent(
+                type === 'mousemove'
+                  ? new MouseEvent(type, { ...init, composed: true })
+                  : new PointerEvent(type, { ...init, composed: true })
+              )
+            }
+          } finally {
+            window.__kimochiScanForwarding = false
+          }
+        },
+        { wanted: () => still() && gateOpen }
+      )
     }
   }
   lastScanShift = Boolean(init?.shiftKey)

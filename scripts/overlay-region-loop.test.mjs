@@ -11,6 +11,7 @@ const program = parse('overlay.js', source)
 const functions = topLevelFunctions(program)
 const names = [
   'waylandFeedHover',
+  'waylandFeedGate',
   'syncHints',
   'readingPopupShown',
   'syncReadingHold',
@@ -282,6 +283,27 @@ test('Wayland hover feed keeps its live pointer when layer surface edges say out
   await settled()
   assert.equal(cleared, 0, 'the live compositor feed owns word highlight in hover mode')
   assert.equal(f.context.readingHold, true, 'resting over a click-through word still holds Auto OCR')
+})
+
+test('Shift held over a Wayland layer keeps the feed pointer when stale surface edges say outside', async () => {
+  const f = fixture()
+  let cleared = 0
+  f.context.window = {}
+  f.context.waylandLayer = true
+  f.context.shiftGated = true
+  f.context.hoverLookup = () => false
+  f.context.gateOpen = true
+  f.context.layerPointerExit = { outside: () => true }
+  f.context.renderer.clearPointer = () => {
+    cleared++
+  }
+  f.tick()
+  await settled()
+  assert.equal(cleared, 0, 'a pointer resting on a word as Shift goes down keeps it lit')
+  f.context.gateOpen = false
+  f.tick()
+  await settled()
+  assert.equal(cleared, 1, 'with Shift let go the surface edges decide again')
 })
 
 test('hints and popup geometry are read after synchronization, separately from the shared word sample', async () => {
