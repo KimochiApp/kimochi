@@ -20,7 +20,7 @@ BIN=${KIMOCHI_BIN:-${CARGO_TARGET_DIR:-$REPO/src-tauri/target}/debug/kimochi}
 inside() { podman exec -i -w "$HERE" -e RIG="$RIG" ${KIMOCHI_WAYLAND_CAPTURE:+-e KIMOCHI_WAYLAND_CAPTURE="$KIMOCHI_WAYLAND_CAPTURE"} ${WEBKIT_INSPECTOR_HTTP_SERVER:+-e WEBKIT_INSPECTOR_HTTP_SERVER="$WEBKIT_INSPECTOR_HTTP_SERVER"} "$NAME" bash -c '. "$RIG/env"; "$@"' _ "$@"; }
 cmd=${1:-}; shift || true
 case "$cmd" in
-  image) podman build -t "$IMAGE" "$HERE" ;;
+  image) podman build --build-arg FEDORA="${KIMOCHI_KDE_FEDORA:-43}" -t "$IMAGE" "$HERE" ;;
   up)
     podman rm -f "$NAME" >/dev/null 2>&1 || true
     rm -rf "$RIG"; mkdir -p "$RIG"

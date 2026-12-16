@@ -23,6 +23,16 @@ node scripts/prepare.mjs && npm run build:frontend
 npx tauri build --debug --no-bundle           # the binary the rig runs (KIMOCHI_BIN overrides)
 ```
 
+The binary runs against the image's libraries, so the image must be at least as new as the
+Fedora (or other distribution) it was built on: a binary built on Fedora 45 needs OpenSSL 4
+(`libssl.so.4: cannot open shared object file` in the app's log on the default Fedora 43 image).
+Build a matching image under its own name and point the rig at it:
+
+```sh
+KIMOCHI_KDE_FEDORA=45 KIMOCHI_KDE_IMAGE=kimochi-kde-f45 scripts/e2e-kde/rig.sh image
+export KIMOCHI_KDE_IMAGE=kimochi-kde-f45      # for run.mjs, popups.mjs and rig.sh
+```
+
 In a fresh checkout or worktree, `tauri build` fails until the bundled resource directories exist
 (`resource path … doesn't exist`). `npm run dev` once stages them with the OCR runtimes that
 `run.mjs` needs; `npm run check:rust` (`node scripts/run.mjs check`) creates empty placeholders,

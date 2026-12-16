@@ -32,10 +32,11 @@ CHECKS=(KWIN_WAYLAND_NO_PERMISSION_CHECKS=1); [ "${RIG_PERMISSION_CHECKS:-0}" = 
 { env "${CHECKS[@]}" QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="${KWIN_LOGGING_RULES:-kwin_scripting=true}" \
     kwin_wayland_wrapper --virtual --width "$W" --height "$H" --output-count "$OUTPUTS" --xwayland --socket wayland-0
   echo "kwin-exit=$?"; } >"$RIG/log/kwin.log" 2>&1 &
-for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break; sleep 0.1; done
+# KWin takes the next free socket when wayland-0 is held (KWin 6.7 on Fedora 45 opens wayland-1).
+for _ in $(seq 100); do WL=$(cd "$XDG_RUNTIME_DIR" && ls wayland-? 2>/dev/null | head -1); [ -n "$WL" ] && [ -S "$XDG_RUNTIME_DIR/$WL" ] && break; sleep 0.1; done
 # KWin segfaults at startup with the KDE session variables set; only its clients get them.
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 XDG_SESSION_DESKTOP=KDE
-export WAYLAND_DISPLAY=wayland-0 QT_QPA_PLATFORM=wayland
+export WAYLAND_DISPLAY=${WL:-wayland-0} QT_QPA_PLATFORM=wayland
 for _ in $(seq 50); do X=$(ls /tmp/.X11-unix 2>/dev/null | head -1); [ -n "$X" ] && break; sleep 0.1; done
 export DISPLAY=${X:+:${X#X}}
 for _ in $(seq 50); do XAUTHORITY=$(ls "$XDG_RUNTIME_DIR"/xauth_* 2>/dev/null | head -1); [ -n "$XAUTHORITY" ] && break; sleep 0.1; done

@@ -1,5 +1,8 @@
 # Headless Plasma 6 (KWin virtual backend) for Kimochi's KDE tests. One layer: disk is tight.
-FROM registry.fedoraproject.org/fedora:43
+# The app runs against the image's libraries, so build it from the Fedora the host builds on
+# (rig.sh image: KIMOCHI_KDE_FEDORA).
+ARG FEDORA=43
+FROM registry.fedoraproject.org/fedora:${FEDORA}
 RUN dnf -y install --setopt=install_weak_deps=False \
       kwin-wayland kwin plasma-workspace kglobalacceld xdg-desktop-portal xdg-desktop-portal-kde \
       pipewire wireplumber pipewire-gstreamer dbus-daemon dbus-tools \
