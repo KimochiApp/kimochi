@@ -27,7 +27,7 @@
 //! picker_sources() -> Result<Vec<Source>, String>
 //! source_spaces(&[Source]) -> HashMap<String, String>  // off-screen windows' Space/desktop name
 //! window_bounds(&SourceId) -> Option<(Rect, bool)>
-//! front_window() -> Option<FrontWindow>
+//! front_window() -> Option<FrontWindow>              // macOS: with the layer of a raised full-screen game
 //! frontmost_app() -> Option<String>
 //! frontmost_pid() -> Option<u32>
 //! app_icon_png(&AppIdentity, target: isize) -> Option<Vec<u8>>
@@ -100,6 +100,15 @@ pub fn keep_website_data() -> Value {
         Ok(off) => json!({ "check": "website-data-retention", "trackingPreventionOff": off }),
         Err(error) => json!({ "check": "website-data-retention", "trackingPreventionOff": false, "error": error }),
     }
+}
+
+/// Whether a window is always on top. On macOS tao answers only for the exact level it sets, and
+/// over a full-screen game that raised itself our windows float higher (`macos::raised`).
+pub fn always_on_top(window: &tauri::WebviewWindow) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    return macos::floats(window);
+    #[cfg(not(target_os = "macos"))]
+    window.is_always_on_top().map_err(|e| e.to_string())
 }
 
 /// One display, in desktop coordinates (top-left origin).

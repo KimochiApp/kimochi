@@ -7,6 +7,7 @@
 mod focus;
 pub mod instance;
 mod mouse_tap;
+pub mod raised;
 mod spaces;
 
 use super::{AppIdentity, DisplayInfo, FrontWindow, Modifiers, PointerSample};
@@ -362,10 +363,18 @@ pub fn inspect(w: &tauri::WebviewWindow) -> Result<serde_json::Value, String> {
 pub fn order_front(w: &tauri::WebviewWindow) -> Result<(), String> {
     objc2::MainThreadMarker::new().ok_or("order_front requires the main thread")?;
     unsafe {
+        // A pop-up built since the last pass would come up behind a full-screen game.
+        raised::place_if_lifted();
         let p = w.ns_window().map_err(|e| e.to_string())? as *mut NSWindow;
         (*p).orderFrontRegardless();
     }
     Ok(())
+}
+
+/// Whether the window is at an always-on-top level, its own or one above a game (`raised`).
+pub fn floats(w: &tauri::WebviewWindow) -> Result<bool, String> {
+    let p = w.ns_window().map_err(|e| e.to_string())? as *mut NSWindow;
+    Ok(unsafe { (*p).level() } > 0)
 }
 
 /// Give the window keyboard focus without taking the reader's application with it.
@@ -558,6 +567,8 @@ pub fn picker_sources_with_spaces(
                 }
             })
             .collect();
+        let screens: Vec<Rect> = sources.iter().filter_map(|source| source.bounds).collect();
+        let game = raised_game_pid(std::process::id());
         let spaces = spaces::Spaces::current();
         // kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements when the Spaces can be
         // told apart, so windows on other Spaces come too; on screen only when they cannot.
@@ -572,7 +583,7 @@ pub fn picker_sources_with_spaces(
             let layer = number(ns_string!("kCGWindowLayer")).unwrap_or(1);
             // Most entries are system surfaces or untitled helpers. Skip
             // them before decoding bounds and fetching more owner metadata.
-            if layer != 0 {
+            if layer != 0 && (game.is_none() || number(ns_string!("kCGWindowOwnerPID")) != game) {
                 continue;
             }
             let string = |key: &NSString| -> Option<String> {
@@ -595,6 +606,8 @@ pub fn picker_sources_with_spaces(
             if !CGRectMakeWithDictionaryRepresentation(Retained::as_ptr(&dict).cast(), &mut b) {
                 continue;
             }
+            // A full-screen game above layer 0 is listed as it would be on it.
+            let layer = if raised::counts(layer, 1., rect_of(&b), &screens) { 0 } else { layer };
             if !picker_window_eligible(layer, pid, own, b.size.width, b.size.height, &name) {
                 continue;
             }
@@ -723,7 +736,8 @@ pub fn game_window_open(id: &SourceId) -> bool {
 ///
 /// So the active application is asked first, and the window server is asked which of
 /// *its* windows is in front. Layers above 0 are menus, the Dock and panels, which are
-/// never what the reader is reading.
+/// never what the reader is reading, unless it is a full-screen game that raised itself
+/// there (`raised`), whose layer comes back with it.
 ///
 /// A frontmost application with no ordinary window on screen — a menu-bar agent, or an
 /// app whose windows are all minimised — answers with no window (what used to be window
@@ -732,66 +746,94 @@ pub fn game_window_open(id: &SourceId) -> bool {
 ///
 /// `None` only when there is no frontmost application at all, which the caller treats
 /// as "do not change what is shown".
-pub fn front_window() -> Option<FrontWindow> {
+pub fn front_window() -> Option<(FrontWindow, Option<u32>)> {
     let pid = NSWorkspace::sharedWorkspace().frontmostApplication()?.processIdentifier();
-    let (window, pid) = front_window_number(pid)?;
-    let owner = u32::try_from(pid).unwrap_or(0);
-    Some(FrontWindow { window: (window != 0).then(|| SourceId::window(Platform::MacOs, window, owner)), pid: owner })
+    let pid = u32::try_from(pid).unwrap_or(0);
+    let found = front_found(pid);
+    let window = found.as_ref().map(|found| SourceId::window(Platform::MacOs, found.number, pid));
+    Some((FrontWindow { window, pid }, found.and_then(|found| found.raised)))
+}
+
+/// The window `front_window` answers with, for one application.
+struct FrontFound {
+    number: u32,
+    /// Its layer, when it is a full-screen game above every ordinary window (`raised`).
+    raised: Option<u32>,
 }
 
 fn front_window_number(pid: i32) -> Option<(u32, i32)> {
+    let found = u32::try_from(pid).ok().and_then(front_found);
+    Some((found.map_or(0, |found| found.number), pid))
+}
+
+fn front_found(pid: u32) -> Option<FrontFound> {
     objc2::rc::autoreleasepool(|_| unsafe {
         // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, in
         // front-to-back order.
         let ptr = CGWindowListCopyWindowInfo(1 | (1 << 4), 0);
         if ptr.is_null() {
-            return Some((0, pid));
+            return None;
         }
-        let Some(list): Option<Retained<objc2_foundation::NSArray<NSDictionary<NSString, AnyObject>>>> =
-            Retained::from_raw(ptr.cast())
-        else {
-            return Some((0, pid));
-        };
-        // The first window this application could be read in, and — if none of them is
-        // titled, which is what a missing Screen Recording grant looks like — the first
-        // that is merely visible. Titles are read for emptiness only and never kept.
-        let mut fallback = None;
-        for entry in list.iter() {
+        let list: Retained<objc2_foundation::NSArray<NSDictionary<NSString, AnyObject>>> =
+            Retained::from_raw(ptr.cast())?;
+        let windows = list.iter().filter_map(|entry| {
             let number = |key: &NSString| -> Option<f64> {
                 entry.objectForKey(key).map(|value| msg_send![&*value, doubleValue])
             };
             if number(ns_string!("kCGWindowOwnerPID")) != Some(f64::from(pid)) {
-                continue;
+                return None;
             }
-            let Some(dict) = entry.objectForKey(ns_string!("kCGWindowBounds")) else {
-                continue;
-            };
+            let dict = entry.objectForKey(ns_string!("kCGWindowBounds"))?;
             let mut b = Bounds { origin: Point { x: 0., y: 0. }, size: Size { width: 0., height: 0. } };
             if !CGRectMakeWithDictionaryRepresentation(Retained::as_ptr(&dict).cast(), &mut b) {
-                continue;
+                return None;
             }
-            let eligible = readable_window(
-                number(ns_string!("kCGWindowLayer")).unwrap_or(1.) as u32,
-                number(ns_string!("kCGWindowAlpha")).unwrap_or(1.),
-                b.size.width,
-                b.size.height,
-            );
-            let Some(id) = number(ns_string!("kCGWindowNumber")) else {
-                continue;
-            };
-            if !eligible {
-                continue;
-            }
-            let titled = entry
-                .objectForKey(ns_string!("kCGWindowName"))
-                .is_some_and(|v| !(&*(Retained::as_ptr(&v) as *const NSString)).to_string().trim().is_empty());
-            if titled {
-                return Some((id as u32, pid));
-            }
-            fallback.get_or_insert(id as u32);
-        }
-        Some((fallback.unwrap_or(0), pid))
+            Some(Candidate {
+                number: number(ns_string!("kCGWindowNumber"))? as u32,
+                layer: number(ns_string!("kCGWindowLayer")).unwrap_or(1.) as u32,
+                alpha: number(ns_string!("kCGWindowAlpha")).unwrap_or(1.),
+                bounds: rect_of(&b),
+                titled: entry
+                    .objectForKey(ns_string!("kCGWindowName"))
+                    .is_some_and(|v| !(&*(Retained::as_ptr(&v) as *const NSString)).to_string().trim().is_empty()),
+            })
+        });
+        // Our own overlay is a raised window over the whole display too, and never what is read.
+        front_of(windows, &displays(), || pid != std::process::id() && raised::ordinary_app(pid))
     })
+}
+
+/// One window of the application in front.
+struct Candidate {
+    number: u32,
+    layer: u32,
+    alpha: f64,
+    bounds: Rect,
+    titled: bool,
+}
+
+/// The first window this application could be read in, and — if none of them is titled, which
+/// is what a missing Screen Recording grant looks like — the first that is merely visible.
+/// Titles are read for emptiness only and never kept. `may_raise`: whether the application is
+/// one whose full-screen window counts above layer 0 (`raised`); asked only about such a window.
+fn front_of(
+    windows: impl IntoIterator<Item = Candidate>,
+    displays: &[Rect],
+    may_raise: impl Fn() -> bool,
+) -> Option<FrontFound> {
+    let mut fallback = None;
+    for w in windows {
+        let raised = raised::counts(w.layer, w.alpha, w.bounds, displays) && may_raise();
+        if !raised && !readable_window(w.layer, w.alpha, w.bounds.width, w.bounds.height) {
+            continue;
+        }
+        let found = FrontFound { number: w.number, raised: raised.then_some(w.layer) };
+        if w.titled {
+            return Some(found);
+        }
+        fallback.get_or_insert(found);
+    }
+    fallback
 }
 
 /// The process whose window is on top on one display, leaving out `own_pid`'s.
@@ -828,6 +870,7 @@ pub fn display_front_pid(display: u32, own_pid: u32) -> Option<u32> {
             }),
             &rect_of(&screen),
             own_pid,
+            raised_game_pid(own_pid),
         )
     })
 }
@@ -844,11 +887,20 @@ struct Stacked {
     bounds: Rect,
 }
 
-/// The first window with a readable part on `screen` that is not ours.
-fn top_pid(windows: impl IntoIterator<Item = Stacked>, screen: &Rect, own_pid: u32) -> Option<u32> {
+/// The application in front, when a full-screen window of it above layer 0 would be a game's.
+fn raised_game_pid(own_pid: u32) -> Option<u32> {
+    frontmost_pid().filter(|pid| *pid != own_pid && raised::ordinary_app(*pid))
+}
+
+/// The first window with a readable part on `screen` that is not ours, or `game`'s raised over
+/// the whole of it.
+fn top_pid(windows: impl IntoIterator<Item = Stacked>, screen: &Rect, own_pid: u32, game: Option<u32>) -> Option<u32> {
     windows
         .into_iter()
         .find(|w| {
+            if game == Some(w.pid) && raised::counts(w.layer, w.alpha, w.bounds, std::slice::from_ref(screen)) {
+                return true;
+            }
             let across = (w.bounds.x + w.bounds.width).min(screen.x + screen.width) - w.bounds.x.max(screen.x);
             let down = (w.bounds.y + w.bounds.height).min(screen.y + screen.height) - w.bounds.y.max(screen.y);
             w.pid != own_pid && readable_window(w.layer, w.alpha, across, down)
@@ -1003,10 +1055,40 @@ mod tests {
             |pid, layer, x, width| Stacked { pid, layer, alpha: 1., bounds: Rect { x, y: 40., width, height: 600. } };
         // Ours, a menu-bar utility's panel, and an app on the monitor to the right, then the game.
         let stack = || vec![at(1, 0, 0., 800.), at(2, 25, 0., 800.), at(3, 0, 1728., 900.), at(4, 0, 100., 900.)];
-        assert_eq!(top_pid(stack(), &screen, 1), Some(4));
+        assert_eq!(top_pid(stack(), &screen, 1, None), Some(4));
         // A window with only its edge on this display is not what is being read here.
-        assert_eq!(top_pid([at(5, 0, 1700., 900.), at(4, 0, 100., 900.)], &screen, 1), Some(4));
-        assert_eq!(top_pid([at(1, 0, 0., 800.)], &screen, 1), None);
+        assert_eq!(top_pid([at(5, 0, 1700., 900.), at(4, 0, 100., 900.)], &screen, 1, None), Some(4));
+        assert_eq!(top_pid([at(1, 0, 0., 800.)], &screen, 1, None), None);
+    }
+
+    #[test]
+    fn a_display_belongs_to_the_full_screen_game_raised_over_it() {
+        let screen = Rect { x: 0., y: 0., width: 1728., height: 1117. };
+        let full = |pid, layer| Stacked { pid, layer, alpha: 1., bounds: screen };
+        // Our overlay above CrossOver's game (#438), and a window the game covers.
+        let stack = || vec![full(1, 27), full(2, 26), full(3, 0)];
+        assert_eq!(top_pid(stack(), &screen, 1, Some(2)), Some(2));
+        // The same window of an application that is not in front, such as a screenshot tool's.
+        assert_eq!(top_pid(stack(), &screen, 1, None), Some(3));
+    }
+
+    #[test]
+    fn the_front_window_may_be_a_full_screen_game_raised_above_the_rest() {
+        let screen = Rect { x: 0., y: 0., width: 1728., height: 1117. };
+        let window = |number, layer, titled, bounds| Candidate { number, layer, alpha: 1., bounds, titled };
+        let small = Rect { width: 640., height: 480., ..screen };
+        let front = |windows: Vec<Candidate>, may| {
+            front_of(windows, &[screen], || may).map(|found| (found.number, found.raised))
+        };
+        // The game in a window, and after its own full-screen setting: CrossOver moves it to 26.
+        assert_eq!(front(vec![window(7, 0, true, small)], true), Some((7, None)));
+        assert_eq!(front(vec![window(7, 26, true, screen)], true), Some((7, Some(26))));
+        // A panel over the game is not it, and a utility's full-screen window is nobody's game.
+        assert_eq!(front(vec![window(8, 26, true, small), window(7, 26, true, screen)], true), Some((7, Some(26))));
+        assert_eq!(front(vec![window(7, 26, true, screen)], false), None);
+        // An untitled helper over an ordinary window leaves that window in front.
+        assert_eq!(front(vec![window(9, 26, false, screen), window(7, 0, true, small)], true), Some((7, None)));
+        assert_eq!(front(vec![window(9, 0, false, small)], true), Some((9, None)));
     }
 
     #[test]

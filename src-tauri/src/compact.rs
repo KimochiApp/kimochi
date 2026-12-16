@@ -139,7 +139,7 @@ fn set_over(window: &tauri::WebviewWindow, enabled: bool) -> Result<(), String> 
         return Ok(());
     }
     if enabled {
-        let pinned = window.is_always_on_top().map_err(|e| e.to_string())?;
+        let pinned = crate::platform::always_on_top(window)?;
         *over = Some(Over {
             pinned,
             #[cfg(target_os = "macos")]
@@ -153,7 +153,7 @@ fn set_over(window: &tauri::WebviewWindow, enabled: bool) -> Result<(), String> 
         mac_mini(window, Some(&previous.mac))?;
         window.set_always_on_top(previous.pinned).map_err(|e| e.to_string())?;
     }
-    let pinned = enabled || over.is_some() || window.is_always_on_top().unwrap_or(false);
+    let pinned = enabled || over.is_some() || crate::platform::always_on_top(window).unwrap_or(false);
     let _ = window.emit("panel:state", serde_json::json!({ "label": crate::panels::MAIN, "pinned": pinned }));
     Ok(())
 }
@@ -241,7 +241,7 @@ pub fn maintain_pin(app: &tauri::AppHandle) {
         .run_on_main_thread(move || {
             if active() {
                 if let Some(window) = handle.get_webview_window(crate::panels::MAIN) {
-                    if !window.is_always_on_top().unwrap_or(false) {
+                    if !crate::platform::always_on_top(&window).unwrap_or(false) {
                         let _ = window.set_always_on_top(true);
                     }
                 }
@@ -269,7 +269,7 @@ pub fn set(window: &tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
         let bounds = crate::platform::desktop_bounds(window)?;
         *saved = Some(Saved {
             bounds,
-            pinned: window.is_always_on_top().map_err(|e| e.to_string())?,
+            pinned: crate::platform::always_on_top(window)?,
             maximized: window.is_maximized().map_err(|e| e.to_string())?,
             #[cfg(target_os = "macos")]
             mac: mac_mini(window, None)?,

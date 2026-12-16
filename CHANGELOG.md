@@ -28,6 +28,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - 🔊 **Sentence audio records just the game on Linux and Windows too.** With a game's window selected, your music, calls and other apps stay out of your cards' audio, as they already did on Mac. It switches over when the game first makes a sound. If Kimochi can't tell which sound is the game's, it keeps recording all system audio, as before; so does choosing a whole screen. Thanks to foob2483 for the idea!
 - 🐧 **Linux (Niri and other desktops where Kimochi can't read Shift):** with Hachidori, the card behind a word on the overlay now shows reliably while you hover it.
 - 🐧 **Linux (Niri and other desktops where Kimochi can't read Shift):** with 10ten, you can now move the pointer onto its pop-up to read, scroll and click it. Before, it closed as soon as the pointer reached it.
+- 🍎 On macOS, the overlay and its dictionary pop-up now show over **CrossOver** and Wine games set to full screen in the game's own settings. Scans worked there before, but the text stayed hidden behind the game. Thanks to Hilichiu for the report!
 
 ## [1.4.0] - 2026-12-10
 
