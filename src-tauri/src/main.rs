@@ -4808,8 +4808,17 @@ fn spawn_source_restore(app: tauri::AppHandle, service: Shared) {
         match sources::resolve_saved_source(&saved, &live) {
             sources::Restored::Exact(id) | sources::Restored::Matched(id) => {
                 *service.selection.lock().unwrap() = Some(id.clone());
+                let source = live.iter().find(|s| s.id == id);
                 // Persist the live id so the next launch starts from a current hint.
-                let _ = service.settings.set_path(&["lastSelectedSource", "sourceId"], json!(id));
+                if let Some(source) = source {
+                    let changes = sources::restored_changes(&service.settings, source);
+                    let paths: Vec<Vec<&str>> =
+                        changes.iter().map(|(path, _)| path.iter().map(String::as_str).collect()).collect();
+                    let writes: Vec<(&[&str], Value)> =
+                        paths.iter().zip(&changes).map(|(path, (_, v))| (path.as_slice(), v.clone())).collect();
+                    let _ = service.settings.set_many(&writes);
+                }
+                let name = source.filter(|s| s.kind == "display").map_or(name, |s| s.name.clone());
                 service.set_status(format!("Restored source · {name}"));
                 // A game that runs as administrator hides its keys from Kimochi (#216).
                 elevation::notify(&app, &service);

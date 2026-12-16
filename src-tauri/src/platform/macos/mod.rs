@@ -551,7 +551,7 @@ pub fn picker_sources_with_spaces(
                 kimochi_capture::Source {
                     id: SourceId::display(Platform::MacOs, id).to_string(),
                     kind: "display",
-                    name: format!("Display {id}"),
+                    name: kimochi_capture::mac_display_name(*id),
                     app: None,
                     bounds: Some(Rect { x: b.origin.x, y: b.origin.y, width: b.size.width, height: b.size.height }),
                     on_screen: Some(true),
