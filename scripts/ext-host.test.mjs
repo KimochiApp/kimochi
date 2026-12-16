@@ -1388,7 +1388,7 @@ const relayedFromWindow = (world, from, ops) =>
 
 test('the extension window delivers its background and offscreen messages itself while nothing else could hear them', async () => {
   const { world, background, offscreen } = await hachidoriSession()
-  await waitFor(() => result(offscreen, 'early') !== undefined, 'offscreen asked the background at load')
+  await waitFor(() => result(offscreen, 'globalThis.early') !== undefined, 'offscreen asked the background at load')
   const before = world.invoked.length
   // Chrome's answers, senders and "nobody answered", with no trip to the hub and back.
   const fromBackground = await result(background, 'chrome.runtime.sendMessage({ case: "bgsender" })')
