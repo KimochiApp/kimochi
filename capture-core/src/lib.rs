@@ -7,7 +7,7 @@ use std::time::Instant;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::MacCapture;
+pub use macos::{display_name as mac_display_name, MacCapture};
 // Compiled everywhere so its pure catalog logic is tested on every machine; the
 // WGC backend inside it is Windows-only. Inside, the `windows` crate is `::windows`.
 mod windows;
@@ -42,6 +42,9 @@ pub use linux_native::NativeCapture;
 
 pub mod audio;
 pub mod counters;
+// Compiled everywhere so the numbering rule is tested on every machine; only macOS uses it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod display_number;
 pub mod hash;
 pub mod ids;
 pub mod pixels;

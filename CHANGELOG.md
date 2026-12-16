@@ -29,6 +29,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - 🐧 **Linux (Niri and other desktops where Kimochi can't read Shift):** with Hachidori, the card behind a word on the overlay now shows reliably while you hover it.
 - 🐧 **Linux (Niri and other desktops where Kimochi can't read Shift):** with 10ten, you can now move the pointer onto its pop-up to read, scroll and click it. Before, it closed as soon as the pointer reached it.
 - 🍎 On macOS, the overlay and its dictionary pop-up now show over **CrossOver** and Wine games set to full screen in the game's own settings. Scans worked there before, but the text stayed hidden behind the game. Thanks to Hilichiu for the report!
+- 🍎 On Mac, displays are now numbered 1, 2, 3 by what's connected. An iPad used as a second display is **Display 2** every time, instead of Display 12, then 13 after reconnecting, and it keeps its crop area when you reconnect it.
 
 ## [1.4.0] - 2026-12-10
 
