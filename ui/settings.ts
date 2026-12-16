@@ -488,7 +488,7 @@ export interface StatsApiSettings {
 }
 
 /** How large and how finely a screenshot is saved (`Quality` in src-tauri/src/screenshots.rs). */
-export type ScreenshotQuality = 'standard' | 'high' | 'highest'
+export type ScreenshotQuality = 'low' | 'standard' | 'high' | 'higher' | 'highest'
 
 export interface CardScreenshotSettings {
   /** Give new cards the screenshot of the scan their sentence was read in. */
@@ -586,7 +586,7 @@ export const SETTINGS_DEFAULTS: Settings = {
     trim: true
   },
   cardTags: { enabled: true, tags: 'kimochi, {{session-name}}' },
-  cardScreenshot: { enabled: true, field: 'Picture', kept: 50, cropBars: true, quality: 'standard' },
+  cardScreenshot: { enabled: true, field: 'Picture', kept: 50, cropBars: true, quality: 'high' },
   cardBoldWord: true,
   screenshotAnnotations: true,
   statsApi: { enabled: false, port: 4649, lan: false, apiKey: '' }

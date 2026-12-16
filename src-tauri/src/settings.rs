@@ -129,7 +129,7 @@ pub fn defaults() -> Value {
         // Card enhancement's tags, on every new card (card_tags.rs).
         "cardTags": { "enabled": true, "tags": crate::card_tags::DEFAULT_TAGS },
         // Card enhancement's screenshot (screenshots.rs).
-        "cardScreenshot": { "enabled": true, "field": "Picture", "kept": 50, "cropBars": true, "quality": "standard" },
+        "cardScreenshot": { "enabled": true, "field": "Picture", "kept": 50, "cropBars": true, "quality": "high" },
         // Card enhancement's bold word, in the Yomitan API pop-up's cards (frontend boldWord.ts).
         "cardBoldWord": true,
         "screenshotAnnotations": true,

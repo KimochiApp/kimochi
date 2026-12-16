@@ -1914,14 +1914,15 @@ request nor its reply changes for it.
 ## Screenshots
 
 Each new OCR scan (`history_add` or `history_add_many`, not skipped) captures its source again, whole (its own frame is
-cut to the OCR crop area), and keeps it as JPEG (longest edge 1920; 2560 at the `highest` quality) in
+cut to the OCR crop area), and keeps it as JPEG (longest edge 1920; 2560 at the `higher` and `highest` qualities) in
 `<app local data>/screenshots/`, indexed by `shots.json`, the newest `cardScreenshot.kept` (0–500,
 default 50) (`src-tauri/src/screenshots.rs`). A Quick Shot's source is its display. Each Log line
 finds its scan's screenshot by `ocr.scanId` (or, for a scan read as one text, its ingest id).
 Setting `cardScreenshot`: `{enabled (default on), field (default Picture), kept, cropBars (default on), quality}`;
 `quality` sets how both the kept picture and the card's are encoded (longest edge, JPEG quality):
-`standard` (default: kept 1920 at 85, card 1280 at 80), `high` (both 1920 at 90) or `highest` (both
-2560 at 95); above `standard` a card's picture that needs no cut or shrinking is the kept file itself;
+`low` (kept 1920 at 85, card 960 at 70), `standard` (kept 1920 at 85, card 1280 at 80), `high`
+(default: both 1920 at 90), `higher` (both 2560 at 90) or `highest` (both 2560 at 95); from `high` up
+a card's picture that needs no cut or shrinking is the kept file itself;
 `screenshotAnnotations` (default on) is the viewer's eye. The image retention control is in
 Settings → Log & Sessions. Setting `kept` to 0 removes retained screenshots and skips capturing,
 encoding and saving new screenshots for retention, and skips the diagnostic `last-ocr-frame.png` write.

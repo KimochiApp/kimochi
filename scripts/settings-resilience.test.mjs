@@ -50,7 +50,7 @@ test('an object setting keeps its good fields and drops only the broken one', ()
   assert.equal(read.enabled, SETTINGS_DEFAULTS.cardScreenshot.enabled)
   assert.equal(read.field, 'Picture')
   assert.equal(read.kept, 120)
-  assert.equal(read.quality, 'standard', 'saved before the quality setting existed')
+  assert.equal(read.quality, 'high', 'saved before the quality setting existed')
 })
 
 test('null still means "none" where a setting uses it', () => {

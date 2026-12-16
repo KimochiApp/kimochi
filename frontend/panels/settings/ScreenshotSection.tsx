@@ -7,7 +7,7 @@
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import { Info } from 'lucide-react'
-import { Callout, Segmented, SettingsRow, SettingsSection, Switch } from '@kit'
+import { Callout, SettingsRow, SettingsSection, StepSlider, Switch, type StepOption } from '@kit'
 import { SETTINGS_DEFAULTS, type CardScreenshotSettings, type ScreenshotQuality } from '@ui/settings'
 import { screenshotStatus } from '@texthooker/lib/screenshots'
 import { useSetting } from '../../bridge/useSetting'
@@ -17,14 +17,16 @@ import { detectPictureField } from './sentenceAudioField'
 
 const DEFAULTS = SETTINGS_DEFAULTS.cardScreenshot
 
-/** The quality choices, with what each saves (`Quality` in src-tauri/src/screenshots.rs). */
-const QUALITIES: readonly { value: ScreenshotQuality; label: string; description: string }[] = [
+/** The quality scale, with what each step saves (`Quality` in src-tauri/src/screenshots.rs). */
+const QUALITIES: readonly (StepOption<ScreenshotQuality> & { description: string })[] = [
+  { value: 'low', label: 'Low', description: 'Smallest files, up to 960 pixels wide.' },
   { value: 'standard', label: 'Standard', description: 'Small files, up to 1280 pixels wide.' },
-  { value: 'high', label: 'High', description: 'Sharper, up to 1920 pixels wide.' },
+  { value: 'high', label: 'High', description: 'Sharp, up to 1920 pixels wide.' },
+  { value: 'higher', label: 'Higher', description: 'Larger files, up to 2560 pixels wide.' },
   {
     value: 'highest',
     label: 'Highest',
-    description: 'Largest files, up to 2560 pixels wide.'
+    description: 'Largest files, up to 2560 pixels wide, with the least compression.'
   }
 ]
 
@@ -56,8 +58,9 @@ export function ScreenshotSection(): ReactNode {
   const update = (patch: Partial<CardScreenshotSettings>): void => {
     void save({ ...config, ...patch })
   }
-  // A value this build doesn't know is Standard, as the native side reads it.
-  const quality = QUALITIES.find((q) => q.value === config.quality) ?? QUALITIES[0]
+  // A value this build doesn't know is the default, as the native side reads it.
+  const step = (value: ScreenshotQuality) => QUALITIES.find((q) => q.value === value)
+  const quality = step(config.quality) ?? step(DEFAULTS.quality)!
   const detection = useFieldDetection(config.enabled, detectPictureField)
   const failure = useLastFailure(config.enabled)
 
@@ -120,8 +123,12 @@ export function ScreenshotSection(): ReactNode {
               onCheckedChange={(cropBars) => update({ cropBars })}
             />
           </SettingsRow>
-          <SettingsRow label="Screenshot quality" description={`${quality.description} Applies from your next scan.`}>
-            <Segmented
+          <SettingsRow
+            label="Screenshot quality"
+            description={`${quality.description} Applies from your next scan.`}
+            stacked
+          >
+            <StepSlider
               aria-label="Screenshot quality"
               value={quality.value}
               onValueChange={(value) => update({ quality: value })}

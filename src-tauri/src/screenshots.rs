@@ -46,22 +46,27 @@ struct Encoding {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Quality {
-    High,
+    Low,
+    /// What every card had before the setting: enough to recognise the scene, in a small file.
+    Standard,
+    Higher,
     Highest,
-    /// Enough to recognise the scene without bloating the collection. Also what a value this
-    /// build does not know reads as, so it does not take the rest of the setting with it.
+    /// The middle of the scale. Also what a value this build does not know reads as, so it does
+    /// not take the rest of the setting with it.
     #[default]
     #[serde(other)]
-    Standard,
+    High,
 }
 
 impl Quality {
     /// The picture kept on disk.
     fn kept(self) -> Encoding {
         match self {
-            Quality::Standard => Encoding { edge: 1920, quality: 85 },
+            // The Log shows it full size, so it stays sharp however small the cards are.
+            Quality::Low | Quality::Standard => Encoding { edge: 1920, quality: 85 },
             Quality::High => Encoding { edge: 1920, quality: 90 },
             // Not the whole of a 4K source: the Log decodes these for its thumbnails too.
+            Quality::Higher => Encoding { edge: 2560, quality: 90 },
             Quality::Highest => Encoding { edge: 2560, quality: 95 },
         }
     }
@@ -69,8 +74,9 @@ impl Quality {
     /// A card's picture, made from the kept one.
     fn card(self) -> Encoding {
         match self {
+            Quality::Low => Encoding { edge: 960, quality: 70 },
             Quality::Standard => Encoding { edge: 1280, quality: 80 },
-            Quality::High | Quality::Highest => self.kept(),
+            Quality::High | Quality::Higher | Quality::Highest => self.kept(),
         }
     }
 }
@@ -90,7 +96,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: true, field: "Picture".into(), kept: 50, crop_bars: true, quality: Quality::Standard }
+        Self { enabled: true, field: "Picture".into(), kept: 50, crop_bars: true, quality: Quality::High }
     }
 }
 
@@ -355,9 +361,9 @@ pub fn card_picture(app: &tauri::AppHandle, shot: &Shot) -> Result<Vec<u8>, Stri
     card_jpeg(jpeg, kept_size, picture, config.quality)
 }
 
-/// `picture`, cut from the kept `jpeg` of `kept_size`, as a card's JPEG. Above Standard, a picture
-/// nothing was cut from and that is small enough is the kept file itself: compressing it a second
-/// time would only lose detail.
+/// `picture`, cut from the kept `jpeg` of `kept_size`, as a card's JPEG. Where the two are
+/// encoded alike (High and up), a picture nothing was cut from and that is small enough is the kept
+/// file itself: compressing it a second time would only lose detail.
 fn card_jpeg(
     jpeg: Vec<u8>,
     kept_size: (u32, u32),
@@ -365,7 +371,7 @@ fn card_jpeg(
     quality: Quality,
 ) -> Result<Vec<u8>, String> {
     let card = quality.card();
-    if quality != Quality::Standard && picture.dimensions() == kept_size && kept_size.0.max(kept_size.1) <= card.edge {
+    if card == quality.kept() && picture.dimensions() == kept_size && kept_size.0.max(kept_size.1) <= card.edge {
         return Ok(jpeg);
     }
     encode(picture, card)
@@ -746,7 +752,7 @@ mod tests {
     }
 
     #[test]
-    fn the_quality_setting_is_read_and_an_unknown_one_is_standard() {
+    fn the_quality_setting_is_read_and_an_unknown_one_is_high() {
         let dir = std::env::temp_dir().join(format!("kimochi-shots-quality-{}", std::process::id()));
         let settings = Settings::load(dir.join("settings.json"));
         let read = |value: Value| {
@@ -754,17 +760,19 @@ mod tests {
             Config::load(&settings)
         };
         // Saved before the setting existed.
-        assert_eq!(read(json!({ "kept": 10 })).quality, Quality::Standard);
+        assert_eq!(read(json!({ "kept": 10 })).quality, Quality::High);
+        assert_eq!(read(json!({ "quality": "low" })).quality, Quality::Low);
         assert_eq!(read(json!({ "quality": "standard" })).quality, Quality::Standard);
         assert_eq!(read(json!({ "quality": "high" })).quality, Quality::High);
+        assert_eq!(read(json!({ "quality": "higher" })).quality, Quality::Higher);
         assert_eq!(read(json!({ "quality": "highest" })).quality, Quality::Highest);
         let unknown = read(json!({ "quality": "lossless", "field": "Image", "kept": 10 }));
-        assert_eq!((unknown.quality, unknown.field.as_str(), unknown.kept), (Quality::Standard, "Image", 10));
+        assert_eq!((unknown.quality, unknown.field.as_str(), unknown.kept), (Quality::High, "Image", 10));
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn standard_is_the_size_and_quality_cards_always_had() {
+    fn standard_is_the_size_and_quality_cards_had_before_the_setting() {
         assert_eq!(Quality::Standard.kept(), Encoding { edge: 1920, quality: 85 });
         assert_eq!(Quality::Standard.card(), Encoding { edge: 1280, quality: 80 });
     }
@@ -778,13 +786,13 @@ mod tests {
             let card = card_jpeg(jpeg, kept.dimensions(), kept, quality).unwrap();
             (image::load_from_memory(&card).unwrap().to_rgb8().dimensions(), card.len())
         };
-        let (standard, high, highest) = (card(Quality::Standard), card(Quality::High), card(Quality::Highest));
-        assert_eq!((standard.0, high.0, highest.0), ((1280, 720), (1920, 1080), (2560, 1440)));
-        assert!(standard.1 < high.1 && high.1 < highest.1, "{standard:?} {high:?} {highest:?}");
+        let cards = [Quality::Low, Quality::Standard, Quality::High, Quality::Higher, Quality::Highest].map(card);
+        assert_eq!(cards.map(|c| c.0), [(960, 540), (1280, 720), (1920, 1080), (2560, 1440), (2560, 1440)]);
+        assert!(cards.windows(2).all(|pair| pair[0].1 < pair[1].1), "{cards:?}");
     }
 
     #[test]
-    fn above_standard_an_uncut_picture_is_not_compressed_again() {
+    fn from_high_up_an_uncut_picture_is_not_compressed_again() {
         let picture = detailed(640, 360);
         let jpeg = encode(picture.clone(), Quality::High.kept()).unwrap();
         let card =

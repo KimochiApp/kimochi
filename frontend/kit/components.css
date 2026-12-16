@@ -1236,10 +1236,13 @@
   text-align: center;
   cursor: pointer;
 }
+/* Half as wide at the ends, so the names between are centred under their notches. */
 .k-step-slider-label:first-child {
+  flex: 0.5;
   text-align: left;
 }
 .k-step-slider-label:last-child {
+  flex: 0.5;
   text-align: right;
 }
 .k-step-slider-label:hover {
