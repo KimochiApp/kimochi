@@ -148,6 +148,18 @@ export function hoverLookupApplies(
   return session.shiftGate === true && setting === true
 }
 
+/**
+ * Whether host/linux-scan-input.js hands the engine every move with Shift held: a lookup on hover
+ * where nothing reports Shift (`lookupOnHover`), but not to 10ten hovering by itself
+ * (`tentenBare`, ui/overlay.js `tentenBareHover`). 10ten shows a pop-up its key opened as a ghost
+ * the pointer passes through, until a move comes without the key; with Shift on every move it
+ * never did, so the pointer fell through onto the overlay and 10ten closed the pop-up (Niri). A
+ * held Shift would also ask it for kanji only.
+ */
+export function hoverHoldsShift(session: { lookupOnHover: boolean; tentenBare: boolean }): boolean {
+  return session.lookupOnHover && !session.tentenBare
+}
+
 /** The lookup keys `overlayLookupKey` names, as a sample carries them. */
 export type LookupKey = LookupModifier
 

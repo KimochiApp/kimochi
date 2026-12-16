@@ -46,7 +46,7 @@ import { entryStepTarget, hotkeyKeydown, singleEntryHotkey } from './entry-step.
  */
 
 import { displayAfterLayout, mapAnnotations, sourceDisplay, toOverlayLocal } from './geometry.js'
-import { hoverLookupApplies, scanPointerInit, withHoverKey } from './scan-input.js'
+import { hoverHoldsShift, hoverLookupApplies, scanPointerInit, withHoverKey } from './scan-input.js'
 import { effectiveLookupKey, isLookupButton, lookupButtonsBit } from './lookup-key.js'
 import { groupTextAnnotations, visibleAnnotations } from './annotations.js'
 import { japaneseFilterOf } from './japanese-text.js'
@@ -193,6 +193,10 @@ function tentenBareHover() {
 /** Tell the extension host whether 10ten hovers by itself; it does nothing when unchanged. */
 function syncTentenBareHover() {
   window.__kimochiExtensionHost?.bareHover?.(tentenBareHover())
+}
+/** `hoverHoldsShift` (ui/scan-input.ts), as the overlay is now. */
+function hoverHoldsShiftNow() {
+  return hoverHoldsShift({ lookupOnHover, tentenBare: tentenBareHover() })
 }
 /** Linux on Wayland (`caps.session.backend`). */
 let waylandSession = false
@@ -6561,7 +6565,7 @@ const capabilitiesReady = native.watchCapabilities(async (caps) => {
     const { installLinuxScanInput } = await import('/spike/linux-scan-input.js')
     // Where nothing can report Shift to the overlay (KDE Plasma without Legacy X11 App Support),
     // its text looks up on hover. Asked live: the Shift feed can come up after startup.
-    await installLinuxScanInput(window, { passive: true, hover: () => lookupOnHover })
+    await installLinuxScanInput(window, { passive: true, hover: hoverHoldsShiftNow })
     window.addEventListener(
       'pointerdown',
       (event) => {
@@ -6888,6 +6892,8 @@ window.addEventListener(
   (event) => {
     if (!isRealPointer(event)) return
     lastRealPointer = performance.now()
+    // Where no native pointer feed runs (Niri), the only place 10ten learns it hovers by itself.
+    syncTentenBareHover()
     // On a Wayland layer surface (keyboard=NONE), real pointermove events omit Shift, but
     // host/linux-scan-input.js synchronously patches shiftKey onto them while Shift is held and
     // the pointer is inside the layer; reflecting that here lets real moves lead instead of firing
