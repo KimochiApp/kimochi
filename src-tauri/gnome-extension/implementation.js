@@ -691,7 +691,7 @@ export default class KimochiOverlay extends Extension {
         if (win) {
             this._bindTracked(win, p.owner, p.sourceId, true, 'manual', p.pid);
         }
-        this._hideButton.visible = this._words.length > 0;
+        this._syncHideButton();
         this._bus?.emit_signal(
             'TrackResult',
             new GLib.Variant('(s)', [
@@ -1460,7 +1460,7 @@ export default class KimochiOverlay extends Extension {
         this._cropGroup = null;
         this._cropShades = null;
         this._cropBox = null;
-        this._hideButton.visible = this._words.length > 0;
+        this._syncHideButton();
         this._group.visible = !this._suspended && this._controlVisible();
         // Release Shell key focus before returning input to the previous application.
         global.stage.set_key_focus(null);
@@ -1531,6 +1531,15 @@ export default class KimochiOverlay extends Extension {
                         : 'background-color: transparent; border: 0; border-radius: 3px;'
                 );
         });
+    }
+
+    // "Hide Kimochi" is up while there is anything to hide: words, or a surface showing the
+    // client's own content without any (the Text Hooker's card). The surface is shown only while
+    // the button is (`_controlVisible`), so the card needs it too.
+    _syncHideButton() {
+        // Not yet made, or already destroyed (`disable` finishes the surface too).
+        if (!this._hideButton) return;
+        this._hideButton.visible = this._words.length > 0 || Boolean(this._surface?.content);
     }
 
     _controlVisible() {
@@ -1859,7 +1868,7 @@ export default class KimochiOverlay extends Extension {
                 actor.set_size(w.width, w.height);
                 this._group.add_child(actor);
             }
-            this._hideButton.visible = words.length > 0;
+            this._syncHideButton();
             this._group.visible = !this._suspended && !this._surface && this._controlVisible();
             invocation.return_value(null);
         } catch (e) {
@@ -1950,6 +1959,7 @@ export default class KimochiOverlay extends Extension {
                 rect: {x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height},
                 updated: GLib.get_monotonic_time()
             });
+            this._syncHideButton();
             if (this._controller?.mode !== 'words') this._group.hide();
             this._syncSurface();
             invocation.return_value(
@@ -1969,6 +1979,7 @@ export default class KimochiOverlay extends Extension {
         this._surface?.window?.get_compositor_private()?.hide();
         this._surface = null;
         this._surfacePopup = null;
+        this._syncHideButton();
         this._surfacePointer = null;
         this._surfacePointerTime = 0;
     }

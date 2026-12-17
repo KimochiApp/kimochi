@@ -8,7 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
-- 🐧 **GNOME:** turning off OCR other text (with Auto align off too) no longer hides the Text Hooker's card. With nothing for OCR to read, the overlay lost track of where the game window was.
+- 🐧 **GNOME:** turning off OCR other text (with Auto align off too) no longer hides the Text Hooker's card. With no OCR text to draw, GNOME kept the overlay but didn't show it.
 - 🐧 **GNOME:** switching to Kimochi no longer hides the Text Hooker's card and the overlay's text when you choose a window from the list. They stay up while Kimochi is in front, unless one of its windows covers the text.
 - 🐧 **GNOME:** one click anywhere outside Hachidori's or 10ten's pop-up closes it, on the game or anywhere else. It sometimes took several clicks, with the game's title bar flickering.
 - 📖 When a dictionary pop-up closes, however it closes, the word it highlighted is unselected too.

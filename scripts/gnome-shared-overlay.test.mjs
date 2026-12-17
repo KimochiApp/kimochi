@@ -883,6 +883,24 @@ test('the surface stays up with no words while the client has its own content (t
   assert.equal(o._surfaceState().visible, true)
 })
 
+test('"Hide Kimochi" stays up for a surface showing only the card: the surface is shown only with it', () => {
+  const { o } = shellFixture()
+  o._hideButton = { visible: false }
+  o._words = []
+  o._syncHideButton()
+  assert.equal(o._hideButton.visible, false)
+  o._surface = { content: true }
+  o._syncHideButton()
+  assert.equal(o._hideButton.visible, true, 'no words, but the card')
+  o._finishSurface()
+  assert.equal(o._hideButton.visible, false)
+  o._words = [{}]
+  o._syncHideButton()
+  assert.equal(o._hideButton.visible, true)
+  // Every place that set it from the words alone goes through the one rule.
+  assert.doesNotMatch(source, /_hideButton\.visible = (this\._)?words\.length > 0;/)
+})
+
 test("a press anywhere outside the surface's own pop-up closes it in one click; on it, or with Shift, it stays", () => {
   const { o } = shellFixture()
   const signals = []
