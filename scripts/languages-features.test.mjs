@@ -170,11 +170,18 @@ const SENREN = ['word', 'reading', 'definition', 'sentence', 'sentenceFurigana',
 
 test('furigana and pitch markers are offered, and detected, for Japanese only', async () => {
   assert.deepEqual(markersFor(true), YOMITAN_MARKERS)
+  assert.ok(YOMITAN_MARKERS.includes('furigana'))
+  assert.ok(YOMITAN_MARKERS.includes('furigana-plain'))
   assert.deepEqual(
     markersFor(false),
     YOMITAN_MARKERS.filter((m) => !JAPANESE_ONLY_MARKERS.includes(m))
   )
-  assert.ok(!markersFor(false).includes('sentence-furigana') && !markersFor(false).includes('pitch-accents'))
+  assert.ok(
+    !markersFor(false).includes('furigana') &&
+      !markersFor(false).includes('furigana-plain') &&
+      !markersFor(false).includes('sentence-furigana') &&
+      !markersFor(false).includes('pitch-accents')
+  )
   const anki = (fields) => ({
     models: async () => ['Lapis', 'Senren'],
     fields: async (model) => fields[model],
