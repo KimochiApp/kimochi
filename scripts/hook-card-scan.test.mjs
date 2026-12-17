@@ -20,11 +20,17 @@ import { readFileSync } from 'node:fs'
 import { load } from './load.mjs'
 
 const css = readFileSync(new URL('../ui/hook-card.css', import.meta.url), 'utf8')
-/** The declarations of `selector`'s first rule in hook-card.css. */
+/**
+ * The declarations of the first rule in hook-card.css whose selector list names `selector` itself
+ * (`.hook-card-text`, not `.hook-card[data-pending] .hook-card-text`).
+ */
 function ruleOf(selector) {
-  const at = css.indexOf(`${selector} {`)
-  assert.ok(at >= 0, `hook-card.css has no ${selector} rule`)
-  const body = css.slice(css.indexOf('{', at) + 1, css.indexOf('}', at))
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const rule = [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, selectors]) =>
+    selectors.split(',').some((one) => one.trim() === selector)
+  )
+  assert.ok(rule, `hook-card.css has no ${selector} rule`)
+  const body = rule[2]
   return Object.fromEntries(
     body
       .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -430,4 +436,11 @@ test("a glyph in a cell of the game's own width is a span with its margin, and a
     text.children[0].children.map((cell) => cell.className),
     []
   )
+})
+
+test('a Transparent card takes the pointer only on its text, not on the box around it', () => {
+  // The box reaches 20px above the text, over the game's line before when two are on screen, and
+  // sits over every OCR'd box: a lookup there found the card and no text, not the line under it.
+  assert.equal(ruleOf(".hook-card[data-ocr-theme='transparent']")['pointer-events'], 'none')
+  assert.equal(ruleOf(".hook-card[data-ocr-theme='transparent'] .hook-card-text")['pointer-events'], 'auto')
 })
