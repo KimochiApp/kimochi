@@ -78,12 +78,20 @@
 .hook-card[data-ocr-theme='transparent'] {
   --ocr-ink: rgb(0 0 0 / 0.01);
   text-shadow: none;
+  pointer-events: none;
 }
 .hook-card[data-ocr-theme='transparent']::before {
   display: none;
 }
 .hook-card[data-ocr-theme='transparent'] :is(.hook-card-bar, .hook-card-controls, .hook-card-resize, .hook-card-menu) {
   display: none;
+}
+/* Nor does its box take the pointer, only its text (`pointer-events` above): the box reaches past the
+   text (its padding, 20px above), over the game's line before when the game shows two, and the card
+   sits over every OCR'd box, so a lookup there found the card, with no text at that point, not the
+   line OCR read under it. */
+.hook-card[data-ocr-theme='transparent'] .hook-card-text {
+  pointer-events: auto;
 }
 .hook-card[data-ocr-theme='transparent'] ::selection {
   background: transparent !important;
