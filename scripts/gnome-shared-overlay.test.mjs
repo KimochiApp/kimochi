@@ -921,3 +921,56 @@ test("a window linked by its own id keeps Kimochi's pid, so Kimochi in front kee
   assert.match(source, /this\._bindTracked\(win, sender, data\.sourceId, false, 'native', callerPid\(sender\)\)/)
   assert.doesNotMatch(source, /'native', win\.get_pid\(\)/)
 })
+
+test('with OCR not running, the Text Hooker card keeps its surface on the window the Shell tracks', async () => {
+  const savedWindow = globalThis.window,
+    savedInterval = globalThis.setInterval
+  const calls = []
+  const bounds = { x: 50, y: 60, width: 500, height: 400 }
+  // OCR other text and Auto align off: nothing is read, and the last reading was cleared.
+  const state = { geometry: false, info: null, annotations: [], appliedScanId: null, scanning: false }
+  const status = {
+    available: true,
+    sharedOverlay: true,
+    monitors: [{ x: 0, y: 0, width: 1000, height: 800 }],
+    tracked: { sourceId: 'x11:window:7', bounds, visible: true }
+  }
+  globalThis.window = {
+    __KIMOCHI_PLATFORM__: { os: 'linux' },
+    __TAURI__: {
+      core: {
+        invoke: async (_cmd, { operation, payload }) => {
+          calls.push({ operation, payload })
+          if (operation === 'status') return status
+          if (operation === 'surface') return { rect: bounds, visible: true }
+          return {}
+        }
+      }
+    }
+  }
+  globalThis.setInterval = () => 0
+  try {
+    let own = 'x11:window:7'
+    const bridge = await installGnomeOverlay(
+      {},
+      state,
+      () => true,
+      () => {},
+      { renderer: { clear() {}, render() {} }, setting: () => undefined, ownContent: () => own }
+    )
+    await bridge.update()
+    assert.equal(bridge.shared, true)
+    const present = calls.findLast((c) => c.operation === 'present').payload
+    assert.equal(present.sourceId, 'x11:window:7')
+    assert.deepEqual(present.referenceBounds, bounds)
+    assert.equal(present.words.length, 0)
+    assert.equal(calls.findLast((c) => c.operation === 'surface').payload.content, true)
+    assert.deepEqual(state.origin, bounds, 'the card is placed in the surface')
+    own = 'x11:window:8'
+    await bridge.update()
+    assert.equal(bridge.shared, false, 'not over a window the Shell is not tracking')
+  } finally {
+    globalThis.window = savedWindow
+    globalThis.setInterval = savedInterval
+  }
+})

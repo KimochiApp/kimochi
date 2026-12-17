@@ -6,16 +6,16 @@ import { visibleAnnotations } from './annotations.js'
 import { languageOf } from './languages.js'
 
 /**
- * GNOME places the original annotation WebView; the shared renderer owns its UI. `ownContent` says
- * the WebView has something of its own to show with no OCR text (the Text Hooker's card): the Shell
- * then keeps it up without words.
+ * GNOME places the original annotation WebView; the shared renderer owns its UI. `ownContent` names
+ * the source the WebView has something of its own to show over with no OCR text (the Text Hooker's
+ * card), or null: the Shell then keeps it up over that window without words.
  */
 export async function installGnomeOverlay(
   native,
   state,
   enabled,
   log,
-  { renderer, setting, settleMs = 250, ownContent = () => false }
+  { renderer, setting, settleMs = 250, ownContent = () => null }
 ) {
   if (window.__KIMOCHI_PLATFORM__?.os !== 'linux') return null
   const gnomeRequest = (operation, payload = null) =>
@@ -27,6 +27,8 @@ export async function installGnomeOverlay(
   let placementSignature = null
   /** The surface's own pop-up as last told to the Shell (`popup`). */
   let popupSignature = null
+  /** The source the surface was last opened over: its pointer and placement reports are this one's. */
+  let surfaceSource = null
   // While the source window is being dragged, the Shell's samples move its text every 20 ms, a
   // jump at a time. The text fades out where it was instead, and back in at the window's new place
   // once the button is up and the window has been still for `settleMs`: a drag that pauses, or
@@ -82,7 +84,7 @@ export async function installGnomeOverlay(
     }
   }
   const pointer = (payload) => {
-    if (!shared || payload.sourceId !== state.info?.source_id || !payload.origin || !payload.bounds) return
+    if (!shared || payload.sourceId !== surfaceSource || !payload.origin || !payload.bounds) return
     const wasHeld = held
     held = Boolean(payload.down)
     const next = { origin: payload.origin, bounds: payload.bounds, visible: payload.visible }
@@ -116,15 +118,29 @@ export async function installGnomeOverlay(
         shared = false
         return
       }
-      const info = state.info
-      // OCR text to draw, and whether the WebView is wanted at all: for its text, or for its own.
+      // OCR text to draw, and whether the WebView is wanted at all: for its text, or for its own
+      // (the source its own content, the Text Hooker's card, stands over).
       const text = enabled() && Boolean(state.geometry)
       const own = ownContent()
+      // With nothing read (Auto align and OCR other text both off, so OCR never runs, or a reading
+      // cleared), the card still needs the surface: it stands on the Shell's own bounds of the
+      // window, not on a reading's, which may be gone or stale.
+      const ownTracked = !text && own && status.tracked?.sourceId === own ? status.tracked : null
+      const info = ownTracked?.bounds
+        ? {
+            source_id: own,
+            full_width: ownTracked.bounds.width,
+            full_height: ownTracked.bounds.height,
+            source_bounds: ownTracked.bounds,
+            crop_pixels: [0, 0]
+          }
+        : state.info
       const screen = /^(portal|wayland):display:/.test(info?.source_id ?? '')
       const tracked = !screen && status.tracked?.sourceId === info?.source_id ? status.tracked : null
       const monitor = screen ? (status.monitors?.length === 1 ? status.monitors[0] : null) : tracked?.bounds
       if (
         !(text || own) ||
+        (!text && own !== info?.source_id) ||
         !info?.full_width ||
         !info?.full_height ||
         !monitor ||
@@ -191,9 +207,10 @@ export async function installGnomeOverlay(
           operation: 'open',
           sourceKind: screen ? 'screen' : 'window',
           sourceId: info.source_id,
-          content: own
+          content: Boolean(own)
         })
         shared = true
+        surfaceSource = info.source_id
         placement = { origin: result.rect, bounds: monitor, visible: result.visible !== false }
         placementSignature = null
         // A surface the Shell made anew holds no pop-up: tell it again at the next `popup`.

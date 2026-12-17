@@ -6671,7 +6671,7 @@ const capabilitiesReady = native.watchCapabilities(async (caps) => {
         () => !state.regionSelecting && (gnomeControllerWords || (overlayTextOn() && state.flags.overlayVisible)),
         log,
         // The Text Hooker's card is in this WebView: it stays up for the card with no OCR text.
-        { renderer, setting, ownContent: () => Boolean(hook.card && !hook.card.element.hidden) }
+        { renderer, setting, ownContent: () => (hook.card && !hook.card.element.hidden ? hookSource() : null) }
       )
       const { installLinuxScanInput } = await import('/spike/linux-scan-input.js')
       await installLinuxScanInput(window, { passive: true })
