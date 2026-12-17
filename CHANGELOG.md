@@ -8,6 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 🐧 **GNOME:** the Text Hooker's card and the overlay's text no longer blink each time Kimochi reads the screen (as often as three times a second while a game's text cursor blinks), and an open dictionary pop-up stays open through a new reading. The card also stays up when OCR finds no text on screen.
 - 🪝 **Text hooking on ARM Linux.** Windows games running in Wine under Box64 or FEX, as on an Asahi Mac, a Raspberry Pi or an ARM laptop, can now be hooked like on any other Linux PC.
 - 🪝 **Linux:** choosing a **Wine desktop** window (a game started with `explorer /desktop=…`) now hooks the game running inside it.
 - 🐧 **Hyprland:** **Look up on hover** is no longer switched on and locked when Kimochi starts. Kimochi now sees Shift from your first press, so the setting is yours to change right away.

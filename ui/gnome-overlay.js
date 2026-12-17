@@ -5,8 +5,18 @@ import { mapAnnotations } from './geometry.js'
 import { visibleAnnotations } from './annotations.js'
 import { languageOf } from './languages.js'
 
-/** GNOME places the original annotation WebView; the shared renderer owns its UI. */
-export async function installGnomeOverlay(native, state, enabled, log, { renderer, setting, settleMs = 250 }) {
+/**
+ * GNOME places the original annotation WebView; the shared renderer owns its UI. `ownContent` says
+ * the WebView has something of its own to show with no OCR text (the Text Hooker's card): the Shell
+ * then keeps it up without words.
+ */
+export async function installGnomeOverlay(
+  native,
+  state,
+  enabled,
+  log,
+  { renderer, setting, settleMs = 250, ownContent = () => false }
+) {
   if (window.__KIMOCHI_PLATFORM__?.os !== 'linux') return null
   const gnomeRequest = (operation, payload = null) =>
     window.__TAURI__.core.invoke('gnome_overlay', { operation, payload })
@@ -36,12 +46,17 @@ export async function installGnomeOverlay(native, state, enabled, log, { rendere
     }, settleMs)
   }
   const render = () => {
-    if (!shared || !placement?.visible || !enabled() || !state.geometry) {
+    if (!shared || !placement?.visible) {
       renderer.clear()
       return
     }
     if (moving) return
+    // Where the WebView is, for the card too when there is no OCR text to draw.
     state.origin = placement.origin
+    if (!enabled() || !state.geometry) {
+      renderer.clear()
+      return
+    }
     renderer.render({
       annotations: state.annotations,
       info: state.info,
@@ -99,12 +114,16 @@ export async function installGnomeOverlay(native, state, enabled, log, { rendere
         return
       }
       const info = state.info
+      // OCR text to draw, and whether the WebView is wanted at all: for its text, or for its own.
+      const text = enabled() && Boolean(state.geometry)
+      const own = ownContent()
       const screen = /^(portal|wayland):display:/.test(info?.source_id ?? '')
       const tracked = !screen && status.tracked?.sourceId === info?.source_id ? status.tracked : null
       const monitor = screen ? (status.monitors?.length === 1 ? status.monitors[0] : null) : tracked?.bounds
       if (
-        !enabled() ||
-        !state.geometry ||
+        !(text || own) ||
+        !info?.full_width ||
+        !info?.full_height ||
         !monitor ||
         (!screen &&
           ((!tracked?.visible && !tracked?.covered) ||
@@ -123,7 +142,7 @@ export async function installGnomeOverlay(native, state, enabled, log, { rendere
       const spaced = languageOf(setting('language')).spaces
       // Measured in the language's own fonts and way (render.js `measureFor`).
       const measure = measureFor('default', setting('language'))
-      const words = state.annotations
+      const words = (text ? state.annotations : [])
         .filter((a) => a.granularity !== 'aggregate' && a.description && a.boundingPoly?.vertices?.length)
         .slice(0, 500)
         .flatMap((a) => {
@@ -146,7 +165,7 @@ export async function installGnomeOverlay(native, state, enabled, log, { rendere
         .slice(0, 500)
       const textRects = mapAnnotations(
         info,
-        visibleAnnotations(state.annotations, setting('textOverlayGrouping')),
+        text ? visibleAnnotations(state.annotations, setting('textOverlayGrouping')) : [],
         { x: 0, y: 0 },
         monitor
       )
@@ -168,7 +187,8 @@ export async function installGnomeOverlay(native, state, enabled, log, { rendere
         const result = await gnomeRequest('surface', {
           operation: 'open',
           sourceKind: screen ? 'screen' : 'window',
-          sourceId: info.source_id
+          sourceId: info.source_id,
+          content: own
         })
         shared = true
         placement = { origin: result.rect, bounds: monitor, visible: result.visible !== false }

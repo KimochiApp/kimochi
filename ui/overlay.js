@@ -2573,6 +2573,9 @@ function syncHookCard() {
   hook.card.show(view && { ...view, glide })
   const signature = JSON.stringify(hook.card.rects())
   if (signature !== hook.cardRect) {
+    // GNOME keeps the WebView up for the card even with no OCR text: tell the Shell it came or went.
+    if (waylandDisabled && Boolean(signature !== '[]') !== Boolean(hook.cardRect && hook.cardRect !== '[]'))
+      void gnomeOverlay?.update()
     hook.cardRect = signature
     void publishRegions()
   }
@@ -6622,7 +6625,8 @@ const capabilitiesReady = native.watchCapabilities(async (caps) => {
         state,
         () => !state.regionSelecting && (gnomeControllerWords || (overlayTextOn() && state.flags.overlayVisible)),
         log,
-        { renderer, setting }
+        // The Text Hooker's card is in this WebView: it stays up for the card with no OCR text.
+        { renderer, setting, ownContent: () => Boolean(hook.card && !hook.card.element.hidden) }
       )
       const { installLinuxScanInput } = await import('/spike/linux-scan-input.js')
       await installLinuxScanInput(window, { passive: true })

@@ -818,3 +818,67 @@ test('a Yomitan API pop-up that Mutter activates as it maps hands the focus back
   for (const fn of idle.splice(0)) fn()
   assert.equal(activated, 1)
 })
+
+test('a new reading from the same client keeps its surface and pop-up up; another source closes them', () => {
+  const { o, context } = shellFixture()
+  const signals = []
+  o._bus = { emit_signal: (name) => signals.push({ name }) }
+  context.Main.panel = { get_paint_visibility: () => false, height: 32 }
+  context.Main.layoutManager.primaryMonitor = context.Main.layoutManager.monitors[0]
+  context.Gio = {
+    DBus: { session: {} },
+    BusNameWatcherFlags: { NONE: 0 },
+    bus_watch_name_on_connection: () => 1,
+    bus_unwatch_name() {}
+  }
+  context.St = {
+    Widget: class {
+      set_position() {}
+      set_size() {}
+    }
+  }
+  o._group = { add_child() {}, destroy_all_children() {}, visible: false }
+  o._hideButton = { visible: false, hide() {} }
+  let hidden = 0
+  const window = { get_compositor_private: () => ({ hide: () => hidden++ }) }
+  const inv = {
+    get_sender: () => ':1.2',
+    return_value() {},
+    return_dbus_error(_n, message) {
+      throw new Error(message)
+    }
+  }
+  const present = (sourceId, frameId) =>
+    o.PresentAsync(
+      [
+        JSON.stringify({
+          sourceKind: 'screen',
+          sourceId,
+          frameId,
+          words: [{ x: 10, y: 50, width: 20, height: 20, text: '試' }]
+        })
+      ],
+      inv
+    )
+  present('portal:display:1', 1)
+  o._surface = { owner: ':1.2', sourceKind: 'screen', sourceId: 'portal:display:1', window }
+  o._popupSourceKind = 'desktop'
+  // A blinking text cursor: the words change with each reading.
+  present('portal:display:1', 2)
+  present('portal:display:1', 3)
+  assert.ok(o._surface, 'the surface stays')
+  assert.equal(hidden, 0, 'the overlay window is never hidden')
+  assert.equal(signals.filter((s) => s.name === 'Dismiss').length, 0, 'the pop-up stays')
+  present('portal:display:2', 4)
+  assert.equal(o._surface, null)
+  assert.equal(hidden, 1)
+})
+
+test('the surface stays up with no words while the client has its own content (the Text Hooker card)', () => {
+  const { o } = shellFixture()
+  o._words = []
+  o._surface = { sourceKind: 'screen', sourceId: 'portal:display:1', rect: { x: 0, y: 0, width: 1000, height: 800 } }
+  assert.equal(o._surfaceState().visible, false)
+  o._surface.content = true
+  assert.equal(o._surfaceState().visible, true)
+})

@@ -1797,7 +1797,15 @@ export default class KimochiOverlay extends Extension {
                 return;
             }
             const suspended = this._suspended;
-            this._clear();
+            // The same client publishing its source again (a new reading, a word changed): its
+            // surface and pop-up stay. Finishing the surface hid Kimochi's overlay window, and the
+            // Text Hooker's card with it, until the client opened it again a moment later: a blink
+            // with every reading, three a second under a game's blinking text cursor.
+            const again =
+                this._owner === sender &&
+                this._sourceKind === data.sourceKind &&
+                this._sourceId === data.sourceId;
+            this._clear(again ? 'republish' : 'replace-or-disable', {keepSurface: again});
             this._suspended = suspended;
             this._payload = payload;
             this._owner = sender;
@@ -1899,6 +1907,8 @@ export default class KimochiOverlay extends Extension {
             Object.assign(this._surface, {
                 sourceId: data.sourceId,
                 sourceKind: data.sourceKind,
+                // Something of the client's own to show without any words (the Text Hooker's card).
+                content: data.content === true,
                 rect: {x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height},
                 updated: GLib.get_monotonic_time()
             });
@@ -1968,7 +1978,7 @@ export default class KimochiOverlay extends Extension {
             !Main.sessionMode.isLocked &&
             !Main.sessionMode.isGreeter &&
             !Main.overview.visible &&
-            this._words.length > 0 &&
+            (this._words.length > 0 || Boolean(s.content)) &&
             this._controlVisible() &&
             (s.sourceKind === 'screen' ||
                 (tracked?.sourceId === s.sourceId && this._trackedVisible));
@@ -2452,14 +2462,14 @@ export default class KimochiOverlay extends Extension {
         invocation.return_value(new GLib.Variant('(b)', [hadAnnotations]));
     }
 
-    _clear(reason = 'replace-or-disable') {
+    _clear(reason = 'replace-or-disable', {keepSurface = false} = {}) {
         this._lastClearReason = reason;
-        this._finishSurface();
+        if (!keepSurface) this._finishSurface();
         if (this._ownerWatch) Gio.bus_unwatch_name(this._ownerWatch);
         this._ownerWatch = null;
         this._suspended = false;
         this._serial = (this._serial ?? 0) + 1;
-        if (this._popupSourceKind === 'desktop') {
+        if (!keepSurface && this._popupSourceKind === 'desktop') {
             this._bus?.emit_signal('Dismiss', null);
             this._nativePopup?.get_compositor_private()?.hide();
             this._placement = this._nativePopup = null;
