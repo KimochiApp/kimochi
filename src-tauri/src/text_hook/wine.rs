@@ -43,6 +43,9 @@ pub struct Wine {
     /// The game's Linux/macOS host process id, kept after `windows_targets` swaps `Target::pid`
     /// to Wine's internal process id so liveness watchers can detect game exit immediately.
     pub host_pid: Option<u32>,
+    /// The x86 emulator Wine runs under on an ARM computer (Box64, FEX), which every Wine program
+    /// started for this game goes through too: `None` where Wine runs natively.
+    pub emulator: Option<PathBuf>,
 }
 
 /// `path` as a process sees it, as Kimochi can open it: through `/proc/<pid>/root`.
@@ -116,6 +119,64 @@ pub fn launcher_candidates(loader: &Path) -> Vec<PathBuf> {
         dir.to_path_buf()
     };
     vec![bin.join("wine"), bin.join("wine64")]
+}
+
+/// Whether the program a process runs is an x86 emulator for ARM Linux (Box64, Box86, FEX), which
+/// a Windows game under Wine runs inside: `/proc/<pid>/exe` names the emulator, not Wine.
+#[cfg(any(target_os = "linux", test))]
+pub fn is_x86_emulator(exe: &Path) -> bool {
+    exe.file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|n| matches!(n.as_str(), "box64" | "box86" | "fexinterpreter" | "fexloader"))
+}
+
+/// The Wine loader of a process an x86 emulator runs, from its memory map (`/proc/<pid>/maps`):
+/// the emulator maps Wine's unix-side files (`lib/wine/x86_64-unix/ntdll.so`), the loader beside
+/// them. `None` for a process that has no Wine in it.
+#[cfg(any(target_os = "linux", test))]
+pub fn loader_in_maps(maps: &str) -> Option<PathBuf> {
+    maps.lines().filter_map(|line| line.split_whitespace().nth(5)).find_map(|path| {
+        let dir = Path::new(path).parent()?;
+        let unix = dir.file_name()?.to_string_lossy().ends_with("-unix");
+        let wine = dir.parent()?.file_name()? == "wine";
+        (unix && wine).then(|| dir.join("wine"))
+    })
+}
+
+/// Whether a Wine process's command line (`/proc/<pid>/cmdline`) is a virtual desktop's
+/// `explorer /desktop=…`, which owns the window a game in it draws in.
+#[cfg(any(target_os = "linux", test))]
+pub fn is_wine_desktop(cmdline: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(cmdline).to_ascii_lowercase();
+    let first = text.split('\0').next().unwrap_or_default();
+    first.rsplit(['\\', '/']).next().is_some_and(|name| name == "explorer.exe")
+        && text.split(['\0', ' ']).any(|arg| arg.starts_with("/desktop"))
+}
+
+/// Whether a Wine process's program (its command line's first part) is a game rather than one of
+/// Wine's own programs or Kimochi's helper.
+#[cfg(any(target_os = "linux", test))]
+pub fn is_game_program(program: &str) -> bool {
+    let lower = program.trim().to_ascii_lowercase().replace('/', "\\");
+    let name = lower.rsplit('\\').next().unwrap_or_default();
+    const WINE_OWN: &[&str] = &[
+        "start.exe",
+        "explorer.exe",
+        "services.exe",
+        "winedevice.exe",
+        "plugplay.exe",
+        "svchost.exe",
+        "rpcss.exe",
+        "conhost.exe",
+        "wineboot.exe",
+        "winemenubuilder.exe",
+        "rundll32.exe",
+        "tabtip.exe",
+    ];
+    name.ends_with(".exe")
+        && !lower.starts_with("c:\\windows\\")
+        && !WINE_OWN.contains(&name)
+        && !name.starts_with("kimochi-")
 }
 
 /// Whether the program a process runs is one of Wine's loaders.
@@ -453,11 +514,19 @@ mod imp {
             // The game's root, opened afresh for this process (paths below go through it).
             crate::flatpak::host::process_root(pid).map_err(|e| format!("this process cannot be inspected: {e}"))?;
         }
-        let loader = proc_link(&format!("/proc/{pid}/exe"))
+        let exe = proc_link(&format!("/proc/{pid}/exe"))
             .map_err(|_| "this process is not running or cannot be inspected".to_string())?;
-        if !is_wine_loader(&loader) {
-            return Err("Text Hooker reads Windows games running through Proton or Wine; this is a Linux app.".into());
-        }
+        let not_wine = || "Text hooking works with Windows games in Wine or Proton; this is a Linux app.".to_string();
+        let (loader, emulator) = if is_wine_loader(&exe) {
+            (exe, None)
+        } else if is_x86_emulator(&exe) {
+            // Wine under Box64 or FEX on an ARM computer: its programs run through the same emulator.
+            let maps = proc_read(pid, "maps").map_err(|_| "this process cannot be inspected")?;
+            let loader = loader_in_maps(&String::from_utf8_lossy(&maps)).ok_or_else(not_wine)?;
+            (loader, Some(exe))
+        } else {
+            return Err(not_wine());
+        };
         let environ = environ(pid).ok_or("this process cannot be inspected")?;
         let var = |k: &str| environ.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
         let prefix = var("WINEPREFIX")
@@ -499,6 +568,14 @@ mod imp {
             return Err("Kimochi cannot find this game's Wine prefix.".into());
         }
         let cmdline = proc_read(pid, "cmdline").map_err(|_| "this process cannot be inspected")?;
+        // A Wine virtual desktop (`explorer /desktop=…`) owns the window the game draws in: the
+        // game is another process of the same prefix.
+        if is_wine_desktop(&cmdline) {
+            return match desktop_game(pid, &prefix) {
+                Some(game) => target(game),
+                None => Err("This is a Wine desktop with no game running in it.".into()),
+            };
+        }
         let mut image =
             String::from_utf8_lossy(cmdline.split(|b| *b == 0).next().unwrap_or_default()).trim().to_string();
         if !image.to_ascii_lowercase().ends_with(".exe") {
@@ -553,8 +630,50 @@ mod imp {
             exe,
             bits,
             arm64: false,
-            wine: Some(Wine { binary, prefix, env, image, flatpak, namespace, host_pid: Some(pid) }),
+            wine: Some(Wine { binary, prefix, env, image, flatpak, namespace, host_pid: Some(pid), emulator }),
         })
+    }
+
+    /// The game running in the Wine desktop of process `desktop` (prefix `prefix`): another
+    /// process of the same user and prefix that runs a Windows program other than Wine's own,
+    /// the newest if there are several. Not looked for from Kimochi's Flatpak sandbox.
+    #[cfg(target_os = "linux")]
+    fn desktop_game(desktop: u32, prefix: &Path) -> Option<u32> {
+        use std::os::unix::fs::MetadataExt;
+        if sandboxed() {
+            return None;
+        }
+        let uid = std::fs::metadata(format!("/proc/{desktop}")).ok()?.uid();
+        let mut found: Option<(u64, u32)> = None;
+        for entry in std::fs::read_dir("/proc").ok()?.flatten() {
+            let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+            if pid == desktop || entry.metadata().map(|m| m.uid()).ok() != Some(uid) {
+                continue;
+            }
+            let Ok(exe) = proc_link(&format!("/proc/{pid}/exe")) else { continue };
+            if !is_wine_loader(&exe) && !is_x86_emulator(&exe) {
+                continue;
+            }
+            let Ok(cmdline) = proc_read(pid, "cmdline") else { continue };
+            let program = String::from_utf8_lossy(cmdline.split(|b| *b == 0).next().unwrap_or_default()).to_string();
+            if !is_game_program(&program) {
+                continue;
+            }
+            let same_prefix = environ(pid).is_some_and(|env| {
+                env.iter().find(|(k, _)| k == "WINEPREFIX").map(|(_, v)| Path::new(v) == prefix).unwrap_or(false)
+            });
+            // The newest such process: started last, by its start time in clock ticks.
+            let start = proc_read(pid, "stat").ok().and_then(|stat| {
+                let stat = String::from_utf8_lossy(&stat).into_owned();
+                stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse::<u64>().ok()
+            });
+            if let (true, Some(start)) = (same_prefix, start) {
+                if found.is_none_or(|(newest, _)| start > newest) {
+                    found = Some((start, pid));
+                }
+            }
+        }
+        found.map(|(_, pid)| pid)
     }
 
     #[cfg(target_os = "linux")]
@@ -677,10 +796,11 @@ mod imp {
     /// the loader's errors, which are how Wine says it could not load the program at all (a DLL
     /// it lacks); without them a program that never started looks like one that printed nothing.
     pub fn command(wine: &Wine, program: &Path) -> Command {
-        let mut command = Command::new(match wine.flatpak {
-            Some(_) => Path::new("flatpak"),
-            None if wine.namespace.is_some() => Path::new("nsenter"),
-            None => wine.binary.as_path(),
+        let mut command = Command::new(match (wine.flatpak, &wine.emulator) {
+            (Some(_), _) => Path::new("flatpak"),
+            _ if wine.namespace.is_some() => Path::new("nsenter"),
+            (None, Some(emulator)) => emulator.as_path(),
+            (None, None) => wine.binary.as_path(),
         });
         command
             .env_remove("LD_LIBRARY_PATH")
@@ -700,11 +820,15 @@ mod imp {
                     .arg(format!("WINEPREFIX={}", wine.prefix.to_string_lossy()))
                     .arg(format!("WINEDEBUG={WINEDEBUG}"));
                 command.args(wine.env.iter().map(|(k, v)| format!("{k}={v}")));
+                command.args(&wine.emulator);
                 command.arg(&wine.binary);
             }
             None => {
                 if let Some(pid) = wine.namespace {
                     command.args(["--target", &pid.to_string(), "--user", "--mount", "--preserve-credentials", "--"]);
+                    command.args(&wine.emulator);
+                    command.arg(&wine.binary);
+                } else if wine.emulator.is_some() {
                     command.arg(&wine.binary);
                 }
                 for key in PROCESS_ONLY {
@@ -836,6 +960,42 @@ mod tests {
         assert_eq!(launcher_candidates(Path::new("/usr/bin/wine64-preloader"))[0], PathBuf::from("/usr/bin/wine"));
         assert!(is_wine_loader(Path::new("/x/wine64-preloader")));
         assert!(!is_wine_loader(Path::new("/usr/bin/firefox")));
+    }
+
+    #[test]
+    fn wine_under_an_x86_emulator_is_found_from_its_memory_map() {
+        assert!(is_x86_emulator(Path::new("/usr/bin/box64")));
+        assert!(is_x86_emulator(Path::new("/usr/bin/FEXInterpreter")));
+        assert!(!is_x86_emulator(Path::new("/usr/bin/firefox")));
+        // Box64 running a Wine 10 build from a folder (Omarchy on ARM, live).
+        let maps = "\
+00400000-00401000 r--p 00000000 08:02 1 /usr/bin/box64
+7f0000-7f1000 r-xp 00000000 08:02 2 /home/u/Games/wine/wine-10.20-amd64-wow64/lib/wine/x86_64-windows/ntdll.dll
+7f2000-7f3000 r-xp 00000000 08:02 3 /home/u/Games/wine/wine-10.20-amd64-wow64/lib/wine/x86_64-unix/ntdll.so
+7f4000-7f5000 rw-p 00000000 00:00 0
+";
+        let loader = loader_in_maps(maps).unwrap();
+        assert_eq!(loader, PathBuf::from("/home/u/Games/wine/wine-10.20-amd64-wow64/lib/wine/x86_64-unix/wine"));
+        assert_eq!(
+            launcher_candidates(&loader)[0],
+            PathBuf::from("/home/u/Games/wine/wine-10.20-amd64-wow64/bin/wine")
+        );
+        assert_eq!(loader_in_maps("00400000-00401000 r--p 00000000 08:02 1 /usr/bin/box64\n"), None);
+    }
+
+    #[test]
+    fn a_wine_desktop_is_told_from_the_game_in_it() {
+        // Box64 leaves Wine's rewritten command line (argv[0] the program's name, live).
+        assert!(is_wine_desktop(b"explorer.exe\0Games/wine/lib/wine/x86_64-unix/wine\0C:\\windows\\system32\\explorer.exe /desktop=Narcissu,800x600 nana25w.exe\0"));
+        assert!(is_wine_desktop(b"C:\\windows\\system32\\explorer.exe\0/desktop=shell,1280x720\0game.exe\0"));
+        assert!(!is_wine_desktop(b"C:\\windows\\system32\\explorer.exe\0"));
+        assert!(!is_wine_desktop(b"nana25w.exe\0/wine\0nana25w.exe\0"));
+        assert!(is_game_program("nana25w.exe"));
+        assert!(is_game_program("Z:\\home\\u\\Games\\vn\\game.exe"));
+        assert!(!is_game_program("start.exe"));
+        assert!(!is_game_program("C:\\windows\\system32\\winedevice.exe"));
+        assert!(!is_game_program("Z:\\opt\\Kimochi\\hookd\\kimochi-hookd-x64.exe"));
+        assert!(!is_game_program("wineserver"));
     }
 
     #[test]

@@ -187,7 +187,16 @@ pub fn wine_target(pid: u32) -> Result<Target, String> {
         exe,
         bits,
         arm64: false,
-        wine: Some(wine::Wine { binary, prefix, env, image, flatpak: None, namespace: None, host_pid: Some(pid) }),
+        wine: Some(wine::Wine {
+            binary,
+            prefix,
+            env,
+            image,
+            flatpak: None,
+            namespace: None,
+            host_pid: Some(pid),
+            emulator: None,
+        }),
     })
 }
 

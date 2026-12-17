@@ -316,6 +316,13 @@ fn apply(shortcuts: &[Shortcut]) -> Vec<(String, String)> {
     failed
 }
 
+/// Whether Kimochi's own binds hold both Shift keys (`Shift_L`, `Shift_R`), so the portal's
+/// dictionary Shift fires with no bind of the user's: Shift is readable before its first press.
+pub fn shift_bound() -> bool {
+    let added = ADDED.lock().unwrap();
+    ["shift_l", "shift_r"].iter().all(|key| added.iter().any(|c| c.key.eq_ignore_ascii_case(key)))
+}
+
 /// Remove every bind Kimochi added, and stop adding them back after reloads.
 pub fn unbind() {
     WANTED.lock().unwrap().clear();

@@ -45,7 +45,14 @@ impl Backend for Hyprland {
                     .collect();
             }
             let accelerators: Vec<_> = keyed.iter().map(|k| (k.id.clone(), k.accelerator.clone())).collect();
-            hyprland_binds::bind(keyed)
+            let failed = hyprland_binds::bind(keyed);
+            // Kimochi's own binds hold both Shift keys, so Shift reaches it from the first press:
+            // the overlay needn't fall back to looking up on hover until one arrives. (`publish`
+            // sends the new capabilities.)
+            if hyprland_binds::shift_bound() {
+                crate::platform::linux::shift::portal_keys_added();
+            }
+            failed
                 .into_iter()
                 .map(|(id, error)| {
                     let accelerator = accelerators.iter().find(|(k, _)| *k == id).map(|(_, a)| a.clone());

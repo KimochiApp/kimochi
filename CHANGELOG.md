@@ -8,6 +8,9 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 🪝 **Text hooking on ARM Linux.** Windows games running in Wine under Box64 or FEX, as on an Asahi Mac, a Raspberry Pi or an ARM laptop, can now be hooked like on any other Linux PC.
+- 🪝 **Linux:** choosing a **Wine desktop** window (a game started with `explorer /desktop=…`) now hooks the game running inside it.
+- 🐧 **Hyprland:** **Look up on hover** is no longer switched on and locked when Kimochi starts. Kimochi now sees Shift from your first press, so the setting is yours to change right away.
 - 🐧 **KDE Plasma:** with 10ten, pressing **Shift** while the mouse rests on a word now opens its pop-up. Before, the word lit up but nothing opened until you moved the mouse a little.
 - 🅱️ Cards from the Yomitan API pop-up now have the word you looked up in **bold** in their sentence, just where you found it and as it's written there (食べました, not 食べる). It's on by default; turn it off with **Bold the word** in Settings → Anki → Card enhancement. Built-in Yomitan and Hachidori fill in their own sentences. Thanks to foob2483 for the idea!
 - ⌨️ **Shortcuts & Controls** now lists every command in one place, grouped as Scan, Read, Pause and Open, each with its keys and controller button. Commands that used to be tucked away in the radial menu's editor, like **Read along**, are right there in the list. The radial menu's editor sets the same shortcuts, and **Quick Shot** can now go in the radial menu too. The menu holds up to 8 items, and shows how full it is.

@@ -12,14 +12,11 @@ pub fn target(pid: u32) -> Result<Target, String> {
     }
     let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
         .map_err(|_| "this process is not running or cannot be inspected".to_string())?;
-    if wine::is_wine_loader(&exe) {
+    if wine::is_wine_loader(&exe) || wine::is_x86_emulator(&exe) {
         return wine::target(pid);
     }
     if !cfg!(target_arch = "x86_64") || index::emulator_platform(&exe).is_none() {
-        return Err(
-            "Native Linux text hooking supports x64 emulators with an Agent script; Windows games use Wine or Proton."
-                .into(),
-        );
+        return Err("Text hooking works with Windows games in Wine or Proton; this is a Linux app.".into());
     }
     let mut header = [0; 64];
     std::fs::File::open(&exe)

@@ -6,10 +6,10 @@
 // The voice hook DLL (voicehook/hook) is built beside each build, for Audio hooking, and the cursor
 // hook DLL (voicehook/cursor), for "Keep the mouse cursor visible in games" (src-tauri/src/game_cursor.rs).
 //
-// macOS and Linux x64 builds ship the same Windows programs and DLLs, cross-built with MinGW: Kimochi runs
+// macOS and Linux builds ship the same Windows programs and DLLs, cross-built with MinGW: Kimochi runs
 // the helper with a Proton or Wine game's own Wine, inside its prefix, and injects the DLL from
-// there (src-tauri/src/text_hook/wine.rs).
-// Linux ARM64 builds have no x86 games to hook and ship none.
+// there (src-tauri/src/text_hook/wine.rs). On ARM64 Linux that Wine runs under Box64 or FEX, and
+// the helper with it.
 import { spawnSync } from 'node:child_process'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -19,7 +19,6 @@ import { macosHookToolchain } from './macos-hook-toolchain.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const destination = path.join(root, 'src-tauri/resources/hookd')
-const linuxTarget = process.env.KIMOCHI_TARGET ?? (process.arch === 'x64' ? 'x86_64-unknown-linux-gnu' : process.arch)
 const builds =
   process.platform === 'win32'
     ? [
@@ -31,7 +30,7 @@ const builds =
           ['x86_64-pc-windows-gnullvm', 'x64', 'the x86_64-pc-windows-gnullvm Rust target'],
           ['i686-pc-windows-gnullvm', 'x86', 'the i686-pc-windows-gnullvm Rust target']
         ]
-      : process.platform === 'linux' && linuxTarget.startsWith('x86_64')
+      : process.platform === 'linux'
         ? [
             [
               'x86_64-pc-windows-gnu',

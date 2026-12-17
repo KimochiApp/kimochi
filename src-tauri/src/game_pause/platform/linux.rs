@@ -187,7 +187,11 @@ impl Proc {
         self.exe.as_ref()?.file_name().map(|n| n.to_string_lossy().into_owned())
     }
     fn is_wine(&self) -> bool {
-        self.exe.as_deref().is_some_and(crate::text_hook::wine::is_wine_loader)
+        // Under Box64 or FEX (ARM) the process runs the emulator; its Wine prefix says it is Wine's.
+        self.exe.as_deref().is_some_and(|exe| {
+            crate::text_hook::wine::is_wine_loader(exe)
+                || (crate::text_hook::wine::is_x86_emulator(exe) && self.wine_prefix.is_some())
+        })
     }
     fn is_wineserver(&self) -> bool {
         self.exe_name().is_some_and(|n| n.starts_with("wineserver")) || self.comm == "wineserver"

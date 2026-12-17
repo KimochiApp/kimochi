@@ -272,7 +272,7 @@ way, XWayland +0.1-0.4%, KWin unchanged); holding Shift and sweeping the pointer
 move at the last move's point, so a Shift press at rest is preceded by a plain move a pixel off.
 Hyprland's path (portal Shift bindings, once one fires): Kimochi binds them at runtime (2026-11-11).
 Verified on Hyprland 0.56.1 (Lua config, Omarchy, ARM64 VM): the binds are added, survive
-`hyprctl reload`, and without a Shift press yet the overlay looks up on hover (`lookupOnHover`); a
+`hyprctl reload`, and without a Shift press yet the overlay looked up on hover (`lookupOnHover`; since 2026-12-16 only when Kimochi could not add both Shift binds itself); a
 physical Shift press through the runtime bind is not yet verified there (synthetic `wtype` input
 does not trigger Hyprland binds).
 

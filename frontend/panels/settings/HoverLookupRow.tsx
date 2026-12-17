@@ -11,7 +11,7 @@ import { useSetting } from '../../bridge/useSetting'
  * the line, the pop-up and the gap between them (ui/overlay.js `checkPopupLeave`). On Linux
  * Wayland, offered interactively where a Shift/pointer feed exists (`shiftGate`: KDE Plasma,
  * GNOME Shell with extension, Hyprland), shown locked on where hover is the automatic fallback
- * (`lookupOnHover`: KDE without Legacy X11 App Support, niri, Hyprland before first Shift), and
+ * (`lookupOnHover`: KDE without Legacy X11 App Support, niri, Hyprland before first Shift when Kimochi could not bind Shift itself), and
  * hidden elsewhere and in Gaming Mode. On Settings → Shortcuts & Controls and Settings → Overlay.
  */
 export function HoverLookupRow(): ReactNode {

@@ -435,15 +435,15 @@ jobs:
           # libgtk-layer-shell0: the AppImage bundles it so native Wayland overlays (Hyprland,
           # Sway, KDE) work without the user installing it.
           # xdg-utils: tauri's AppImage step runs xdg-mime, which the ARM64 image lacks.
-          # MinGW (x64 only): Linux x64 ships the text hook helper too (Windows games under
-          # Proton/Wine), cross-built with it (scripts/prepare-hookd.mjs).
+          # MinGW: Linux ships the text hook helper too (Windows games under Proton/Wine, and under
+          # Box64 or FEX on ARM64), cross-built with it (scripts/prepare-hookd.mjs).
           packages: >-
             libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev
             libayatana-appindicator3-dev librsvg2-dev patchelf libpipewire-0.3-dev pipewire-bin
             libspa-0.2-dev libclang-dev libudev-dev libgstreamer1.0-dev gstreamer1.0-plugins-base
             gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-pulseaudio libavif-dev
             libgtk-layer-shell0 xdg-utils
-            ${{ runner.arch == 'X64' && 'gcc-mingw-w64-x86-64 gcc-mingw-w64-i686' || '' }}
+            gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
 
       - uses: actions/setup-node@v4
         with:
@@ -461,10 +461,10 @@ jobs:
         if: runner.os == 'Windows'
         run: rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc i686-pc-windows-msvc
 
-      # Linux x64 ships the text hook helper too (Windows games under Proton/Wine), cross-built
-      # with MinGW (installed with the Linux dependencies above; scripts/prepare-hookd.mjs).
+      # Linux ships the text hook helper too (Windows games under Proton/Wine), cross-built with
+      # MinGW (installed with the Linux dependencies above; scripts/prepare-hookd.mjs).
       - name: Install text hook helper Rust targets
-        if: runner.os == 'Linux' && runner.arch == 'X64'
+        if: runner.os == 'Linux'
         run: rustup target add x86_64-pc-windows-gnu i686-pc-windows-gnu
 
       - name: Install macOS Wine helper Rust targets

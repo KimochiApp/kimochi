@@ -41,8 +41,9 @@ impl Source {
 
 /// The portal confirmed the two Shift bindings (Hyprland).
 static PORTAL_BOUND: AtomicBool = AtomicBool::new(false);
-/// A Shift press has arrived through them. Hyprland only fires a portal binding the user has
-/// also put in their Hyprland config, so a bound pair proves nothing until it does.
+/// A Shift press has arrived through them, or Kimochi bound the keys in Hyprland itself
+/// (`portal_keys_added`). Hyprland only fires a portal binding a Hyprland bind names, so a bound
+/// pair alone proves nothing.
 static PORTAL_SEEN: AtomicBool = AtomicBool::new(false);
 /// Either portal Shift binding is down.
 static PORTAL_HELD: AtomicBool = AtomicBool::new(false);
@@ -53,6 +54,13 @@ pub fn portal_bound(bound: bool) {
     if !bound {
         PORTAL_HELD.store(false, Ordering::SeqCst);
     }
+}
+
+/// Kimochi added the Hyprland binds that fire the Shift bindings itself (`hyprland_binds`), so a
+/// press will arrive without waiting for one to prove it. True when that makes the source usable
+/// now (capabilities change).
+pub fn portal_keys_added() -> bool {
+    PORTAL_BOUND.load(Ordering::SeqCst) && !PORTAL_SEEN.swap(true, Ordering::SeqCst)
 }
 
 /// A portal Shift binding's edge: whether any Shift is held now. True the first time a press
