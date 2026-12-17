@@ -273,7 +273,7 @@ export default class KimochiOverlay extends Extension {
             }
             if (event.type() === Clutter.EventType.BUTTON_PRESS) {
                 const [x, y] = event.get_coords();
-                this._outsidePress(x, y);
+                this._outsidePress(x, y, event.get_state());
             }
             return Clutter.EVENT_PROPAGATE;
         });
@@ -364,7 +364,21 @@ export default class KimochiOverlay extends Extension {
         });
     }
 
-    _outsidePress(x, y) {
+    _outsidePress(x, y, mods = 0) {
+        // A pop-up drawn in the annotation surface itself (Hachidori's, 10ten's): a press anywhere
+        // but on it (or on what the client keeps with it: the card's menu) closes it, on the game
+        // or anywhere else, in one click. The surface's own click handling missed some (a press
+        // that went to the game, or that focused the surface and lost it again). Not with Shift:
+        // that press looks a word up, and the new pop-up must not be closed behind it.
+        const own = this._surfacePopup;
+        if (own?.length) {
+            if (mods & Clutter.ModifierType.SHIFT_MASK) return;
+            if (own.some(r => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height))
+                return;
+            this._surfacePopup = null;
+            this._bus.emit_signal('Dismiss', null);
+            return;
+        }
         if (!this._nativePopup?.get_compositor_private()?.get_paint_visibility()) return;
         const rects = this._popupRects ?? [this._nativePopup.get_frame_rect()];
         if (rects.some(r => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)) {
@@ -385,12 +399,15 @@ export default class KimochiOverlay extends Extension {
         this._paintHighlight();
     }
 
+    _popupUp() {
+        return Boolean(
+            this._surfacePopup?.length ||
+            this._nativePopup?.get_compositor_private()?.get_paint_visibility()
+        );
+    }
+
     _watchPopupButtons() {
-        if (
-            this._buttonTimer ||
-            !this._nativePopup?.get_compositor_private()?.get_paint_visibility()
-        )
-            return;
+        if (this._buttonTimer || !this._popupUp()) return;
         const mask =
             Clutter.ModifierType.BUTTON1_MASK |
             Clutter.ModifierType.BUTTON2_MASK |
@@ -399,13 +416,13 @@ export default class KimochiOverlay extends Extension {
         // Only the small visible dictionary needs this cadence. Ordinary client
         // presses bypass Shell actor events and can be shorter than a frame.
         this._buttonTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2, () => {
-            if (!this._nativePopup?.get_compositor_private()?.get_paint_visibility()) {
+            if (!this._popupUp()) {
                 this._buttonTimer = null;
                 return GLib.SOURCE_REMOVE;
             }
             const [x, y, mods] = global.get_pointer();
             const buttons = mods & mask;
-            if (buttons && !this._buttons) this._outsidePress(x, y);
+            if (buttons && !this._buttons) this._outsidePress(x, y, mods);
             this._buttons = buttons;
             return GLib.SOURCE_CONTINUE;
         });
@@ -459,7 +476,7 @@ export default class KimochiOverlay extends Extension {
                     .map(a => a.meta_window)
                     .find(w => String(w.get_id()) === id);
                 if (!win) throw new Error('That window has closed');
-                this._bindTracked(win, sender, data.sourceId, false, 'native', win.get_pid());
+                this._bindTracked(win, sender, data.sourceId, false, 'native', callerPid(sender));
                 invocation.return_value(
                     new GLib.Variant('(s)', [JSON.stringify(this._trackedStatus())])
                 );
@@ -1877,6 +1894,27 @@ export default class KimochiOverlay extends Extension {
                 invocation.return_value(new GLib.Variant('(s)', [JSON.stringify({closed: true})]));
                 return;
             }
+            // Where the surface's own pop-up is (desktop points), and what goes with it; none once
+            // it closes. Presses outside it close it (`_outsidePress`).
+            if (data.operation === 'popup') {
+                if (!this._surface || this._surface.owner !== sender)
+                    throw new Error('Open the annotation surface before its pop-up');
+                const rects = Array.isArray(data.rects) ? data.rects.slice(0, 16) : [];
+                if (
+                    !rects.every(r =>
+                        ['x', 'y', 'width', 'height'].every(
+                            k => Number.isFinite(r?.[k]) && Math.abs(r[k]) <= 1000000
+                        )
+                    )
+                )
+                    throw new Error('Invalid pop-up rectangles');
+                this._surfacePopup = rects.length ? rects : null;
+                this._watchPopupButtons();
+                invocation.return_value(
+                    new GLib.Variant('(s)', [JSON.stringify({popup: rects.length})])
+                );
+                return;
+            }
             if (
                 data.operation !== 'open' ||
                 this._owner !== sender ||
@@ -1930,6 +1968,7 @@ export default class KimochiOverlay extends Extension {
     _finishSurface() {
         this._surface?.window?.get_compositor_private()?.hide();
         this._surface = null;
+        this._surfacePopup = null;
         this._surfacePointer = null;
         this._surfacePointerTime = 0;
     }

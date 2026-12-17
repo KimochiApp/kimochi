@@ -8,6 +8,10 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 🐧 **GNOME:** switching to Kimochi no longer hides the Text Hooker's card and the overlay's text when you choose a window from the list. They stay up while Kimochi is in front, unless one of its windows covers the text.
+- 🐧 **GNOME:** one click anywhere outside Hachidori's or 10ten's pop-up closes it, on the game or anywhere else. It sometimes took several clicks, with the game's title bar flickering.
+- 📖 When a dictionary pop-up closes, however it closes, the word it highlighted is unselected too.
+- 📖 **10ten** on the overlay: letting go of Shift no longer closes its pop-up on the next move. It stays until you click away, as Hachidori's does.
 - 🐧 **GNOME:** the Text Hooker's card and the overlay's text no longer blink each time Kimochi reads the screen (as often as three times a second while a game's text cursor blinks), and an open dictionary pop-up stays open through a new reading. The card also stays up when OCR finds no text on screen.
 - 🪝 **Text hooking on ARM Linux.** Windows games running in Wine under Box64 or FEX, as on an Asahi Mac, a Raspberry Pi or an ARM laptop, can now be hooked like on any other Linux PC.
 - 🪝 **Linux:** choosing a **Wine desktop** window (a game started with `explorer /desktop=…`) now hooks the game running inside it.

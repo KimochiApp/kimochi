@@ -882,3 +882,42 @@ test('the surface stays up with no words while the client has its own content (t
   o._surface.content = true
   assert.equal(o._surfaceState().visible, true)
 })
+
+test("a press anywhere outside the surface's own pop-up closes it in one click; on it, or with Shift, it stays", () => {
+  const { o } = shellFixture()
+  const signals = []
+  o._bus = { emit_signal: (name) => signals.push(name) }
+  o._surface = { owner: ':1.2' }
+  o._buttonTimer = 1 // no GLib timers here: presses are fed to `_outsidePress` directly
+  const inv = {
+    get_sender: () => ':1.2',
+    return_value() {},
+    return_dbus_error(_n, message) {
+      throw new Error(message)
+    }
+  }
+  o.SurfaceAsync([JSON.stringify({ operation: 'popup', rects: [{ x: 100, y: 100, width: 300, height: 200 }] })], inv)
+  o._outsidePress(150, 150, 0)
+  assert.deepEqual(signals, [], 'a press on the pop-up keeps it')
+  o._outsidePress(600, 600, 2)
+  assert.deepEqual(signals, [], 'a press with Shift is a lookup, not a click away')
+  o._outsidePress(600, 600, 0)
+  assert.deepEqual(signals, ['Dismiss'])
+  assert.equal(o._surfacePopup, null)
+  o._outsidePress(600, 600, 0)
+  assert.deepEqual(signals, ['Dismiss'], 'once')
+  assert.throws(
+    () =>
+      o.SurfaceAsync([JSON.stringify({ operation: 'popup', rects: [] })], {
+        ...inv,
+        get_sender: () => ':1.9'
+      }),
+    /Another client/
+  )
+})
+
+test("a window linked by its own id keeps Kimochi's pid, so Kimochi in front keeps the text up", async () => {
+  const source = await readFile(new URL('../src-tauri/gnome-extension/implementation.js', import.meta.url), 'utf8')
+  assert.match(source, /this\._bindTracked\(win, sender, data\.sourceId, false, 'native', callerPid\(sender\)\)/)
+  assert.doesNotMatch(source, /'native', win\.get_pid\(\)/)
+})

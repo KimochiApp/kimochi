@@ -25,6 +25,8 @@ export async function installGnomeOverlay(
   let shared = false
   let placement = null
   let placementSignature = null
+  /** The surface's own pop-up as last told to the Shell (`popup`). */
+  let popupSignature = null
   // While the source window is being dragged, the Shell's samples move its text every 20 ms, a
   // jump at a time. The text fades out where it was instead, and back in at the window's new place
   // once the button is up and the window has been still for `settleMs`: a drag that pauses, or
@@ -73,6 +75,7 @@ export async function installGnomeOverlay(
     renderer.clear()
     placement = null
     placementSignature = null
+    popupSignature = null
     if (shared) {
       shared = false
       await gnomeRequest('surface', { operation: 'close' })
@@ -193,6 +196,8 @@ export async function installGnomeOverlay(
         shared = true
         placement = { origin: result.rect, bounds: monitor, visible: result.visible !== false }
         placementSignature = null
+        // A surface the Shell made anew holds no pop-up: tell it again at the next `popup`.
+        popupSignature = null
         render()
       }
       lastError = null
@@ -223,6 +228,20 @@ export async function installGnomeOverlay(
       busy = false
     }
   }
+  /**
+   * Where the pop-up drawn in this WebView is (Hachidori's, 10ten's), with what goes with it, in
+   * desktop points; empty once it closes. The Shell closes it on any press outside these
+   * (`Dismiss`, `gnome-popup-dismiss`), wherever the press lands. Sent only when it changes.
+   */
+  const popup = (rects) => {
+    if (!shared) return
+    const signature = JSON.stringify(rects)
+    if (signature === popupSignature) return
+    popupSignature = signature
+    gnomeRequest('surface', { operation: 'popup', rects }).catch(() => {
+      popupSignature = null
+    })
+  }
   const flush = async () => {
     while (busy) await new Promise((resolve) => setTimeout(resolve, 20))
     await update()
@@ -232,6 +251,7 @@ export async function installGnomeOverlay(
     pause,
     flush,
     pointer,
+    popup,
     get shared() {
       return shared
     }

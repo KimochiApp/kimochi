@@ -13,13 +13,23 @@ const names = [
   'waylandFeedHover',
   'waylandFeedGate',
   'syncHints',
+  'syncPopupClose',
+  'clearLookupMarks',
   'readingPopupShown',
   'syncReadingHold',
   'hitRects',
   'publishRegions',
   'startRegionLoop'
 ]
-const bindings = new Set(['publishing', 'republish', 'publishedSignature', 'publishedAt', 'REPUBLISH_MS'])
+const bindings = new Set([
+  'publishing',
+  'republish',
+  'publishedSignature',
+  'publishedAt',
+  'REPUBLISH_MS',
+  'popupWasUp',
+  'MATCH_HIGHLIGHTS'
+])
 const code = [
   ...program.body.filter(
     (n) => n.type === 'VariableDeclaration' && n.declarations.some((d) => bindings.has(d.id.name))
@@ -88,6 +98,8 @@ function fixture() {
     document: { querySelectorAll: () => [] },
     popupRects: () => [],
     popupShown: () => false,
+    cleared: 0,
+    window: { getSelection: () => ({ removeAllRanges: () => context.cleared++ }) },
     innerWidth: 800,
     innerHeight: 600,
     performance: { now: () => now },
@@ -364,4 +376,22 @@ test('the overlay defends a shown frame of its own but not a hidden one', async 
   f.tick()
   await settled()
   assert.deepEqual(plain(f.sent), [[{ x: -790, y: 110, width: 100, height: 50, focus: true, shift: false }]])
+})
+
+test("once any pop-up closes, the next tick unselects what its lookup selected; GNOME hears where an engine's pop-up is", () => {
+  const f = fixture()
+  const told = []
+  f.context.gnomeOverlay = { shared: true, popup: (rects) => told.push(rects) }
+  f.tick()
+  assert.equal(f.context.cleared, 0)
+  f.context.extensionPopupRect = { x: 10, y: 20, width: 100, height: 50 }
+  f.tick()
+  assert.equal(JSON.stringify(told.at(-1)), JSON.stringify([{ x: -790, y: 120, width: 100, height: 50 }]))
+  assert.equal(f.context.cleared, 0, 'not while it is up')
+  f.context.extensionPopupRect = null
+  f.tick()
+  assert.equal(f.context.cleared, 1)
+  assert.equal(JSON.stringify(told.at(-1)), '[]')
+  f.tick()
+  assert.equal(f.context.cleared, 1, 'once per close')
 })
