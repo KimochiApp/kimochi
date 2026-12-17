@@ -2,7 +2,12 @@
   "name": "libayatana-appindicator",
   "buildsystem": "cmake-ninja",
   "cleanup": ["/include", "/lib/pkgconfig"],
-  "config-opts": ["-DENABLE_BINDINGS_MONO=NO", "-DENABLE_BINDINGS_VALA=NO", "-DENABLE_GTKDOC=NO"],
+  "config-opts": [
+    "-DCMAKE_INSTALL_LIBDIR=lib",
+    "-DENABLE_BINDINGS_MONO=NO",
+    "-DENABLE_BINDINGS_VALA=NO",
+    "-DENABLE_GTKDOC=NO"
+  ],
   "modules": [
     "../intltool/intltool-0.51.json",
     {
@@ -42,7 +47,7 @@
       "name": "ayatana-ido",
       "buildsystem": "cmake-ninja",
       "cleanup": ["/include", "/lib/pkgconfig"],
-      "config-opts": ["-DENABLE_INTROSPECTION=OFF"],
+      "config-opts": ["-DENABLE_INTROSPECTION=OFF", "-DCMAKE_INSTALL_LIBDIR=lib"],
       "sources": [
         {
           "type": "git",
@@ -64,6 +69,7 @@
       "name": "libayatana-indicator",
       "buildsystem": "cmake-ninja",
       "cleanup": ["/include", "/lib/pkgconfig", "/libexec", "/share"],
+      "config-opts": ["-DCMAKE_INSTALL_LIBDIR=lib"],
       "sources": [
         {
           "type": "git",

@@ -726,3 +726,13 @@ fn an_apps_processes_are_found_for_its_sound_also_while_it_is_stopped() {
     let bridge = Table::new(vec![proc(700, 1, "xwayland-satell", "/usr/bin/xwayland-satellite")]);
     assert_eq!(app_pids_in(&bridge, &game(Some(700), None), &me()).unwrap_err().kind, RefusalKind::Denylisted);
 }
+
+#[test]
+fn a_box64_process_is_asked_for_its_wine_prefix() {
+    // Box64 runs Wine on ARM: the executable is the emulator, so the prefix (read only when it may
+    // be Wine) is what says the process is Wine's. A Wine desktop and its game then share a family.
+    let emulated = proc(10, 1, "nana25w.exe", "/nix/store/x-box64-0.4.4/bin/box64");
+    assert!(emulated.may_be_wine());
+    assert!(!emulated.is_wine());
+    assert!(!proc(11, 1, "firefox", "/usr/bin/firefox").may_be_wine());
+}

@@ -7,10 +7,11 @@ fn x64_elf(bytes: &[u8]) -> bool {
 }
 
 pub fn target(pid: u32) -> Result<Target, String> {
-    if pid == 0 || pid == std::process::id() {
+    if pid == 0 || pid == std::process::id() || pid == crate::flatpak::own_pid() {
         return Err("Kimochi and the system cannot be hooked".into());
     }
-    let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
+    // From Kimochi's Flatpak the game is a host process, read through the host relay.
+    let exe = crate::flatpak::procfs::read_link(pid, "exe")
         .map_err(|_| "this process is not running or cannot be inspected".to_string())?;
     if wine::is_wine_loader(&exe) || wine::is_x86_emulator(&exe) {
         return wine::target(pid);

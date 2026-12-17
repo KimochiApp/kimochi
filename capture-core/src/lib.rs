@@ -63,6 +63,25 @@ pub fn set_diagnostics(sink: fn(serde_json::Value)) {
     let _ = DIAGNOSTICS.set(sink);
 }
 
+/// How to read another process's executable (`/proc/<pid>/exe`) when this process cannot see it
+/// itself: from a Flatpak sandbox, whose `/proc` holds only its own processes, the app reads the
+/// host's through its relay. Without one installed, `/proc` is read directly.
+static PROCESS_EXE: std::sync::OnceLock<fn(u32) -> Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+
+/// Installs the app's reader of other processes' executables. Call once at startup.
+pub fn set_process_exe(reader: fn(u32) -> Option<std::path::PathBuf>) {
+    let _ = PROCESS_EXE.set(reader);
+}
+
+/// Process `pid`'s executable, as the host sees it.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn process_exe(pid: u32) -> Option<std::path::PathBuf> {
+    match PROCESS_EXE.get() {
+        Some(reader) => reader(pid),
+        None => std::fs::read_link(format!("/proc/{pid}/exe")).ok(),
+    }
+}
+
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn diagnostic(value: serde_json::Value) {
     match DIAGNOSTICS.get() {

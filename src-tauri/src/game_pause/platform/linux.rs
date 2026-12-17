@@ -193,6 +193,14 @@ impl Proc {
                 || (crate::text_hook::wine::is_x86_emulator(exe) && self.wine_prefix.is_some())
         })
     }
+    /// Whether the environment is worth reading for a Wine prefix: a Wine loader, a wineserver, or
+    /// an x86 emulator (Box64, FEX), which [`Self::is_wine`] then tells by that prefix.
+    fn may_be_wine(&self) -> bool {
+        self.is_wineserver()
+            || self.exe.as_deref().is_some_and(|exe| {
+                crate::text_hook::wine::is_wine_loader(exe) || crate::text_hook::wine::is_x86_emulator(exe)
+            })
+    }
     fn is_wineserver(&self) -> bool {
         self.exe_name().is_some_and(|n| n.starts_with("wineserver")) || self.comm == "wineserver"
     }
@@ -587,7 +595,7 @@ fn read_proc(pid: u32) -> Option<Proc> {
         .unwrap_or_default();
     let mut proc =
         Proc { pid, ppid, uid, state, start, comm, exe, args, wine_prefix: None, kernel: flags & PF_KTHREAD != 0 };
-    if proc.is_wine() || proc.is_wineserver() {
+    if proc.may_be_wine() {
         proc.wine_prefix = procfs::read(pid, "environ").ok().and_then(|env| wine_prefix(&env));
     }
     Some(proc)

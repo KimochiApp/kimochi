@@ -340,6 +340,7 @@ impl Hooked {
             self.used.insert(key.clone());
             self.done.insert(uid.clone(), key);
             self.worded.insert(uid.clone());
+            self.spoken.insert(clip.group());
             self.report.matched += 1;
             self.report.by_words += 1;
             let Some(line) = self.lines.iter().find(|l| l.uid == uid).cloned() else { continue };

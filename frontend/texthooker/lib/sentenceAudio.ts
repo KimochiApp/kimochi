@@ -60,38 +60,60 @@ export interface LineAudio {
 
 let enabled = false
 let watching = false
+/** Whether the setting has been read yet. Until it is, lines and deletions wait in `held`: the
+    first line after a start used to arrive before the read finished and was dropped as if the
+    setting were off (the first voiced line after coming back never got its audio). */
+let known = false
+let held: Array<() => void> = []
 
 function watch(): void {
   if (watching) return
   watching = true
   const apply = (value: unknown): void => {
     enabled = Boolean((value as Partial<SentenceAudioSettings> | null)?.enabled)
+    if (known) return
+    known = true
+    const waiting = held
+    held = []
+    for (const send of waiting) send()
   }
-  void getSetting<SentenceAudioSettings>('sentenceAudio').then(apply, () => {})
+  void getSetting<SentenceAudioSettings>('sentenceAudio').then(apply, () => apply(null))
   onSettingsChange((key, value) => {
     if (key === 'sentenceAudio') apply(value)
   })
 }
 
+/** `send` once the setting is known, if it is on. */
+function whenOn(send: () => void): void {
+  watch()
+  const go = (): void => {
+    if (enabled) send()
+  }
+  if (known) go()
+  else held.push(go)
+}
+
 /** The Log added `line`, or changed its text (a start-merge keeps its uid and arrival). */
 export function reportLine(line: Line): void {
-  watch()
-  if (!enabled || !line.uid) return
-  invoke('sentence_audio_line', {
-    uid: line.uid,
-    text: line.text,
-    ts: line.ts,
-    source: line.source,
-    scan: line.ocr?.scanId ?? null
-  }).catch(() => {})
+  if (!line.uid) return
+  whenOn(() => {
+    invoke('sentence_audio_line', {
+      uid: line.uid,
+      text: line.text,
+      ts: line.ts,
+      source: line.source,
+      scan: line.ocr?.scanId ?? null
+    }).catch(() => {})
+  })
 }
 
 /** The Log deleted these lines (or a fuller reading of the same text replaced them). */
 export function forgetLines(removed: readonly Line[]): void {
-  watch()
   const uids = removed.flatMap((line) => (line.uid ? [line.uid] : []))
-  if (!enabled || uids.length === 0) return
-  invoke('sentence_audio_forget', { uids }).catch(() => {})
+  if (uids.length === 0) return
+  whenOn(() => {
+    invoke('sentence_audio_forget', { uids }).catch(() => {})
+  })
 }
 
 /** The pop-up added note `noteId` from `sentence` for `word`: its audio follows in the

@@ -198,6 +198,9 @@ fn wayland_cursor() -> Option<PointerSample> {
     static LAST: Mutex<Option<(f64, f64, Instant)>> = Mutex::new(None);
     wayland_pointer_feed()?;
     let (modifiers, down) = shift::read()?;
+    // A press on Kimochi's own surface (a Shift-drag of the hook card) reaches neither XWayland nor
+    // the compositor's IPC: its own events say so.
+    let down = down || layer::own_pointer().is_some_and(|p| p.down);
     let mut last = LAST.lock().ok()?;
     // Any modifier: the lookup key (`overlayLookupKey`) may be Ctrl, Alt or Meta. A controller's
     // lookup button stands in for it (`gamepad::lookup_held`).
@@ -550,7 +553,7 @@ pub fn capabilities() -> Value {
             "nonActivating": x11 || layer::available() || gnome,
             // Whether the pointer poll reads Shift, so the words let clicks through until it is
             // held (`View::live_regions`): always on X11; on Wayland where `shift.rs` has a source
-            // and the compositor reports the pointer (KDE Plasma, Hyprland).
+            // and the compositor reports the pointer (KDE Plasma, Hyprland; Niri over an X11 window).
             "shiftGate": x11 || feed.is_some() || gnome::shared_overlay(),
             "shiftSource": if x11 { Some("x11") } else if gnome::shared_overlay() { Some("gnome-shell") } else { feed.map(shift::Source::as_str) },
             // A layer overlay sees no Shift (keyboard NONE). Where nothing relays it, the overlay's

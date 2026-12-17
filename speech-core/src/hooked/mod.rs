@@ -60,6 +60,9 @@ pub struct Report {
 /// tight window a delay must explain voice starts in to be adopted.
 const TYPING_STEPS: [f64; 5] = [40.0, 80.0, 120.0, 160.0, 200.0];
 const MAX_TYPING_MS: f64 = 8000.0;
+/// The least score a stream heard saying a line's words (`Hooked::spoken`) needs to be the voice:
+/// one clip far from its line's arrival scores about 0.3.
+const SPOKEN_MIN: f64 = 0.25;
 /// Voices that settle the timing (the typing delay and the window) for a session.
 const SETTLED_CLIPS: usize = 5;
 /// Until the timing settles, a quote row arriving this long after a voice started may be the one
@@ -153,6 +156,10 @@ pub struct Hooked {
     heard: BTreeMap<(PathBuf, u64), crate::matching::Heard>,
     /// Lines given their clip by its words: not checked again.
     worded: BTreeSet<String>,
+    /// Streams a clip of which said its line's words (`words`): heard speaking the game's lines,
+    /// which is evidence the timing alone takes several sounds to gather (a sparsely voiced game
+    /// never gathered it: NScripter, two voiced lines in 24, each a lone unnamed DirectSound clip).
+    spoken: BTreeSet<String>,
     /// How each line (by uid and text) fits each heard clip (`words::fit`), worked out once.
     fits: BTreeMap<(String, String, words::Key), Option<words::Fit>>,
     /// What the words pass last decided on (lines, matches, clips taken, clips heard), and when.
@@ -168,6 +175,7 @@ impl Default for Hooked {
             remembered: None,
             remembered_typing: None,
             voice_groups: Vec::new(),
+            spoken: BTreeSet::new(),
             settled: false,
             heard: BTreeMap::new(),
             worded: BTreeSet::new(),
@@ -267,7 +275,7 @@ impl Hooked {
         };
         let (from, to) = (
             line.anchor() - classify::lead(&line, self.report.lead_ms).max(TYPED_QUOTE_MS),
-            line.anchor() + self.report.lag_ms,
+            line.anchor() + classify::lag(&line, self.report.lag_ms),
         );
         now - line.ts < feed::KEEP_MS
             && self.feeds.iter().any(|(dir, f)| {
@@ -295,7 +303,8 @@ impl Hooked {
             return true;
         }
         let in_window = |s: f64| {
-            s >= line.anchor() - classify::lead(line, self.report.lead_ms) && s <= line.anchor() + self.report.lag_ms
+            s >= line.anchor() - classify::lead(line, self.report.lead_ms)
+                && s <= line.anchor() + classify::lag(&line, self.report.lag_ms)
         };
         // A sound still being recorded, or one handed over whole as it started (Unity, Ren'Py,
         // SDL_mixer), which is matched once it has played (`tick`).
@@ -468,7 +477,10 @@ impl Hooked {
                 !c.looping
                     && c.dur <= 30.0
                     && (classify::name_says(&classify::clip_name(c)) > 0
-                        || learned.as_ref().is_some_and(|g| *g == c.group()))
+                        || learned.as_ref().is_some_and(|g| *g == c.group())
+                        // A stream heard saying its lines teaches the game's typing delay too: a
+                        // slow typewriter is what kept its timing from telling (NScripter).
+                        || self.spoken.contains(&c.group()))
             })
             .collect();
         // The game's own delay from an earlier session until this one has seen enough to judge.
@@ -533,7 +545,8 @@ impl Hooked {
         };
         // The game's remembered voice stream first; then a named one; then the one that hears each
         // sound once (`classify::per_sound`); then the score.
-        let remembered = |v: &classify::Verdict| self.remembered.as_ref() == Some(&v.group);
+        let remembered =
+            |v: &classify::Verdict| self.remembered.as_ref() == Some(&v.group) || self.spoken.contains(&v.group);
         let better = |a: &classify::Verdict, b: &classify::Verdict| {
             let once = |v: &classify::Verdict| -(classify::per_sound(&all, &v.group) * 4.0).round();
             (remembered(a), a.named, once(a), a.voice, &a.group) > (remembered(b), b.named, once(b), b.voice, &b.group)
@@ -542,6 +555,11 @@ impl Hooked {
             .iter()
             .filter(|v| {
                 (self.remembered.as_ref() == Some(&v.group) && v.voice > 0.5)
+                    // Heard saying a line's words: that clip is its line's however far its start
+                    // was from the line's arrival (an engine that types its text out slowly), so
+                    // its timing is no evidence against it. Only a stream that is clearly not a
+                    // voice stays out (music or effects by name, loops, long clips: under 0.1).
+                    || (self.spoken.contains(&v.group) && v.voice > SPOKEN_MIN)
                     || v.voice > 0.75
                         && (v.named
                             || (sounds(v)
@@ -688,7 +706,7 @@ impl Hooked {
                         .filter(|(j, (_, other))| {
                             *j != i
                                 && other.start >= line.anchor() - classify::lead(&line, self.report.lead_ms)
-                                && other.start <= line.anchor() + self.report.lag_ms
+                                && other.start <= line.anchor() + classify::lag(&line, self.report.lag_ms)
                                 && (cost(other) - cost(&available[i].1)).abs() < 150.0
                         })
                         .map(|(j, _)| j),
@@ -709,7 +727,7 @@ impl Hooked {
             if open.iter().any(|(start, group)| {
                 voice.contains(group)
                     && *start >= line.anchor() - classify::lead(&line, self.report.lead_ms)
-                    && *start <= line.anchor() + self.report.lag_ms
+                    && *start <= line.anchor() + classify::lag(&line, self.report.lag_ms)
                     && {
                         let d = start - line.anchor();
                         (if d < 0.0 { -2.0 * d } else { d }) < cost(clip) + 150.0

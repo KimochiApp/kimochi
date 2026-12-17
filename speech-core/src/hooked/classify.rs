@@ -48,6 +48,19 @@ pub(crate) fn clip_name(c: &HookClip) -> String {
 }
 
 /// How long before `line`'s anchor its voice may start, with `lead` the window's (learned) lead.
+/// How long after a line's anchor its voice may start. A hook line whose anchor the typing delay
+/// moved back (`Hooked::typed`) may also have been skipped to its end (a click shows the rest at
+/// once): its voice then started anywhere up to its arrival, so the window reaches that far
+/// whatever the delay, from fully typed out to skipped at once.
+pub fn lag(line: &Line, lag: f64) -> f64 {
+    if line.ocr {
+        return lag;
+    }
+    lag.max(line.ts - line.anchor() + SKIP_LAG_MS)
+}
+/// Past a skipped line's arrival, how late its voice may still start.
+pub const SKIP_LAG_MS: f64 = 700.0;
+
 pub fn lead(line: &Line, lead: f64) -> f64 {
     if line.ocr && line.appeared.is_none() {
         OCR_LEAD_MS.max(lead)
@@ -185,7 +198,8 @@ pub fn classify(clips: &[HookClip], lines: &[Line], lead_ms: f64, lag: f64) -> V
     for c in clips {
         by.entry(c.group()).or_default().push(c);
     }
-    let windows: Vec<(f64, f64, f64)> = lines.iter().map(|l| (l.anchor(), lead(l, lead_ms), lag)).collect();
+    let windows: Vec<(f64, f64, f64)> =
+        lines.iter().map(|l| (l.anchor(), lead(l, lead_ms), self::lag(l, lag))).collect();
     let mut out = Vec::new();
     for (group, all) in by {
         let mut logit = -0.5f64;
@@ -277,7 +291,7 @@ pub fn shared_lines(clips: &[HookClip], lines: &[Line], a: &str, b: &str, lead_m
             .iter()
             .enumerate()
             .filter(|(_, l)| {
-                let w = [(l.anchor(), lead(l, lead_ms), lag)];
+                let w = [(l.anchor(), lead(l, lead_ms), self::lag(l, lag))];
                 clips.iter().any(|c| c.group() == g && near(c.start, &w))
             })
             .map(|(i, _)| i)
@@ -363,7 +377,7 @@ fn unquoted(line: &Line) -> f64 {
 pub fn pair(lines: &[Line], clips: &[&HookClip], lead_ms: f64, lag: f64) -> Vec<Option<(usize, f64)>> {
     let mut pairs: Vec<(f64, usize, usize, f64)> = Vec::new();
     for (li, l) in lines.iter().enumerate() {
-        let (a, lead) = (l.anchor(), lead(l, lead_ms));
+        let (a, lead, lag) = (l.anchor(), lead(l, lead_ms), self::lag(l, lag));
         for (ci, c) in clips.iter().enumerate() {
             let d = c.start - a;
             if (-lead..=lag).contains(&d) {

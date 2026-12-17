@@ -126,6 +126,52 @@ pub fn status(source: &str) -> Value {
     json!({"available":inv.is_some(),"linked":linked,"bounds":current.map(|c|c.0),"visible":current.is_some_and(|c|c.1)})
 }
 
+/// Niri reports no cursor. Over an X11 window (a Wine or Proton game, through xwayland-satellite),
+/// XWayland knows where the pointer is inside that window and Niri where the window is: the window
+/// is the one Niri lists with the same title, scaled from X11's pixels to its logical size.
+fn x_pointer() -> Option<(Inventory, String, f64, f64)> {
+    let p = super::super::shift::x_pointer()?;
+    let inv = snapshot()?;
+    let own = crate::flatpak::own_pid();
+    let mut matches = inv
+        .windows
+        .iter()
+        .filter(|w| w.title == p.title && w.pid != Some(own) && w.bounds.is_some() && w.on_screen != Some(false));
+    let w = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let (x, y) = x_point(w.bounds?, &p);
+    let handle = w.handle.clone();
+    Some((inv, handle, x, y))
+}
+
+fn x_point(bounds: Rect, p: &super::super::shift::XPointer) -> (f64, f64) {
+    let scale = |logical: f64, pixels: f64| if pixels > 0. { logical / pixels } else { 1. };
+    (bounds.x + p.x * scale(bounds.width, p.width), bounds.y + p.y * scale(bounds.height, p.height))
+}
+
+/// The cursor in global logical coordinates: over Kimochi's own surfaces from their events, over an
+/// X11 window from [`x_pointer`].
+pub fn pointer_global() -> Option<(f64, f64)> {
+    if let Some(own) = layer::own_pointer() {
+        let output = layer::current_output().unwrap_or(Rect { x: 0., y: 0., width: 0., height: 0. });
+        return Some((output.x + own.x, output.y + own.y));
+    }
+    x_pointer().map(|(_, _, x, y)| (x, y))
+}
+
+/// The cursor relative to the overlay's output: over Kimochi's own surfaces from their events (it
+/// is already there; XWayland's last position would be stale), over an X11 window from [`x_pointer`].
+pub fn pointer() -> Option<Value> {
+    if let Some(own) = layer::own_pointer() {
+        return Some(json!({"x": own.x, "y": own.y}));
+    }
+    let (inv, handle, x, y) = x_pointer()?;
+    let point = native::overlay_rect(&inv, inv.window(&handle)?, Rect { x, y, width: 0., height: 0. })?;
+    Some(json!({"x": point.x, "y": point.y}))
+}
+
 pub fn window_pid(source: &str) -> Option<u32> {
     snapshot()?.window(&binding(source)?.handle)?.pid
 }
@@ -140,6 +186,19 @@ pub fn identity(source: &str) -> Option<Value> {
 mod tests {
     use super::*;
     use kimochi_capture::linux_native::NativeOutput;
+    #[test]
+    fn x11_pointer_maps_into_the_window_s_logical_bounds() {
+        let p = super::super::super::shift::XPointer {
+            title: "Game".into(),
+            x: 800.,
+            y: 300.,
+            width: 1600.,
+            height: 1200.,
+        };
+        let bounds = Rect { x: 1752., y: 155., width: 1280., height: 960. };
+        assert_eq!(x_point(bounds, &p), (2392., 395.));
+    }
+
     #[test]
     fn niri_requires_one_known_match_or_an_explicit_choice() {
         let w = NativeWindow {

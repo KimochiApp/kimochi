@@ -582,7 +582,9 @@ pub mod desktop {
                 // WSLg can return a peer id from the X server's namespace that is
                 // absent here; Wine can also hand its connection off. In either case,
                 // the client's own _NET_WM_PID is the usable fallback.
-                .filter(|&p| p != 0 && std::path::Path::new(&format!("/proc/{p}")).exists());
+                .filter(|&p| {
+                    p != 0 && (std::path::Path::new(&format!("/proc/{p}")).exists() || crate::process_exe(p).is_some())
+                });
             from_server.or_else(|| {
                 self.property32(window, self.atoms._NET_WM_PID, AtomEnum::CARDINAL)?
                     .first()

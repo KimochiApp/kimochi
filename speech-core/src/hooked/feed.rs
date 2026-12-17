@@ -202,12 +202,19 @@ impl Feed {
         if p.components().any(|c| !matches!(c, Component::Normal(_))) {
             return Err("invalid clip path".into());
         }
-        let root = self.dir.canonicalize().map_err(|e| e.to_string())?;
-        let p = root.join(p).canonicalize().map_err(|e| e.to_string())?;
-        if !p.starts_with(root) {
-            return Err("clip outside capture".into());
+        // Kept inside the capture by refusing links below it, not by resolving the whole path:
+        // the capture may itself be reached through a link that only this process can follow
+        // (from Kimochi's Flatpak, `/proc/self/fd/<n>/…`, the host's files), and resolved, that
+        // path names a folder the sandbox does not have.
+        let mut at = self.dir.clone();
+        for part in p.components() {
+            at.push(part);
+            let meta = std::fs::symlink_metadata(&at).map_err(|e| e.to_string())?;
+            if meta.file_type().is_symlink() {
+                return Err("clip outside capture".into());
+            }
         }
-        Ok(p)
+        Ok(at)
     }
     pub fn decode(&self, c: &HookClip) -> Result<(Vec<f32>, u32), String> {
         decode(&self.clip_path(c.file.as_deref().ok_or("clip has no file")?)?)

@@ -223,6 +223,38 @@ pub struct LineAudio {
     pub message: Option<String>,
 }
 
+/// The voice hook's captures and verdicts in the log when they change (captures, clips, matches,
+/// the stream taken for voice): what Diagnostics shows, for a session with no window open.
+fn say_hooked(hooked: &kimochi_speech::hooked::Hooked, said: String) -> String {
+    let r = &hooked.report;
+    if r.captures == 0 {
+        return said;
+    }
+    let best = r
+        .groups
+        .iter()
+        .map(|g| format!("[{} {:.2} ({} clips) {}]", g.group.trim(), g.voice, g.clips, g.reasons.join("; ")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let now = format!(
+        "{} capture(s), {} clips, {} lines, {} matched ({} by words), established {}, lead {:.0} lag {:.0} typing {:.0}, error {:?}, streams {best}",
+        r.captures,
+        r.clips_seen,
+        hooked.lines().len(),
+        r.matched,
+        r.by_words,
+        hooked.established(),
+        r.lead_ms,
+        r.lag_ms,
+        r.typing_ms,
+        r.error
+    );
+    if now != said {
+        eprintln!("[sentence-audio] voice hook: {now}");
+    }
+    now
+}
+
 /// What the Diagnostics window shows (`sentence_audio_debug`).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -329,6 +361,8 @@ struct Ears {
     loading: Option<std::sync::mpsc::Receiver<(PathBuf, Result<SenseVoice, String>)>>,
     /// The game's voice stream was established at the last pass (`Hooked::established`).
     established: bool,
+    /// What [`say_hooked`] last said of the voice hook's captures.
+    hook_said: String,
 }
 
 pub struct SentenceAudio {
@@ -622,6 +656,17 @@ impl SentenceAudio {
             for input in lock(&self.inbox).drain(..) {
                 match input {
                     Input::Line(line) => {
+                        if !lock(&self.capture).pids.is_empty() {
+                            let text: String = line.text.chars().take(16).collect();
+                            eprintln!(
+                                "[sentence-audio] voice hook: line {} ts {:.0} appeared {:?} ocr {} at {:.0}: {text}",
+                                &line.uid[..8.min(line.uid.len())],
+                                line.ts,
+                                line.appeared.map(|a| a.round()),
+                                line.ocr,
+                                self.pauses.now()
+                            );
+                        }
                         lock(&self.store).update_hooked_text(&line.uid, &line.text);
                         ears.listener.line(line.clone());
                         let line = ears.listener.get_line(&line.uid).cloned().unwrap_or(line);
@@ -660,6 +705,7 @@ impl SentenceAudio {
                 }
             }
             ears.discovery.remember(&mut ears.hooked, &voice_hook::base_dir());
+            ears.hook_said = say_hooked(&ears.hooked, std::mem::take(&mut ears.hook_said));
             // The game's voices are being captured from now on: what the recording placed by timing
             // alone on this session's lines before that (the music, an effect, another line, most
             // likely) is taken back, as it would not have been given now (`keep`).
@@ -731,6 +777,7 @@ impl SentenceAudio {
             model_checked: None,
             loading: None,
             established: false,
+            hook_said: String::new(),
         }
     }
 
@@ -897,6 +944,9 @@ impl SentenceAudio {
     pub fn hook_targets(&self, pids: Vec<u32>, bases: Vec<std::path::PathBuf>) {
         let mut capture = lock(&self.capture);
         if capture.pids != pids || capture.bases != bases {
+            if !pids.is_empty() {
+                eprintln!("[sentence-audio] voice hook: watching game pids {pids:?} in {bases:?}");
+            }
             capture.pids = pids;
             capture.bases = bases;
             capture.generation += 1;
@@ -1840,6 +1890,7 @@ mod tests {
             model_checked: None,
             loading: None,
             established: false,
+            hook_said: String::new(),
         };
         let voice = || Outcome::Voiced(Voice { from_ms: 1_000.0, to_ms: 2_000.0, how: How::Timed });
         service.keep(
@@ -1893,6 +1944,7 @@ mod tests {
             model_checked: None,
             loading: None,
             established: false,
+            hook_said: String::new(),
         };
         let timed = Outcome::Voiced(Voice { from_ms: 1_000.0, to_ms: 2_000.0, how: How::Timed });
         service.keep(

@@ -8,6 +8,13 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 📦 **Flatpak:** text hooking now works as it does in the AppImage. Kimochi reaches the game's process from outside the sandbox, including Wine desktops and Windows games under Box64 or FEX.
+- 🔊 **Flatpak:** the game's own voice clips (the ✨ in the Log) are used again. Every hooked clip failed to open from the Flatpak, so lines fell back to the recording.
+- 🔊 The first line after Kimochi starts gets its audio too. It used to arrive before the setting was read and was skipped.
+- 🔊 Games that type their text out slowly, or that voice only some lines, get their own voice clips sooner. A clip that clearly says its line now counts as proof that its sound stream is the voice. A line you click to the end still gets its clip.
+- 🔊 **Linux on ARM:** a game in a Wine desktop under Box64 or FEX is recorded alone, not along with everything else playing.
+- 🐧 **Niri:** a Wine or Proton game is recognised as itself, not as xwayland-satellite, so text hooking finds it.
+- 🐧 **Niri, Sway and other Wayland desktops:** with a Wine or Proton game in front, holding **Shift** looks up words and drags the Text Hooker's card, as on other systems. Before, words were looked up on hover only.
 - 🐧 **GNOME:** changes to the Text Hooker's card (its style, text size, when it shows) take effect at once, instead of with the game's next line.
 - 🐧 **GNOME:** turning off OCR other text (with Auto align off too) no longer hides the Text Hooker's card. With no OCR text to draw, GNOME kept the overlay but didn't show it.
 - 🐧 **GNOME:** switching to Kimochi no longer hides the Text Hooker's card and the overlay's text when you choose a window from the list. They stay up while Kimochi is in front, unless one of its windows covers the text.

@@ -179,9 +179,7 @@ fn assemble(
 }
 
 fn satellite(pid: u32) -> bool {
-    std::fs::read_link(format!("/proc/{pid}/exe"))
-        .ok()
-        .is_some_and(|p| p.to_string_lossy().contains("xwayland-satellite"))
+    crate::process_exe(pid).is_some_and(|p| p.to_string_lossy().contains("xwayland-satellite"))
 }
 
 #[derive(Debug)]

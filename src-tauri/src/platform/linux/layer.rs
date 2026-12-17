@@ -141,6 +141,105 @@ fn set_popup_pointer(app: &tauri::AppHandle, label: &str, inside: bool) {
     }
 }
 
+/// The pointer over one of Kimochi's own layer surfaces, from that surface's own GTK events: where
+/// it is in the overlay output's logical coordinates and whether the primary button is down. A
+/// compositor that reports no cursor (Niri) is answered from here while the pointer is over the
+/// overlay's words, the hook card or a pop-up; the button keeps the words taking the mouse through
+/// a Shift-drag, which XWayland, watching only the game's window, cannot see.
+#[derive(Clone, Copy, Debug)]
+pub struct OwnPointer {
+    pub x: f64,
+    pub y: f64,
+    pub down: bool,
+}
+
+struct OwnPointerSlot {
+    label: String,
+    pointer: OwnPointer,
+}
+
+static OWN_POINTER: std::sync::Mutex<Option<OwnPointerSlot>> = std::sync::Mutex::new(None);
+/// Where each placed panel's surface starts on its output ([`place`]); the overlay covers it whole.
+static ORIGINS: std::sync::Mutex<Vec<(String, f64, f64)>> = std::sync::Mutex::new(Vec::new());
+
+/// [`OwnPointer`], while the pointer is over one of Kimochi's layer surfaces.
+pub fn own_pointer() -> Option<OwnPointer> {
+    OWN_POINTER.lock().ok()?.as_ref().map(|slot| slot.pointer)
+}
+
+fn origin(label: &str) -> (f64, f64) {
+    ORIGINS
+        .lock()
+        .ok()
+        .and_then(|o| o.iter().find(|(l, _, _)| l == label).map(|(_, x, y)| (*x, *y)))
+        .unwrap_or((0., 0.))
+}
+
+fn own_pointer_event(label: &str, position: Option<(f64, f64)>, down: Option<bool>, inside: bool) {
+    let Ok(mut slot) = OWN_POINTER.lock() else { return };
+    if !inside {
+        // Leaving another surface (from the words onto a pop-up) must not forget this one.
+        if slot.as_ref().is_some_and(|s| s.label == label && !s.pointer.down) {
+            *slot = None;
+        }
+        return;
+    }
+    let (ox, oy) = origin(label);
+    let previous = slot.as_ref().filter(|s| s.label == label).map(|s| s.pointer);
+    let (x, y) = position.map_or_else(|| previous.map_or((-1e6, -1e6), |p| (p.x, p.y)), |(x, y)| (ox + x, oy + y));
+    let down = down.unwrap_or_else(|| previous.is_some_and(|p| p.down));
+    *slot = Some(OwnPointerSlot { label: label.to_string(), pointer: OwnPointer { x, y, down } });
+}
+
+/// Follow the pointer over `window`'s WebView (see [`OwnPointer`]). Connected on the WebView,
+/// before WebKitGTK's own handlers can stop the events.
+fn track_own_pointer(window: &tauri::WebviewWindow) {
+    let label = window.label().to_string();
+    let _ = window.with_webview(move |platform| {
+        use gtk::prelude::*;
+        let view = platform.inner();
+        // Motion, button press and release, enter and leave.
+        unsafe { gtk_widget_add_events(view.as_ptr().cast(), (1 << 2) | (1 << 8) | (1 << 9) | (1 << 12) | (1 << 13)) };
+        let l = label.clone();
+        view.connect_motion_notify_event(move |_, e| {
+            own_pointer_event(&l, Some(e.position()), None, true);
+            glib::Propagation::Proceed
+        });
+        let l = label.clone();
+        view.connect_button_press_event(move |_, e| {
+            if e.button() == 1 {
+                own_pointer_event(&l, Some(e.position()), Some(true), true);
+            }
+            glib::Propagation::Proceed
+        });
+        let l = label.clone();
+        view.connect_button_release_event(move |_, e| {
+            if e.button() == 1 {
+                own_pointer_event(&l, Some(e.position()), Some(false), true);
+            }
+            glib::Propagation::Proceed
+        });
+        let l = label.clone();
+        view.connect_enter_notify_event(move |_, e| {
+            own_pointer_event(&l, Some(e.position()), None, true);
+            glib::Propagation::Proceed
+        });
+        let l = label.clone();
+        view.connect_leave_notify_event(move |_, _| {
+            own_pointer_event(&l, None, None, false);
+            glib::Propagation::Proceed
+        });
+        // Hidden under the pointer: no leave arrives.
+        view.connect_unmap(move |_| {
+            if let Ok(mut slot) = OWN_POINTER.lock() {
+                if slot.as_ref().is_some_and(|s| s.label == label) {
+                    *slot = None;
+                }
+            }
+        });
+    });
+}
+
 /// The output (logical geometry) the layer surfaces were last moved to.
 pub fn current_output() -> Option<Rect> {
     OUTPUT.lock().ok().and_then(|o| *o).map(|(x, y, width, height)| Rect {
@@ -283,6 +382,7 @@ pub fn make_panel(window: &tauri::WebviewWindow) -> Result<bool, String> {
         return Ok(false);
     };
     let gtk = window.gtk_window().map_err(|e| e.to_string())?;
+    track_own_pointer(window);
     if window.label() == "overlay" {
         use glib::prelude::*;
         use tauri::Emitter;
@@ -459,6 +559,11 @@ pub fn place(window: &tauri::WebviewWindow, r: Rect) -> Result<bool, String> {
     let Some(output) = panel_area().or_else(|| smallest(&outputs())) else {
         return Ok(false);
     };
+    if let Ok(mut origins) = ORIGINS.lock() {
+        let margins = panel_margins(r, output);
+        origins.retain(|(label, _, _)| label != window.label());
+        origins.push((window.label().to_string(), f64::from(margins[0]), f64::from(margins[2])));
+    }
     let target = window.clone();
     let apply = move || {
         let Some(api) = API.get().and_then(Option::as_ref) else {

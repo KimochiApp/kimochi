@@ -82,12 +82,15 @@ const PROCESS_ONLY: &[&str] =
 
 /// From a process's environment, the variables a program sharing its prefix needs: every `WINE*`
 /// variable except the process-only ones (the sync mode in particular must match the game's, or
-/// the two disagree about how waits work), and Wine's library path where it exists here.
+/// the two disagree about how waits work), the x86 emulator's settings on an ARM computer (Box64's
+/// own library path to the x86 libraries Wine needs, where no package put them in its default),
+/// and Wine's library path where it exists here.
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 pub fn shared_env(environ: &[(String, String)], exists: impl Fn(&Path) -> bool) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (key, value) in environ {
-        if (key.starts_with("WINE") || key.starts_with("CX_") || key.starts_with("GPTK_"))
+        let emulator = ["BOX64_", "BOX86_", "FEX_"].iter().any(|p| key.starts_with(p));
+        if (key.starts_with("WINE") || key.starts_with("CX_") || key.starts_with("GPTK_") || emulator)
             && !PROCESS_ONLY.contains(&key.as_str())
         {
             out.push((key.clone(), value.clone()));
@@ -636,16 +639,14 @@ mod imp {
 
     /// The game running in the Wine desktop of process `desktop` (prefix `prefix`): another
     /// process of the same user and prefix that runs a Windows program other than Wine's own,
-    /// the newest if there are several. Not looked for from Kimochi's Flatpak sandbox.
+    /// the newest if there are several. From Kimochi's Flatpak, the host's processes.
     #[cfg(target_os = "linux")]
     fn desktop_game(desktop: u32, prefix: &Path) -> Option<u32> {
         use std::os::unix::fs::MetadataExt;
-        if sandboxed() {
-            return None;
-        }
-        let uid = std::fs::metadata(format!("/proc/{desktop}")).ok()?.uid();
+        let proc = crate::flatpak::procfs::dir();
+        let uid = std::fs::metadata(proc.join(desktop.to_string())).ok()?.uid();
         let mut found: Option<(u64, u32)> = None;
-        for entry in std::fs::read_dir("/proc").ok()?.flatten() {
+        for entry in std::fs::read_dir(&proc).ok()?.flatten() {
             let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
             if pid == desktop || entry.metadata().map(|m| m.uid()).ok() != Some(uid) {
                 continue;
@@ -1009,6 +1010,7 @@ mod tests {
             ("LD_LIBRARY_PATH", "/proton/lib:/usr/lib/pressure-vessel/overrides/lib"),
             ("LD_PRELOAD", "/tmp/overlay.so"),
             ("HOME", "/home/deck"),
+            ("BOX64_LD_LIBRARY_PATH", "/home/deck/box64-x86-libs"),
         ]
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -1020,6 +1022,7 @@ mod tests {
                 ("WINEPREFIX".to_string(), "/c/pfx".to_string()),
                 ("WINEFSYNC".to_string(), "1".to_string()),
                 ("LD_LIBRARY_PATH".to_string(), "/proton/lib".to_string()),
+                ("BOX64_LD_LIBRARY_PATH".to_string(), "/home/deck/box64-x86-libs".to_string()),
             ]
         );
     }

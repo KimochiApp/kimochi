@@ -131,6 +131,29 @@ fn partial_log_and_open_stream_end_and_pruning() {
     feed.poll(700000.).unwrap();
     assert!(feed.clips().is_empty());
 }
+#[cfg(unix)]
+#[test]
+fn a_capture_reached_through_a_link_is_read_through_it_and_links_inside_are_refused() {
+    // From Kimochi's Flatpak the capture is `/proc/self/fd/<n>/…`: resolved, that names a host
+    // folder the sandbox does not have, and every clip failed to open (live NScripter, Box64).
+    let f = Fixture::new();
+    let link = f.0.with_extension("link");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&f.0, &link).unwrap();
+    std::fs::create_dir_all(f.0.join("clips")).unwrap();
+    crate::wav::write(&f.0.join("clips/1.wav"), &vec![0.1; 1600], 16000).unwrap();
+    let feed = feed::Feed::new(link.clone());
+    let path = feed.clip_path("clips/1.wav").unwrap();
+    assert!(path.starts_with(&link), "{path:?}");
+    assert!(feed::decode(&path).is_ok());
+    // A link inside the capture could point anywhere.
+    let outside = f.0.with_extension("outside.wav");
+    crate::wav::write(&outside, &vec![0.1; 1600], 16000).unwrap();
+    std::os::unix::fs::symlink(&outside, f.0.join("clips/2.wav")).unwrap();
+    assert!(feed.clip_path("clips/2.wav").is_err());
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_file(&outside);
+}
 #[test]
 fn missing_audio_does_not_block_fallback() {
     let f = Fixture::new();
@@ -858,6 +881,50 @@ mod by_words {
         let said = [(1, "わかったでももう少しだけ本を読みたいの")];
         assert_eq!(run(&mut h, 12_500., 30_000., &said), vec![("a".to_string(), 1)]);
         assert_eq!(h.report.by_words, 1);
+    }
+
+    /// An unnamed clip (no source file: an engine reading from its own archive), stereo.
+    fn unnamed(f: &Fixture, seq: u64, start: f64, dur: f64) {
+        let name = format!("clips/{seq}.wav");
+        let level = seq as f32 / 100.0;
+        crate::wav::write(&f.0.join(&name), &vec![level; (dur * 16000.0) as usize], 16000).unwrap();
+        f.event(json!({"ev":"clip","seq":seq,"s":seq,"api":"dsound","start":start,"t":start+dur*1000.0,"dur":dur,"file":name,"fmt":"pcm16 2ch 44100Hz","rms":0.1 + seq as f64 * 0.003}));
+    }
+
+    #[test]
+    fn a_stream_heard_saying_a_line_is_the_voice_from_then_on() {
+        // Live NScripter: unnamed DirectSound clips, few voiced lines. The first voiced line's text
+        // was typed out slowly (its voice began 1.7 s before), so timing alone could not tell; its
+        // words could. The stream it came from is the voice from then on: the next line, too short
+        // to be told by its words, is given its clip by timing.
+        let f = Fixture::new();
+        unnamed(&f, 1, 10_000., 5.8);
+        let mut h = f.hooked();
+        h.line(text_line("a", "「でも…その幾つかを、わたしは既に知っていた…」", 11_700.));
+        let said = [(1, "でもそのいくつかを私はすでに知っていた"), (2, "うん")];
+        let mut got = run(&mut h, 11_700., 20_000., &said);
+        assert_eq!(got, vec![("a".to_string(), 1)]);
+        assert!(h.established(), "groups: {:?}", h.report.groups);
+        unnamed(&f, 2, 30_000., 0.7);
+        h.line(text_line("b", "「…うん」", 30_400.));
+        got = run(&mut h, 30_400., 40_000., &said);
+        assert_eq!(got, vec![("b".to_string(), 2)], "groups: {:?}", h.report.groups);
+    }
+
+    #[test]
+    fn a_line_skipped_to_its_end_still_gets_its_voice() {
+        // The game types its text out (80 ms a character, as learned), but the reader clicked to
+        // show the rest at once: the 30-character line arrived 300 ms after its voice began, well
+        // after where its typing would have put it.
+        let f = Fixture::new();
+        unnamed(&f, 1, 10_000., 4.0);
+        let mut h = f.hooked();
+        h.remembered = Some("dsound | pcm16 2ch 44100Hz | ".into());
+        h.remembered_typing = Some(80.0);
+        let text = "「わかった、でももう少しだけ本を読みたいの。だからもう少しだけ」";
+        h.line(text_line("a", text, 10_300.));
+        let got = run(&mut h, 10_300., 30_000., &[]);
+        assert_eq!(got, vec![("a".to_string(), 1)], "groups: {:?}", h.report.groups);
     }
 
     #[test]

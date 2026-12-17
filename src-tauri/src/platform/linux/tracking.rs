@@ -28,7 +28,9 @@ pub fn available() -> bool {
     }
 }
 pub fn pointer() -> Option<Value> {
-    if kde() {
+    if on_niri() {
+        niri::pointer()
+    } else if kde() {
         kwin::pointer()
     } else {
         hyprland::pointer()
@@ -37,7 +39,9 @@ pub fn pointer() -> Option<Value> {
 /// The cursor in the compositor's global logical coordinates (where its outputs are), unlike
 /// [`pointer`], which is relative to the overlay's output.
 pub fn pointer_global() -> Option<(f64, f64)> {
-    if kde() {
+    if on_niri() {
+        niri::pointer_global()
+    } else if kde() {
         kwin::pointer_global()
     } else {
         hyprland::pointer_global()
