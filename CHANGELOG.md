@@ -8,6 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 📝 Yomitan API cards can now map Anki fields to **word furigana** (`furigana`) or its plain form (`furigana-plain`).
 - 🐧 **GNOME:** changes to the Text Hooker's card (its style, text size, when it shows) take effect at once, instead of with the game's next line.
 - 🐧 **GNOME:** turning off OCR other text (with Auto align off too) no longer hides the Text Hooker's card. With no OCR text to draw, GNOME kept the overlay but didn't show it.
 - 🐧 **GNOME:** switching to Kimochi no longer hides the Text Hooker's card and the overlay's text when you choose a window from the list. They stay up while Kimochi is in front, unless one of its windows covers the text.
