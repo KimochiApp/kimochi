@@ -248,6 +248,8 @@ export type AnkiStatus = 'ok' | 'err' | 'unknown'
 export const YOMITAN_MARKERS: readonly string[] = [
   'expression',
   'reading',
+  'furigana',
+  'furigana-plain',
   'glossary',
   'dictionary',
   'frequencies',
@@ -260,9 +262,14 @@ export const YOMITAN_MARKERS: readonly string[] = [
   'sentence-furigana'
 ]
 
-/** Markers Yomitan fills for Japanese only (pitch accent, sentence furigana): left out of the
-    field-mapping list and Detect's mappings for other languages. A saved mapping still works. */
-export const JAPANESE_ONLY_MARKERS: readonly string[] = ['pitch-accents', 'sentence-furigana']
+/** Markers Yomitan fills for Japanese only (furigana, pitch accent): left out of the field-mapping
+    list and Detect's mappings for other languages. A saved mapping still works. */
+export const JAPANESE_ONLY_MARKERS: readonly string[] = [
+  'furigana',
+  'furigana-plain',
+  'pitch-accents',
+  'sentence-furigana'
+]
 
 /** The markers offered for mapping while reading Japanese (`japanese`) or another language. */
 export const markersFor = (japanese: boolean): readonly string[] =>
@@ -318,6 +325,8 @@ export interface PresetsFile {
 export interface YomitanAnkiFields {
   expression?: string
   reading?: string
+  furigana?: string
+  'furigana-plain'?: string
   glossary?: string
   dictionary?: string
   frequencies?: string
