@@ -992,3 +992,16 @@ test('with OCR not running, the Text Hooker card keeps its surface on the window
     globalThis.setInterval = savedInterval
   }
 })
+
+test("on GNOME a redraw shows a change to the card at once, not with the game's next line", async () => {
+  const overlay = await readFile(new URL('../ui/overlay.js', import.meta.url), 'utf8')
+  const draw = overlay.slice(
+    overlay.indexOf('\nfunction draw() {'),
+    overlay.indexOf('\n}\n', overlay.indexOf('\nfunction draw() {'))
+  )
+  const gnome = draw.slice(
+    draw.indexOf('if (waylandDisabled) {'),
+    draw.indexOf('return', draw.indexOf('if (waylandDisabled) {'))
+  )
+  assert.match(gnome, /syncHookCard\(\)/)
+})

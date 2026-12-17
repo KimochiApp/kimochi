@@ -1527,6 +1527,9 @@ let lastVisibilityTrace = null
 function draw() {
   publishTextBoxes()
   if (waylandDisabled) {
+    // The card is this page's own on GNOME too: a change to it (its style, size, Show the card)
+    // shows now, not with the next line.
+    syncHookCard()
     if (!gnomeOverlay?.shared) renderer.clear()
     void gnomeOverlay?.update()
     return
