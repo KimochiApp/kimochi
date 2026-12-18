@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { load } from './load.mjs'
 
-const { SceneMemory, agreement, decoratedVariant, isJapanese } = await load('scene.ts')
+const { SceneMemory, agreement, decoratedVariant, isJapanese, trailingMark } = await load('scene.ts')
 const { normalizeOcrResult } = await load('ocr-result.ts')
 
 const line = (text, y, x = 90, width = text.length * 30, height = 36) => ({
@@ -85,6 +85,45 @@ test('a blinking arrow costs one reading, then nothing, and never disturbs the d
   }
   assert.equal(asked, 1, 'the arrow is read once and remembered')
   assert.equal(scene.stats(at).blinking, 1)
+})
+
+for (const arrow of ['▼', '1']) {
+  test(`an arrow blinking on the end of the last line never blinks the text with it (${arrow})`, () => {
+    // The observer reads the arrow onto the line itself, there one look and gone the next (MeikiOCR
+    // reads an animated ▼ as a 1); the recogniser does not see it, and reads both lines as one
+    // block, as Screen AI does.
+    const plain = [line('一斉に点灯を始めたライト。', 396), line('自分のナンバーを目で追う。', 436)]
+    const block = reading([line('一斉に点灯を始めたライト。自分のナンバーを目で追う。', 396, 90, 390, 76)])
+    const scene = new SceneMemory()
+    hold(scene, plain, 0)
+    scene.apply(block, scene.snapshot(250), 300)
+    const decorated = [plain[0], line(`自分のナンバーを目で追う。${arrow}`, 436)]
+    const other = [plain[0], line(`自分のナンバーを目で追う。${arrow === '1' ? '▼' : '1'}`, 436)]
+    let asked = 0
+    let at = 500
+    for (let cycle = 0; cycle < 10; cycle++) {
+      for (const lines of [decorated, other, plain, decorated]) {
+        scene.observe(lines, at)
+        if (scene.readiness(at, 4000)) {
+          asked++
+          scene.apply(block, scene.snapshot(at), at + 10)
+        }
+        assert.equal(shownText(scene), '一斉に点灯を始めたライト。自分のナンバーを目で追う。', `cycle ${cycle}`)
+        at += 250
+      }
+    }
+    assert.equal(asked, 0, 'the arrow is not new text to read')
+  })
+}
+
+test('a mark on the end of a line is not news; a counter growing a digit is', () => {
+  assert.ok(trailingMark('目で追う。', '目で追う。▼'))
+  assert.ok(trailingMark('目で追う。1', '目で追う。'), 'an arrow read as a digit, after a finished sentence')
+  assert.ok(trailingMark('目で追う。▼', '目で追う。1'), 'read one way, then the other')
+  assert.ok(!trailingMark('選択肢1', '選択肢2'), 'a numbered choice')
+  assert.ok(!trailingMark('残り1', '残り10'), 'a counter')
+  assert.ok(!trailingMark('はい', 'はいい'), 'more of the sentence')
+  assert.ok(!trailingMark('▼目で追う。', '目で追う。'), 'only at the end')
 })
 
 test('a worse reading of the same text never replaces a better one', () => {

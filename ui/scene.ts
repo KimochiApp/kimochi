@@ -365,6 +365,24 @@ export function decorationOnly(a: string, b: string, language = 'ja'): boolean {
   return !inLanguage(extra, language)
 }
 
+/**
+ * A blinking "next" mark the observer reads onto the end of a line: there one look, gone or read
+ * as something else the next (OneOCR and MeikiOCR read an animated ▼ as ▼, as 1, or not at all).
+ * The two differ only after a shared start, by at most two characters each with nothing in the
+ * language. A digit counts only after a finished sentence: a counter going from 1 to 10 is news.
+ * Compares identity keys, which keep the punctuation that says where a sentence ends.
+ */
+export function trailingMark(a: string, b: string, language = 'ja'): boolean {
+  if (a === b) return false
+  const [x, y] = [[...a], [...b]]
+  let n = 0
+  while (n < x.length && n < y.length && x[n] === y[n]) n++
+  const stem = x.slice(0, n).join('')
+  const tails = [x.slice(n), y.slice(n)]
+  if (!stem || tails.some((tail) => tail.length > 2 || inLanguage(tail.join(''), language))) return false
+  return tails.every((tail) => !/\p{Nd}/u.test(tail.join(''))) || /[。!?」』.]$/u.test(stem)
+}
+
 function readingOrder(boxes: { box: TextBox }[], vertical: boolean): void {
   boxes.sort((a, b) => {
     const p = a.box
@@ -586,7 +604,11 @@ export class SceneMemory {
       this.switchTo(track, this.version(key, line.text, at))
       return
     }
-    if (key === track.version.key) {
+    // The same line with a blinking mark read onto its end, or lost from it: the same content.
+    // As two versions, the line flipped between them, its reading drawn only for one, and every
+    // flip asked for a recognition that read the same text again.
+    const marked = !returning && trailingMark(identityKey(track.version.text), identity, o.language)
+    if (key === track.version.key || marked) {
       track.version.seen.add(identity)
       track.pending = null
       if (returning) {

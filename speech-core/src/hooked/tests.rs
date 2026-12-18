@@ -912,6 +912,24 @@ mod by_words {
     }
 
     #[test]
+    fn the_scenes_music_playing_on_does_not_hold_a_new_games_first_voice() {
+        // Live NScripter, a first session: the scene's music starts looping just before the first
+        // voiced line and plays on for minutes. Its voice (unnamed, a stream not yet learned) says
+        // the line; it is the line's once the music has played longer than any voice, not when the
+        // music stops (120 s later, by then placed by timing from the system recording).
+        let f = Fixture::new();
+        f.event(json!({"ev":"stream","s":90,"api":"dsound","fmt":"pcm16 2ch 44100Hz"}));
+        f.event(json!({"ev":"play","s":90,"t":9_300.,"looping":true}));
+        f.event(json!({"ev":"data","s":90,"t":200_000.}));
+        unnamed(&f, 1, 10_000., 5.0);
+        let mut h = f.hooked();
+        h.line(text_line("a", "「でも…その幾つかを、わたしは既に知っていた…」", 11_700.));
+        let said = [(1, "でもそのいくつかを私はすでに知っていた")];
+        assert_eq!(run(&mut h, 11_700., 28_000., &said), vec![("a".to_string(), 1)]);
+        assert_eq!(h.report.by_words, 1);
+    }
+
+    #[test]
     fn a_line_skipped_to_its_end_still_gets_its_voice() {
         // The game types its text out (80 ms a character, as learned), but the reader clicked to
         // show the rest at once: the 30-character line arrived 300 ms after its voice began, well

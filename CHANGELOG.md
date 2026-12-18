@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 🔍 **Auto OCR:** the overlay's text no longer flickers on and off while a game blinks its "next" arrow at the end of a line, and a blinking arrow no longer makes Kimochi read the same line again on every blink.
+- 🔊 **Sentence audio:** the first voiced line of a game Kimochi hasn't learned yet gets the game's own voice clip within seconds, instead of the system recording. Before, the scene's music playing on held that line for up to two minutes.
 - 🪝 **Text Hooker:** choosing the hook automatically works without a downloaded OCR model when your OCR engine is Google Lens (as it is on a fresh install), and picks the game's text from the first line it reads. Before, it said "Nothing matches the screen yet" and never chose. Where no engine can read the window, it now says so and points you to Settings → OCR.
 - 🪝 **Text Hooker:** a line in full-width letters or half-width katakana matches the same line drawn the other way (７Ｆ and 7F), so the hook is still chosen automatically.
 - 📖 **Yomitan API:** holding **Shift** over the Text Hooker's card opens the pop-up, as it does over the game's text.

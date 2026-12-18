@@ -286,7 +286,21 @@ impl Hooked {
         // A line is decided once every clip that may be its own has been heard: none in its window
         // still unheard or playing, and, unless its voice came before it (text handed over late),
         // the window over (another clip may yet start in it and say the line too).
-        let playing: Vec<f64> = self.feeds.values().flat_map(|f| f.open_starts(now)).collect();
+        // Only a sound that may still become a clip worth hearing: one that has played longer than
+        // that (the scene's music, looping on from just before the line) would hold the line
+        // undecided as long as it plays, and the first voice of a new game's session with it,
+        // while the system recording placed it by timing.
+        let playing: Vec<f64> = self
+            .feeds
+            .values()
+            .flat_map(|f| f.open(now))
+            .filter(|(start, group)| {
+                let channel = group.rsplit(" | ").next().unwrap_or("");
+                let voice = self.voice_groups.contains(group) || classify::name_says(channel) > 0;
+                now - start <= 1000.0 * if voice { MAX_CLIP_S } else { MAX_OTHER_CLIP_S }
+            })
+            .map(|(start, _)| start)
+            .collect();
         let all_heard = |l: &crate::timeline::Line, best_start: f64| {
             let unheard = self.feeds.iter().any(|(dir, f)| {
                 f.clips().iter().any(|c| {
