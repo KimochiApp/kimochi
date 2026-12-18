@@ -11,8 +11,21 @@
  */
 import { captureArgs, encodeFrame } from './capture.js'
 import { ENGINES } from './engines.js'
+import { createMediaImages } from './media-images.js'
 import { selectStorage, storageChanges } from './primitives.js'
-import { NO_RECEIVER, PORT_CLOSED, clone, describe, json, originOf, randomId, sleep, tabIdFor, within } from './util.js'
+import {
+  NO_RECEIVER,
+  PORT_CLOSED,
+  clone,
+  describe,
+  json,
+  originOf,
+  platformInfo,
+  randomId,
+  sleep,
+  tabIdFor,
+  within
+} from './util.js'
 
 /** `storage_load` tries before a session gives up on the file and runs without writing it. */
 const LOAD_ATTEMPTS = 3
@@ -37,6 +50,11 @@ export class Hub {
     this.openLocally = openLocally
     this.win = win
     this.encode = encode ?? ((url, options) => encodeFrame(win, url, options))
+    /** Hachidori's AVIF dictionary pictures, as PNG where this WebView cannot draw AVIF. */
+    this.mediaImages =
+      engine === 'hachidori' && win
+        ? createMediaImages({ win, os: platformInfo(win).os, invoke, report })
+        : (message, reply) => reply
     /** The content context that last messaged the extension: the "active tab" a capture shows. */
     this.activeContent = null
     this.instance = randomId('H')
@@ -401,7 +419,11 @@ export class Hub {
           rec.captureHint = args.capture ?? null
         }
         await this.backgroundAwake(ctx)
-        return this.deliver(this.extensionTargets(ctx, args.message), args.message, this.senderFor(rec))
+        return this.mediaImages(
+          args.message,
+          await this.deliver(this.extensionTargets(ctx, args.message), args.message, this.senderFor(rec)),
+          rec.kind
+        )
       case 'tabsSendMessage':
         return this.deliver(this.contentTargets(args.tabId, args.options ?? {}), args.message, this.senderFor(rec))
       case 'delivered':
