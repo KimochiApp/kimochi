@@ -430,6 +430,8 @@ const hook = {
   line: null,
   /** The line the hook sent before this page loaded, and its game's window (`replayHookLine`). */
   replay: null,
+  /** The layer overlay is being shown for the card (`syncHookCard`). */
+  mapping: false,
   /** The session's game and window (`texthook-status`), while hooked. */
   exe: null,
   sourceId: null,
@@ -2594,6 +2596,15 @@ function syncHookCard() {
   // Gaming Mode: nothing can point at the card's bar, buttons or menu; the game menu has them.
   hook.card.bare(window.__KIMOCHI_PLATFORM__?.os === 'linux' && nativeGamescope)
   const view = hookCardView()
+  // A layer overlay nothing has shown yet (no scan with Auto OCR off) has no size: shown, without
+  // focus, it takes its output's, and the card is placed then (the resize above).
+  if (hook.hidden === 'no-display' && waylandLayer && !state.origin && state.flags.overlayVisible && !hook.mapping) {
+    hook.mapping = true
+    void native
+      .panel('overlay', 'show_inactive')
+      .catch((error) => log({ check: 'hook-card-map-failed', error: String(error?.message ?? error) }))
+      .finally(() => (hook.mapping = false))
+  }
   const glide = hook.glide
   hook.glide = false
   hook.card.show(view && { ...view, glide })
