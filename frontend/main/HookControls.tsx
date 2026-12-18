@@ -184,7 +184,9 @@ function HookSelect({ status, agent }: { status: HookStatus; agent: AgentScript 
       : status.selectedBy === 'auto'
         ? 'Matched to screen'
         : status.pickNote
-          ? 'Nothing matches the screen yet'
+          ? status.pickUnread
+            ? "Can't read the screen"
+            : 'Nothing matches the screen yet'
           : 'Matched to screen'
   const download = downloadProgress(status)
   const preview = selected ? threadLabel(selected) : null

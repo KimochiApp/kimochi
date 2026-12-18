@@ -97,6 +97,8 @@ export interface HookStatus {
   selectedBy?: 'saved' | 'auto' | 'manual' | 'agent' | null
   /** Why no thread has been chosen automatically yet. */
   pickNote?: string | null
+  /** `pickNote` says the window could not be read (no OCR engine to read it), not that nothing matched. */
+  pickUnread?: boolean
   /** Why the first engine was given up for the one in use. */
   fallback?: string | null
   /** Hook codes the hooker found in the game but could not insert. */

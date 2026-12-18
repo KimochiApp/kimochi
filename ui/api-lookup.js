@@ -51,6 +51,11 @@ export function dismissApiLookup() {
 }
 
 const WORD_BOX = '[data-ocr-word-box]'
+/**
+ * Text the Yomitan API looks words up in: the overlay's OCR boxes, and the Text Hooker's card
+ * (ui/hook-card.js), whose text is one block, the hooked line.
+ */
+const LOOKUP_TEXT = `${WORD_BOX}, .hook-card-text`
 /** How long the overlay's boxes must stay unchanged before their words are warmed. */
 const WARM_SETTLE_MS = 300
 
@@ -178,13 +183,14 @@ export async function installApiLookup({
   }
 
   const scanner = createScanner({
-    region: WORD_BOX,
+    region: LOOKUP_TEXT,
     // A box's own text and, after it, the next boxes' text (`.ocr-lookahead`), so a word OCR
     // split across two boxes is still found whole.
-    block: WORD_BOX,
+    block: LOOKUP_TEXT,
     sentenceOf: (node) => {
-      const box = node.parentElement?.closest(WORD_BOX)
-      const sentence = box?.renderText ?? box?.querySelector('.ocr-word-current')?.textContent ?? null
+      const box = node.parentElement?.closest(LOOKUP_TEXT)
+      const card = box?.classList.contains('hook-card-text') ? box.textContent : null
+      const sentence = card ?? box?.renderText ?? box?.querySelector('.ocr-word-current')?.textContent ?? null
       // A word a line broke with a hyphen goes on the card whole.
       return sentence === null ? null : joinBrokenWords(sentence, language)
     },

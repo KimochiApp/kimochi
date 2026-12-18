@@ -136,7 +136,7 @@ fn handle(app: &tauri::AppHandle, method: &str, params: &Value) -> Result<Value,
     match method {
         "ping" => Ok(json!({
             "version": app.package_info().version.to_string(),
-            "pid": std::process::id(),
+            "pid": crate::flatpak::own_pid(),
             "profileDir": crate::account::active_profile_dir(),
         })),
         "status" => Ok(status(app, &service)),
@@ -275,7 +275,7 @@ fn status(app: &tauri::AppHandle, service: &Shared) -> Value {
         .is_some_and(|engine| crate::extensions::for_language(engine, language) != engine);
     let mut status = json!({
         "running": true,
-        "pid": std::process::id(),
+        "pid": crate::flatpak::own_pid(),
         "version": app.package_info().version.to_string(),
         "source": without_icon(&snapshot["source"]),
         "cropEnabled": snapshot["cropEnabled"],

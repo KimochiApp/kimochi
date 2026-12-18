@@ -69,6 +69,15 @@ test('the hooked text says what the hook is doing, as the sidebar does', () => {
     threads: [{ key: 'a', name: 'N', preview: ' 吾輩は\n猫 ', selected: true }]
   })
   assert.deepEqual([chosen.text, chosen.ja, chosen.how], ['吾輩は 猫', true, 'Remembered for this game'])
+  // A window that could not be read is not one where nothing matched.
+  const threads = [{ key: 'a', preview: 'x', selected: false }]
+  assert.deepEqual(
+    [
+      hookSummary({ phase: 'hooked', pickNote: 'no match', threads }).how,
+      hookSummary({ phase: 'hooked', pickNote: 'no OCR', pickUnread: true, threads }).how
+    ],
+    ['Nothing matches the screen yet', "Can't read the screen"]
+  )
 })
 
 test('the list of threads marks automatic, or the thread chosen by hand', () => {

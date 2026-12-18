@@ -826,6 +826,9 @@ fn apply(
             }
             window.show().map_err(native_err)?;
             window.set_focus().map_err(native_err)?;
+            // KDE Wayland: `set_focus` asks without an activation token, and KWin refuses it.
+            #[cfg(target_os = "linux")]
+            platform::kwin::activate_own(window.title().unwrap_or_default());
         }
         // Passive updates must never steal focus from the source application.
         "show_inactive" => window.show().map_err(native_err)?,

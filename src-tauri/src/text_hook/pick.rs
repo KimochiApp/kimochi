@@ -106,19 +106,51 @@ pub fn letter_scale(language: &Language) -> usize {
     }
 }
 
-/// Full-width ASCII and the ideographic space folded to plain ASCII; half-width katakana are
-/// left alone (they are rare in games and OCR reads them as they are drawn).
+/// Full-width ASCII and the ideographic space folded to plain ASCII, and half-width katakana to
+/// full-width, as NFKC does: a hook and the OCR need not agree on which width the game drew
+/// (`７Ｆ` hooked, `7F` read).
 fn fold_width(c: char) -> char {
     match c {
         '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFF01 + 0x21).unwrap_or(c),
         '\u{3000}' => ' ',
+        '\u{FF66}'..='\u{FF9D}' => HALF_KANA.chars().nth((c as u32 - 0xFF66) as usize).unwrap_or(c),
         _ => c,
+    }
+}
+
+/// Full-width katakana for the half-width ones from `ｦ` (U+FF66) to `ﾝ` (U+FF9D), in order.
+const HALF_KANA: &str =
+    "ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン";
+
+/// `kana` with a half-width voiced (`ﾞ`) or semi-voiced (`ﾟ`) mark after it, as one character:
+/// `ｶﾞ` is `ガ`.
+fn voiced(kana: char, mark: char) -> Option<char> {
+    let voices = "カキクケコサシスセソタチツテトハヒフヘホ";
+    match mark {
+        '\u{FF9E}' if kana == 'ウ' => Some('ヴ'),
+        '\u{FF9E}' if voices.contains(kana) => char::from_u32(kana as u32 + 1),
+        '\u{FF9F}' if "ハヒフヘホ".contains(kana) => char::from_u32(kana as u32 + 2),
+        _ => None,
     }
 }
 
 /// The form both sides are compared in.
 pub fn normalize(text: &str) -> String {
-    text.chars().map(fold_width).filter(|c| !ignorable(*c)).flat_map(char::to_lowercase).collect()
+    let mut folded = String::with_capacity(text.len());
+    for c in text.chars().map(fold_width) {
+        match folded.chars().last().and_then(|last| voiced(last, c)) {
+            Some(joined) => {
+                folded.pop();
+                folded.push(joined);
+            }
+            None => folded.push(c),
+        }
+    }
+    folded
+        .chars()
+        .filter(|c| !ignorable(*c) && !matches!(c, '\u{FF9E}' | '\u{FF9F}'))
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Share of a text's characters that are letters of the language's scripts (kana and kanji for
@@ -1471,6 +1503,28 @@ mod tests {
     fn normalising_folds_width_and_drops_punctuation_and_space() {
         assert_eq!(normalize("「ＡＢＣ　今日は、猫！」"), "abc今日は猫");
         assert_eq!(normalize("ラーメン…"), "ラーメン");
+        // Either width, on either side: what a hook sends and what OCR reads compare alike.
+        assert_eq!(normalize("『ここに・・・ ７Ｆに来たのよ』"), normalize("「ここに…7Fに来たのよ」"));
+        assert_eq!(normalize("ｶﾞｯｺｳﾍﾟﾝｳﾞｧ"), "ガッコウペンヴァ");
+        assert_eq!(normalize("ﾞｱﾟ"), "ア");
+    }
+
+    #[test]
+    fn a_thread_in_the_other_width_still_matches_the_screen() {
+        let lines = [line("『ここに…7Fに来たのよ』", 50.0, 536.0, 448.0, 28.0), line("ﾐｻｷ", 50.0, 446.0, 72.0, 24.0)];
+        let candidates = [Candidate {
+            key: "line",
+            hookcode: "HS-8@0:gdi32.dll:TextOutA",
+            name: "TextOutA",
+            text: "『ここに・・・ ７Ｆに来たのよ』",
+            recent: 1,
+            count: 3,
+            noise: 0.0,
+        }];
+        let scored = score(&candidates, &blocks(&lines), ja());
+        let chosen = chosen(&scored, 6.0, ja()).expect("the line is on screen");
+        assert_eq!((chosen.key.as_str(), chosen.in_largest), ("line", true));
+        assert_eq!(normalize("ミサキ"), normalize("ﾐｻｷ"));
     }
 
     #[test]

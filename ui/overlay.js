@@ -428,6 +428,8 @@ const bracketed = (first, last) => /[「『（【〈《“‘]/u.test(first ?? '
 const hook = {
   /** The newest hooked line. */
   line: null,
+  /** The line the hook sent before this page loaded, and its game's window (`replayHookLine`). */
+  replay: null,
   /** The session's game and window (`texthook-status`), while hooked. */
   exe: null,
   sourceId: null,
@@ -2624,6 +2626,7 @@ function onHookCardTextSize(step, box) {
 
 /** A new hooked line: shown at once, aligned with what OCR last read if the line is there. */
 function onHookLine(payload) {
+  hook.replay = null
   if (!gameHookMode() || typeof payload?.text !== 'string') return
   showReliableLine(payload)
 }
@@ -2657,7 +2660,20 @@ function syncReliableChannel() {
   }
   void followSource(followedSource())
   syncAutoScanner()
+  replayHookLine()
   syncHookCard()
+}
+
+/**
+ * The line the hook last sent before this page loaded (`texthook_status`'s `line`), shown once
+ * the page follows that game: a reload (another dictionary engine) keeps the card up rather than
+ * leaving it empty until the game's next line.
+ */
+function replayHookLine() {
+  const replay = hook.replay
+  if (!replay || reliableChannel !== `hook:${replay.sourceId}`) return
+  hook.replay = null
+  if (!hook.line) showReliableLine(replay.line)
 }
 
 function showReliableLine(payload) {
@@ -6547,7 +6563,13 @@ startupListeners.push(
   native.listen('browser-scan', ({ payload }) => void onBrowserScan(payload)),
   native.listen('texthook-status', ({ payload }) => onHookStatus(payload))
 )
-void native.optional('texthook_status').then((status) => status && onHookStatus(status))
+void native.optional('texthook_status').then((status) => {
+  if (!status) return
+  if (typeof status.line?.text === 'string' && status.sourceId)
+    hook.replay = { sourceId: status.sourceId, line: status.line }
+  onHookStatus(status)
+  replayHookLine()
+})
 
 // The raw name, ours included: "Kimochi is frontmost" and "no signal yet" are
 // different states, and only the tracker may collapse them.

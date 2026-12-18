@@ -691,6 +691,36 @@ pub fn activate(source: &str) -> Result<(), String> {
     }
 }
 
+/// Brings one of Kimochi's own windows forward, by its title, once KWin lists it. On Wayland an app
+/// cannot take focus by itself: GTK's request carries no activation token when Kimochi is asked from
+/// the tray or the command line, and KWin only marks the taskbar entry. The bridge's script is
+/// KWin's own and activates it. Returns at once; does nothing off KDE Wayland or without the
+/// bridge.
+pub fn activate_own(title: String) {
+    if !eligible() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let own = crate::flatpak::own_pid();
+        // A window just shown is listed once KWin has mapped it (the script pushes then).
+        for _ in 0..12 {
+            if let Some(id) = snapshot().and_then(|s| own_window_id(&s, own, &title)) {
+                let done = ask("activate", json!({"id": id})) == Some(Value::Bool(true));
+                if !done {
+                    eprintln!("KWin: could not bring Kimochi's {title:?} window forward");
+                }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+}
+
+/// KWin's id for Kimochi's ordinary window titled `title`, where it is shown.
+fn own_window_id(snapshot: &Snapshot, own: u32, title: &str) -> Option<String> {
+    snapshot.windows.iter().find(|w| w.pid == own && w.normal && !w.hidden && w.title == title).map(|w| w.id.clone())
+}
+
 pub fn status(source: &str) -> Value {
     let snapshot = snapshot();
     let binding = BINDING.lock().ok().and_then(|b| b.clone());
@@ -793,6 +823,17 @@ mod tests {
         assert_eq!(unique_match(&s, 1440, 864).unwrap().id, "{a}");
         s.windows[0].hidden = true;
         assert!(unique_match(&s, 1440, 864).is_none());
+    }
+    #[test]
+    fn kimochis_own_window_is_found_by_pid_and_title() {
+        let mut s = sample();
+        s.windows[0].pid = 7;
+        s.windows[0].title = "Kimochi".into();
+        assert_eq!(own_window_id(&s, 7, "Kimochi").as_deref(), Some("{a}"));
+        assert_eq!(own_window_id(&s, 7, "Settings"), None);
+        assert_eq!(own_window_id(&s, 8, "Kimochi"), None, "another app's window of that title");
+        s.windows[0].hidden = true;
+        assert_eq!(own_window_id(&s, 7, "Kimochi"), None);
     }
     #[test]
     fn own_and_special_windows_never_match() {

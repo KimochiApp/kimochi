@@ -71,7 +71,7 @@ function howChosen(status) {
   if (status.selectedBy === 'saved') return 'Remembered for this game'
   if (status.selectedBy === 'auto') return 'Matched to the screen'
   if (status.selectedBy === 'manual') return 'Chosen by you'
-  if (status.pickNote) return 'Nothing matches the screen yet'
+  if (status.pickNote) return status.pickUnread ? "Can't read the screen" : 'Nothing matches the screen yet'
   return undefined
 }
 

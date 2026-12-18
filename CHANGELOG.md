@@ -8,6 +8,12 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 🪝 **Text Hooker:** choosing the hook automatically works without a downloaded OCR model when your OCR engine is Google Lens (as it is on a fresh install), and picks the game's text from the first line it reads. Before, it said "Nothing matches the screen yet" and never chose. Where no engine can read the window, it now says so and points you to Settings → OCR.
+- 🪝 **Text Hooker:** a line in full-width letters or half-width katakana matches the same line drawn the other way (７Ｆ and 7F), so the hook is still chosen automatically.
+- 📖 **Yomitan API:** holding **Shift** over the Text Hooker's card opens the pop-up, as it does over the game's text.
+- 🪝 **Text Hooker:** switching dictionary keeps the card showing the current line, instead of hiding it until the game's next line.
+- 🐧 **KDE Plasma (Wayland):** **Open Kimochi** in the tray, and `kimochi open`, bring the window to the front. Before, KDE only highlighted Kimochi in the taskbar.
+- 📦 **Flatpak:** `kimochi status` shows Kimochi's process id as the rest of the system knows it, not its id inside the sandbox.
 - 📦 **Flatpak on KDE Plasma:** Kimochi lists your windows and captures the game you choose without the screen-sharing dialog, and the overlay follows that window, as in the AppImage. Before, KDE refused this to the Flatpak, so you had to pick in the system's dialog every time.
 - 📦 **Flatpak:** text hooking now works as it does in the AppImage. Kimochi reaches the game's process from outside the sandbox, including Wine desktops and Windows games under Box64 or FEX.
 - 🔊 **Flatpak:** the game's own voice clips (the ✨ in the Log) are used again. Every hooked clip failed to open from the Flatpak, so lines fell back to the recording.

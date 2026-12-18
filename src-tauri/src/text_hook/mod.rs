@@ -203,6 +203,12 @@ struct Session {
     missed_at: Option<Instant>,
     missed_for: Option<String>,
     pick_note: Option<String>,
+    /// The last line sent (`texthook-line`'s payload): a window that loads afterwards (the overlay,
+    /// reloaded for another dictionary) shows it rather than nothing until the game's next line.
+    shown_line: Option<Value>,
+    /// The note is that the window could not be read (no OCR engine to read it with), not that
+    /// nothing on it matched.
+    pick_unread: bool,
     /// Why an earlier engine was given up for the one in use.
     fallback: Option<String>,
     pick_pending: bool,
@@ -326,6 +332,7 @@ impl Hook {
             session.last_key = None;
             session.last_line = None;
             session.last_id = None;
+            session.shown_line = None;
             return;
         }
         let config = self.config(session);
@@ -411,10 +418,9 @@ impl Hook {
         session.last_id = Some(id.clone());
         // The whole text box this line was added to, cleaned as the line is, for the card.
         let screen = session.screen.as_deref().and_then(|s| config.clean(s));
-        let _ = self.app.emit(
-            "texthook-line",
-            json!({ "text": text, "key": key, "at": at, "id": id, "replaces": replaces, "screen": screen }),
-        );
+        let payload = json!({ "text": text, "key": key, "at": at, "id": id, "replaces": replaces, "screen": screen });
+        let _ = self.app.emit("texthook-line", &payload);
+        session.shown_line = Some(payload);
     }
 }
 
@@ -443,6 +449,8 @@ fn status_of(session: &Session) -> Value {
         "selected": session.selected,
         "selectedBy": session.selected_by,
         "pickNote": session.pick_note,
+        "pickUnread": session.pick_unread,
+        "line": session.shown_line,
         "fallback": session.fallback,
         "hookFailures": session.hook_failures,
         "unityText": !session.unity.is_empty(),
@@ -1277,11 +1285,15 @@ fn pick_loop(hook: &'static Hook, generation: u64) {
                     }
                 }
                 _ => {
+                    session.pick_unread = false;
                     session.pick_note =
                         Some("No hooked text matches the screen yet. Advance the game, or choose a thread.".into())
                 }
             },
-            Err(e) => session.pick_note = Some(format!("Could not read the window to choose a thread: {e}")),
+            Err(e) => {
+                session.pick_unread = true;
+                session.pick_note = Some(format!("Could not read the window to choose a thread: {e}"))
+            }
         }
         hook.publish(&session);
     }
@@ -1554,13 +1566,45 @@ fn read_lines(hook: &Hook, source_id: &str, engine: Option<&str>) -> Result<Vec<
             Err(e) => return Err(e.message),
         }
     }
-    let read = read.ok_or("no local OCR engine is ready on this computer")?;
-    let lines: Vec<OcrLine> = read
-        .lines
+    if let Some(read) = read {
+        return Ok(read
+            .lines
+            .iter()
+            .map(|l| OcrLine { text: l.text.clone(), x: l.x, y: l.y, width: l.width, height: l.height })
+            .collect());
+    }
+    drop(observer);
+    // No engine on this computer can read the window, as on a fresh install (no model downloaded):
+    // Google Lens, where the reader's own scans already go to it, rather than never choosing.
+    if service.settings.get_or::<String>("ocrMode", String::new()) == "googlelens" {
+        let image = crate::state::Image::captured(frame, json!({}));
+        return crate::google_lens::recognize_image(&image, language).map(|read| lens_lines(&read));
+    }
+    Err(NO_LOCAL_OCR.into())
+}
+
+/// Why the window could not be read to choose a thread, and what to do about it.
+const NO_LOCAL_OCR: &str = "no OCR engine on this computer can read the window. Download one in Settings → OCR \
+     (MeikiOCR reads games well), or choose the thread yourself";
+
+/// The lines of a Google Lens reading (`google_lens::value_from_response`), as boxes in frame pixels.
+fn lens_lines(read: &Value) -> Vec<OcrLine> {
+    let annotations = read["textAnnotations"].as_array().map_or(&[][..], Vec::as_slice);
+    annotations
         .iter()
-        .map(|l| OcrLine { text: l.text.clone(), x: l.x, y: l.y, width: l.width, height: l.height })
-        .collect();
-    Ok(lines)
+        .filter(|a| a["granularity"] == "line")
+        .filter_map(|a| {
+            let text = a["description"].as_str()?.to_string();
+            let points: Vec<(f64, f64)> = a["boundingPoly"]["vertices"]
+                .as_array()?
+                .iter()
+                .filter_map(|v| Some((v["x"].as_f64()?, v["y"].as_f64()?)))
+                .collect();
+            let (x0, y0) = points.iter().fold((f64::MAX, f64::MAX), |(x, y), p| (x.min(p.0), y.min(p.1)));
+            let (x1, y1) = points.iter().fold((f64::MIN, f64::MIN), |(x, y), p| (x.max(p.0), y.max(p.1)));
+            (!points.is_empty()).then(|| OcrLine { text, x: x0, y: y0, width: x1 - x0, height: y1 - y0 })
+        })
+        .collect()
 }
 
 /// Moves to the next engine after `failed` could not be installed, started or attached.
@@ -2057,6 +2101,7 @@ pub fn texthook_select(key: Option<String>) -> Result<Value, String> {
             session.selected = None;
             session.selected_by = None;
             session.last_line = None;
+            session.shown_line = None;
             if let Some(exe) = &exe {
                 remember(hook, exe, None);
             }
