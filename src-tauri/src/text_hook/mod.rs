@@ -19,7 +19,10 @@
 //!
 //! A game the Agent collection has a script for (`agent/`) is hooked by that script first: it
 //! knows where the game's text is, emulated games' included. If it cannot hook the game, LunaHook
-//! and Textractor follow as for any other game. The reader can choose LunaHook for a game instead
+//! and Textractor follow as for any other game.
+//!
+//! A game shown through another app's window (gamescope, ShaderGlass) is hooked at its own process,
+//! found under gamescope or linked by the reader to that app (`through.rs`). The reader can choose LunaHook for a game instead
 //! (`textHookerGames.<exe>.engine`), and switch between the two while it is hooked.
 pub mod agent;
 pub mod clean;
@@ -32,6 +35,7 @@ pub mod process;
 mod renpy;
 mod rpgmaker;
 pub mod store;
+mod through;
 mod translations;
 mod unity;
 pub mod wine;
@@ -1728,10 +1732,33 @@ fn window_pid(source_id: &str) -> Option<u32> {
     None
 }
 
+/// The reader's records of each game (`textHookerGames`, ui/hook-games.ts).
+fn hook_games() -> Value {
+    hook()
+        .and_then(|hook| hook.app.try_state::<Shared>())
+        .and_then(|service| service.settings.get_path(&["textHookerGames"]).ok().flatten())
+        .unwrap_or(Value::Null)
+}
+
+/// The process to hook for window source `source_id`: the window's own, or the game it shows when
+/// that is another (`through.rs`), with how that was found.
+fn hook_pid(source_id: &str, games: &Value) -> Option<(u32, Option<through::Via>)> {
+    let pid = window_pid(source_id)?;
+    // Off Linux only a link can lead elsewhere (gamescope is Linux's): with none, the program is
+    // not looked up at all.
+    let linked = games.as_object().is_some_and(|g| g.values().any(|game| game["hookWindow"].is_string()));
+    if !linked && !cfg!(target_os = "linux") {
+        return Some((pid, None));
+    }
+    let app = process::program(pid);
+    Some(through::resolve(pid, app.as_deref(), games, process::running, |p| process::target(p).is_ok()))
+}
+
 /// Which of these window sources can be hooked, and why not when one cannot.
 #[tauri::command]
 pub async fn texthook_targets(source_ids: Vec<String>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let games = hook_games();
         let mut out = serde_json::Map::new();
         // Window titles, for matching games to Agent scripts: the source list, read once.
         let titles: BTreeMap<String, String> = crate::sources::catalog()
@@ -1742,8 +1769,9 @@ pub async fn texthook_targets(source_ids: Vec<String>) -> Result<Value, String> 
             })
             .unwrap_or_default();
         for id in source_ids {
-            let pid = window_pid(&id);
-            let value = match pid.map(process::target) {
+            let found = hook_pid(&id, &games);
+            let via = found.as_ref().and_then(|(_, via)| via.clone());
+            let value = match found.map(|(pid, _)| process::target(pid)) {
                 Some(Ok(target)) => {
                     let script = agent_script(&target, titles.get(&id).map(String::as_str));
                     let emulator = agent::index::emulator_platform(&target.exe).is_some();
@@ -1772,6 +1800,9 @@ pub async fn texthook_targets(source_ids: Vec<String>) -> Result<Value, String> 
                         continue;
                     }
                     let mut value = json!({ "hookable": true, "bits": target.bits, "exe": target.exe });
+                    if let Some(via) = &via {
+                        value["via"] = json!({ "app": via.app, "auto": via.auto });
+                    }
                     if emulator {
                         value["emulator"] = json!(true);
                     }
@@ -1787,6 +1818,38 @@ pub async fn texthook_targets(source_ids: Vec<String>) -> Result<Value, String> 
             out.insert(id, value);
         }
         Value::Object(out)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// The processes that can be hooked, for the reader to choose the one a window shows when that is
+/// not the window's own (Settings → Text Hooker → a game → Advanced): each program once, by name.
+/// With `source_id`, the program of that window too, which the chosen game is linked to.
+#[tauri::command]
+pub async fn texthook_processes(source_id: Option<String>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let window_pid = source_id.as_deref().and_then(window_pid);
+        let window = window_pid.and_then(process::program);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut processes: Vec<Value> = process::running()
+            .into_iter()
+            .filter(|r| Some(r.pid) != window_pid)
+            .filter_map(|r| {
+                let target = process::target(r.pid).ok()?;
+                seen.insert(game_key(&target.exe)).then(|| {
+                    json!({
+                        "pid": r.pid,
+                        "name": r.name,
+                        "exe": target.exe,
+                        "bits": target.bits,
+                        "wine": target.wine.is_some(),
+                    })
+                })
+            })
+            .collect();
+        processes.sort_by_cached_key(|p| p["name"].as_str().unwrap_or_default().to_lowercase());
+        json!({ "window": window, "processes": processes })
     })
     .await
     .map_err(|e| e.to_string())
@@ -1853,7 +1916,19 @@ pub async fn texthook_start(
     if !cfg!(any(windows, target_os = "linux", target_os = "macos")) {
         return Err("Text Hooker works on Windows, macOS and Linux.".into());
     }
-    let pid = window_pid(&source_id).ok_or("Choose an app window to hook.")?;
+    let (pid, via) = {
+        let source_id = source_id.clone();
+        tauri::async_runtime::spawn_blocking(move || hook_pid(&source_id, &hook_games()))
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("Choose an app window to hook.")?
+    };
+    if let Some(via) = &via {
+        crate::debug_report::trace(
+            &hook.app,
+            json!({ "check": "texthook-through", "source": source_id, "app": via.app, "auto": via.auto, "pid": pid }),
+        );
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let helper = hookd_path(&hook.app);
     let found = tauri::async_runtime::spawn_blocking(move || {

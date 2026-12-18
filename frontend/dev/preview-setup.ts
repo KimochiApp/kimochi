@@ -262,14 +262,29 @@ const EGG_SOURCE: DemoSource = {
   on_screen: true,
   bounds: { x: 300, y: 200, width: 640, height: 400 }
 }
-const ALL_SOURCES: DemoSource[] = EMBED ? [...SOURCES, EGG_SOURCE] : SOURCES
+/**
+ * `?gamescope=1`: a game upscaled by gamescope (#459), whose window belongs to gamescope and not to
+ * the game: it cannot be hooked itself, until the game is linked to it (Hook another process).
+ */
+const GAMESCOPE_SOURCE: DemoSource = {
+  id: 'window:109',
+  kind: 'window',
+  name: 'gamescope',
+  app: 'gamescope',
+  hue: 210,
+  on_screen: true,
+  bounds: { x: 160, y: 90, width: 1280, height: 720 }
+}
+const BASE_SOURCES: DemoSource[] = params.get('gamescope') ? [...SOURCES, GAMESCOPE_SOURCE] : SOURCES
+const ALL_SOURCES: DemoSource[] = EMBED ? [...BASE_SOURCES, EGG_SOURCE] : BASE_SOURCES
 let openWindows: string[] | null = null
 function catalog(): DemoSource[] {
-  if (!EMBED) return SOURCES
+  if (!EMBED) return BASE_SOURCES
   return ALL_SOURCES.filter((s) => s.kind === 'display' || (openWindows ?? ['window:101']).includes(s.id))
 }
 
-const CURRENT_SOURCE = SOURCES.find((s) => s.id === params.get('source')) ?? SOURCES.find((s) => s.id === 'window:101')!
+const CURRENT_SOURCE =
+  BASE_SOURCES.find((s) => s.id === params.get('source')) ?? SOURCES.find((s) => s.id === 'window:101')!
 
 /** `?capture=<source id>`: a fake last capture of that source; otherwise none yet. */
 function demoCapture(): unknown {
@@ -1336,6 +1351,20 @@ const HANDLERS: Record<string, Handler> = {
     Object.fromEntries(
       ((a?.sourceIds as string[] | undefined) ?? []).map((id) => {
         const source = ALL_SOURCES.find((s) => s.id === id)
+        if (source && id === GAMESCOPE_SOURCE.id) {
+          // The game linked to gamescope (text_hook/through.rs), when one is: hooked through it.
+          const games = (settings.textHookerGames as HookGames | undefined) ?? {}
+          const linked = Object.values(games).find((g) => g.hookWindow?.toLowerCase() === 'gamescope')
+          return [
+            id,
+            linked?.exe
+              ? { hookable: true, bits: 64, exe: linked.exe, via: { app: 'gamescope', auto: false } }
+              : {
+                  hookable: false,
+                  reason: 'Text hooking works with Windows games in Wine or Proton; this is a Linux app.'
+                }
+          ]
+        }
         return [
           id,
           !source || source.kind === 'display' || id === UNHOOKABLE
@@ -1344,6 +1373,25 @@ const HANDLERS: Record<string, Handler> = {
         ]
       })
     ),
+  // Hook another process: the games running, and the chosen window's program.
+  texthook_processes: (a) => {
+    const source = ALL_SOURCES.find((s) => s.id === a?.sourceId)
+    return {
+      window: source ? (source.id === GAMESCOPE_SOURCE.id ? 'gamescope' : `${source.app ?? source.name}.exe`) : null,
+      processes: [
+        { pid: 4120, name: 'Game.exe', exe: PRESET_EXE, bits: 32, wine: false },
+        { pid: 5230, name: 'lanterns.exe', exe: 'C:/Games/Paper Lanterns/lanterns.exe', bits: 32, wine: false },
+        {
+          pid: 6011,
+          name: 'NightHarbor.exe',
+          exe: '/home/reader/.local/share/Steam/steamapps/common/Night Harbor/NightHarbor.exe',
+          bits: 64,
+          wine: true
+        },
+        { pid: 7302, name: 'ShaderGlass.exe', exe: 'C:/Tools/ShaderGlass/ShaderGlass.exe', bits: 64, wine: false }
+      ]
+    }
+  },
   texthook_status: () => HOOK_STATUS,
   texthook_custom_scripts: () => CUSTOM_SCRIPTS,
   texthook_game: () => ({ thread: 'HS-4@1A2B3:Game.exe' }),

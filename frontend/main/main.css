@@ -2204,3 +2204,20 @@ html[data-mini] .main-help {
 .src-pop-foot-btn {
   width: 100%;
 }
+
+/* Under the Text select of a window that cannot be hooked: the way to the game's own process, for a
+   game shown through another app's window (gamescope, ShaderGlass; HookProcessDialog.tsx). Quiet:
+   most windows that cannot be hooked are not games. And, hooked that way, which game it is. */
+.src-hook-other {
+  justify-content: flex-start;
+  align-self: flex-start;
+  color: var(--k-text-3);
+}
+.src-hook-via {
+  margin: 0;
+  overflow: hidden;
+  color: var(--k-text-3);
+  font-size: var(--k-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

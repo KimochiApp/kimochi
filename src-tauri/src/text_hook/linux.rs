@@ -1,5 +1,9 @@
 //! Native Linux emulators use Agent; Windows games keep their own Wine prefix.
-use super::{agent::index, process::Target, wine};
+use super::{
+    agent::index,
+    process::{program_name, Running, Target},
+    wine,
+};
 use std::io::Read;
 
 fn x64_elf(bytes: &[u8]) -> bool {
@@ -29,9 +33,53 @@ pub fn target(pid: u32) -> Result<Target, String> {
     Ok(Target { pid, exe, bits: 64, arm64: false, wine: None })
 }
 
+/// The parent's id in a `/proc/<pid>/stat`: the field after the state, after the name in
+/// parentheses (which may hold spaces and parentheses of its own).
+fn parent_in_stat(stat: &str) -> Option<u32> {
+    stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// The program process `pid` runs: a Windows program under Wine (or an x86 emulator) by the name
+/// on its command line (`Game.exe`), anything else by its executable's file name.
+pub fn program(pid: u32) -> Option<String> {
+    let exe = crate::flatpak::procfs::read_link(pid, "exe").ok()?;
+    if wine::is_wine_loader(&exe) || wine::is_x86_emulator(&exe) {
+        let cmdline = crate::flatpak::procfs::read(pid, "cmdline").unwrap_or_default();
+        let first = String::from_utf8_lossy(cmdline.split(|b| *b == 0).next().unwrap_or_default()).trim().to_string();
+        if program_name(&first).ends_with(".exe") {
+            return first.rsplit(['\\', '/']).next().map(str::to_string);
+        }
+    }
+    Some(exe.file_name()?.to_string_lossy().into_owned())
+}
+
+/// Every process Kimochi may look into (the reader's own), as the host sees them.
+pub fn running() -> Vec<Running> {
+    let proc = crate::flatpak::procfs::dir();
+    let Ok(entries) = std::fs::read_dir(&proc) else { return Vec::new() };
+    let mut out: Vec<Running> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+            let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+            Some(Running { pid, ppid: parent_in_stat(&stat)?, name: program(pid)? })
+        })
+        .collect();
+    out.sort_by_key(|r| r.pid);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_parent_is_read_past_a_name_with_spaces_and_parentheses() {
+        assert_eq!(parent_in_stat("4242 (Game (1).exe) S 4100 4242 4100 0 -1"), Some(4100));
+        assert_eq!(parent_in_stat("1 (systemd) S 0 1 1 0 -1"), Some(0));
+        assert_eq!(parent_in_stat("garbage"), None);
+    }
+
     #[test]
     fn native_injector_requires_a_little_endian_x64_elf() {
         let mut header = [0; 64];

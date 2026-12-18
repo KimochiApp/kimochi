@@ -3,6 +3,10 @@ import assert from 'node:assert/strict'
 import { load } from './load.mjs'
 const {
   exeFolder,
+  gamesShownThrough,
+  programName,
+  withHookWindow,
+  withoutHookWindow,
   hookCardShow,
   hookGameName,
   hookSettings,
@@ -105,4 +109,33 @@ test('the Line delay is 100 ms unless the reader chose one, for every game or fo
   // A game's own value is kept, whatever the default.
   assert.equal(hookSettings(null, { flushMs: 800 }).flushMs, 800)
   assert.equal(hookSettings({ flushMs: 50 }, { flushMs: 300 }).flushMs, 300)
+})
+
+test('a game shown through another app’s window is linked to that app by program name', () => {
+  assert.equal(programName('C:\\Games\\VN\\Game.EXE'), 'game.exe')
+  assert.equal(programName('/usr/bin/gamescope'), 'gamescope')
+  const games = {
+    'c:\\games\\a\\game.exe': { exe: 'C:\\Games\\A\\Game.exe', hookWindow: 'ShaderGlass.exe', hookedAt: 5 },
+    '/home/me/b/other.exe': { exe: '/home/me/B/Other.exe', hookWindow: 'shaderglass.exe', addedAt: 9 },
+    'c:\\tools\\shaderglass.exe': { exe: 'C:\\Tools\\ShaderGlass.exe', hookWindow: 'ShaderGlass.exe' },
+    'c:\\games\\c\\plain.exe': { exe: 'C:\\Games\\C\\Plain.exe' }
+  }
+  assert.deepEqual(
+    gamesShownThrough(games, 'C:\\Tools\\ShaderGlass.exe').map(([key]) => key),
+    ['/home/me/b/other.exe', 'c:\\games\\a\\game.exe'],
+    'the most recent first; the app itself is not its own game'
+  )
+  assert.deepEqual(gamesShownThrough(games, 'gamescope'), [])
+})
+
+test('linking a game to an app adds it if new, turns Text hooking on, and can be undone', () => {
+  const linked = withHookWindow({}, 'Z:\\Games\\Game.exe', 'gamescope', 42)
+  assert.deepEqual(linked, { exe: 'Z:\\Games\\Game.exe', addedAt: 42, textHook: true, hookWindow: 'gamescope' })
+  const known = { exe: 'C:\\G\\Game.exe', addedAt: 1, textHook: false, flushMs: 300 }
+  assert.deepEqual(withHookWindow(known, 'C:\\G\\Game.exe', 'ShaderGlass.exe', 42), {
+    ...known,
+    textHook: true,
+    hookWindow: 'ShaderGlass.exe'
+  })
+  assert.deepEqual(withoutHookWindow({ ...known, hookWindow: 'gamescope' }), known, 'Text hooking stays as it was')
 })

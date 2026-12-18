@@ -3852,6 +3852,7 @@ fn main() {
         text_hook::texthook_select,
         text_hook::texthook_insert,
         text_hook::texthook_game_icon,
+        text_hook::texthook_processes,
         text_hook::texthook_game,
         text_hook::texthook_forget,
         extension_store::extension_download_start,

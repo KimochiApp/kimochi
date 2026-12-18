@@ -87,6 +87,7 @@ import {
 } from '@kit'
 import { SourceGrid, SystemPickerButton, type CatalogSource } from './SourceGrid'
 import { HookControls } from './HookControls'
+import { HookProcessDialog } from './HookProcessDialog'
 import {
   texthookStart,
   texthookStatus,
@@ -96,6 +97,7 @@ import {
   type HookTarget
 } from '../bridge/textHook'
 import {
+  exeTitle,
   gameKey,
   hookSettings,
   openTextHookerSettings,
@@ -643,7 +645,9 @@ function useHookTarget(
   sourceId: string | null,
   sourceName: string | null,
   agentScriptsOn: boolean,
-  languageCode: string
+  languageCode: string,
+  /** Changes when a game is linked to a window's program (`hookWindow`): asked again then. */
+  links: string
 ): HookTarget | null {
   const [found, setFound] = useState<{ id: string; target: HookTarget } | null>(null)
   useEffect(() => {
@@ -671,7 +675,7 @@ function useHookTarget(
       live = false
       clearTimeout(timer)
     }
-  }, [sourceId, sourceName, agentScriptsOn, languageCode])
+  }, [sourceId, sourceName, agentScriptsOn, languageCode, links])
   return found && found.id === sourceId ? found.target : null
 }
 
@@ -1159,13 +1163,23 @@ export function SourcePanel({
   }
   const [agentScriptsOn] = useSetting<boolean>('textHookerAgentScripts', true)
   const [customScriptsOn] = useSetting<boolean>('textHookerCustomScripts', false)
-  // The chosen window's game, when it can be hooked: Hook is offered for it.
+  // The chosen window's game, when it can be hooked: Hook is offered for it. A game linked to
+  // another app's window (`hookWindow`) changes which game that is, so the links are asked about too.
+  const linkedGames = useHookGames()
+  const hookLinks = Object.values(linkedGames)
+    .map((game) => game.hookWindow)
+    .filter(Boolean)
+    .join('|')
   const hookTarget = useHookTarget(
     hookAvailable && source?.type === 'window' ? source.sourceId : null,
     source?.type === 'window' ? (source.name ?? null) : null,
     agentScriptsOn !== false || customScriptsOn === true,
-    language.code
+    language.code,
+    hookLinks
   )
+  // Hook another process: the game a window shows when it is not the window's own (gamescope,
+  // ShaderGlass), chosen from those running and linked to the window's program.
+  const [pickingProcess, setPickingProcess] = useState(false)
   // A Text Hooker source restored at launch (or changed from elsewhere) is hooked again: a window
   // shared through the portal once it is linked to its game's window (`useHookTarget`).
   const hookSourceId = input === 'hook' && source?.type === 'window' ? source.sourceId : null
@@ -1466,6 +1480,19 @@ export function SourcePanel({
             })}
           </SelectContent>
         </SelectRoot>
+        {mode !== 'hook' && hookAvailable && source.type === 'window' && hookTarget && !hookTarget.hookable && (
+          <Button variant="ghost" size="sm" className="src-hook-other" onClick={() => setPickingProcess(true)}>
+            <AppWindow /> Hook another process…
+          </Button>
+        )}
+        {mode === 'hook' && hookTarget?.via && (
+          <p
+            className="src-hook-via"
+            title={`Hooking ${hookTarget.exe ?? ''}, the game shown in ${hookTarget.via.app}’s window`}
+          >
+            {exeTitle(hookTarget.exe ?? '')}, through {exeTitle(hookTarget.via.app)}
+          </p>
+        )}
         {mode === 'hook' && (
           <HookControls
             // Until the session is on this game (it was just turned on), it is starting.
@@ -1477,6 +1504,19 @@ export function SourcePanel({
           />
         )}
         {(mode === 'clipboard' || mode === 'websocket') && <ExternalLineBox source={mode} />}
+        <HookProcessDialog
+          open={pickingProcess}
+          onOpenChange={setPickingProcess}
+          sourceId={source.sourceId}
+          onLinked={() => {
+            // Linked (Text hooking on for the game): the window is read by hooking from now on.
+            void (async () => {
+              if (text.key) await updateSourceProfile(text.key, { text: 'hook' }).catch(() => {})
+              choose('hook')
+              ensureHook(source.sourceId)
+            })()
+          }}
+        />
       </div>
     ) : null
 

@@ -55,7 +55,33 @@ export interface HookTarget {
   reason?: string
   /** The game's Agent script, when the collection has one (and Agent scripts are on). */
   agent?: AgentScript
+  /**
+   * The window shows a game running in another process, which is what is hooked (`exe` is the
+   * game's): `app` is the window's program, `auto` true when the game was found under gamescope
+   * rather than linked by the reader (`hookWindow`, text_hook/through.rs).
+   */
+  via?: { app: string; auto: boolean }
 }
+
+/** A running process that can be hooked, to choose the game another app's window shows. */
+export interface HookProcess {
+  pid: number
+  /** Its program's file name (`Game.exe`). */
+  name: string
+  exe: string
+  bits: number
+  /** A Windows game under Wine or Proton. */
+  wine: boolean
+}
+
+/**
+ * The processes that can be hooked, one per program; with `sourceId`, the program of that window
+ * (`window`), which the chosen game is linked to.
+ */
+export const texthookProcesses = (
+  sourceId?: string | null
+): Promise<{ window: string | null; processes: HookProcess[] }> =>
+  invoke<{ window: string | null; processes: HookProcess[] }>('texthook_processes', { sourceId: sourceId ?? null })
 
 /** The engines a session can be switched between: the game's Agent script, or LunaHook. */
 export type HookEngineChoice = 'agent' | 'luna'

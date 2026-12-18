@@ -101,6 +101,50 @@ fn relative_image(image: &str, cwd: Option<PathBuf>) -> Option<PathBuf> {
     Some(cwd?.join(image.replace('\\', "/")))
 }
 
+/// The program process `pid` runs: a Windows program under Wine by its image (`Game.exe`),
+/// anything else by its executable's file name.
+#[cfg(target_os = "macos")]
+pub fn program(pid: u32) -> Option<String> {
+    let exe = executable(pid)?;
+    if wine::is_wine_loader(&exe) {
+        if let Some(image) =
+            arguments(pid).and_then(|a| a.args.into_iter().take(2).find(|s| s.to_ascii_lowercase().ends_with(".exe")))
+        {
+            return image.rsplit(['\\', '/']).next().map(str::to_string);
+        }
+    }
+    Some(exe.file_name()?.to_string_lossy().into_owned())
+}
+
+/// Every process the kernel lists that Kimochi can name. Parents are not looked up on a Mac: only
+/// gamescope's games (Linux) are found by them.
+#[cfg(target_os = "macos")]
+pub fn running() -> Vec<super::process::Running> {
+    let mut pids: Vec<libc::c_int> = vec![0; 4096];
+    loop {
+        let bytes = (pids.len() * std::mem::size_of::<libc::c_int>()) as libc::c_int;
+        let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        if n < 0 {
+            return Vec::new();
+        }
+        if (n as usize) < pids.len() {
+            pids.truncate(n as usize);
+            break;
+        }
+        pids.resize(pids.len() * 2, 0);
+    }
+    let mut out: Vec<_> = pids
+        .into_iter()
+        .filter(|p| *p > 0)
+        .filter_map(|p| {
+            let pid = p as u32;
+            Some(super::process::Running { pid, ppid: 0, name: program(pid)? })
+        })
+        .collect();
+    out.sort_by_key(|r| r.pid);
+    out
+}
+
 /// Native apps are candidates for Agent only; the source list also requires a matching script.
 #[cfg(target_os = "macos")]
 pub fn target(pid: u32) -> Result<Target, String> {

@@ -105,6 +105,13 @@ export interface HookGame extends Partial<Omit<HookSettings, 'textSize'>> {
   /** H-codes inserted each time the game is hooked. */
   hookCodes?: string[]
   /**
+   * The program whose window shows this game, when that is another app's (gamescope, ShaderGlass):
+   * choosing a window of that program hooks this game's own process while it runs
+   * (text_hook/through.rs). Matched by file name (`programName`), never by path. Set under
+   * Advanced in Settings → Text Hooker, or with Hook another process on the source panel.
+   */
+  hookWindow?: string
+  /**
    * What hooks the game, when it has an Agent script (text_hook/agent): the script (`agent`, the
    * default) or LunaHook (`luna`). Chosen on its card.
    */
@@ -129,6 +136,41 @@ export interface HookGame extends Partial<Omit<HookSettings, 'textSize'>> {
 export type HookGames = Record<string, HookGame>
 
 export const gameKey = (exe: string): string => exe.toLowerCase()
+
+/** A program's file name, lowercased: how a game and the app showing it are matched (`hookWindow`). */
+export const programName = (path: string): string => (path.trim().split(/[\\/]/).pop() ?? '').toLowerCase()
+
+/** The games shown through windows of program `app` (`hookWindow`), by key, the most recent first. */
+export function gamesShownThrough(games: HookGames, app: string): [string, HookGame][] {
+  const name = programName(app)
+  return Object.entries(games)
+    .filter(
+      ([key, game]) => game.hookWindow && programName(game.hookWindow) === name && programName(game.exe ?? key) !== name
+    )
+    .sort(([, a], [, b]) => (b.hookedAt ?? b.addedAt ?? 0) - (a.hookedAt ?? a.addedAt ?? 0))
+}
+
+/**
+ * The game at `exe` linked to windows of program `app`: a game not known yet is added (named
+ * after its exe, as one first hooked is), and Text hooking comes on for it (linking it is asking
+ * for it to be hooked).
+ */
+export function withHookWindow(game: HookGame, exe: string, app: string, now: number): HookGame {
+  return {
+    ...game,
+    exe: game.exe ?? exe,
+    addedAt: game.addedAt ?? now,
+    textHook: true,
+    hookWindow: app
+  }
+}
+
+/** The game without its link to another app's window. */
+export function withoutHookWindow(game: HookGame): HookGame {
+  const next = { ...game }
+  delete next.hookWindow
+  return next
+}
 
 /** Whether Text hooking is on for a game: the reader's switch, else on for a game hooked before. */
 export const textHookOn = (game: HookGame | null | undefined): boolean => game?.textHook ?? Boolean(game?.hookedAt)

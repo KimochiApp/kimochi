@@ -7,8 +7,9 @@
  * text. A game's page has its icon and name (its Log session's name: renaming one renames the
  * other) and Delete at the top, the same settings with the ones it changed marked and a reset
  * beside each, and what only a game has: hook codes, find-and-replace rules, the thread remembered
- * for it and where the card was left. Deleting a game forgets all of that, and its session too
- * when asked.
+ * for it and where the card was left, and under Advanced, for a game shown through another app's
+ * window (gamescope, ShaderGlass), which process is hooked for that window. Deleting a game forgets
+ * all of that, and its session too when asked.
  *
  * Which is chosen is a setting (`textHookerSettingsGame`), so the sidebar's Manage can open the
  * hooked game's.
@@ -67,8 +68,11 @@ import {
   HOOK_DEFAULTS,
   HOOK_SETTING_KEYS,
   exeFolder,
+  exeTitle,
   gameKey,
+  gamesShownThrough,
   hookGameName,
+  programName,
   hookSettings,
   overrides,
   updateHookGame,
@@ -76,6 +80,7 @@ import {
   useHookDefaults,
   useHookGames,
   withSetting,
+  withoutHookWindow,
   withoutOverride,
   type HookCardShow,
   type HookGame,
@@ -84,6 +89,7 @@ import {
   type Repeats
 } from '../../main/hookGames'
 import { useCapabilities } from '../../bridge/capabilities'
+import { HookProcessDialog } from '../../main/HookProcessDialog'
 import { WithReaderSettings } from './ReaderSettingsProvider'
 import { HookCardPreview } from './HookCardPreview'
 import { HookCardLookRow } from './CardLook'
@@ -525,6 +531,77 @@ function Thread({ exe, hooked }: { exe: string; hooked: boolean }): ReactNode {
   )
 }
 
+/**
+ * Advanced: a game shown through another app's window (#459, text_hook/through.rs). A game linked
+ * to such an app shows which, and can be unlinked. Any other game's page can link games to it, for
+ * when its window shows a game that runs in a process of its own (it was hooked, and no text came):
+ * those games are listed, each with Remove.
+ */
+function ProcessLinks({
+  exe,
+  name,
+  game,
+  manifest
+}: {
+  exe: string
+  name: string
+  game: HookGame
+  manifest: SessionsManifest
+}): ReactNode {
+  const games = useHookGames()
+  const [picking, setPicking] = useState(false)
+  const app = exe.split(/[\\/]/).pop() ?? exe
+  const shown = gamesShownThrough(games, app)
+  const unlink = (other: string): void => void updateHookGame(other, withoutHookWindow)
+  if (game.hookWindow) {
+    // The app, by its name in this list when Kimochi hooked it before (ShaderGlass, hooked once).
+    const appKey = Object.keys(games).find(
+      (key) => programName(games[key].exe ?? key) === programName(game.hookWindow!)
+    )
+    const via = appKey ? gameName(appKey, games[appKey], manifest) : exeTitle(game.hookWindow)
+    return (
+      <SettingsSection title="Advanced">
+        <SettingsRow
+          label="Shown through another app"
+          description={`Hooked whenever ${via}’s window is chosen while this game is running, rather than ${via} itself.`}
+        >
+          <code className="th-code th-code-short" title={game.hookWindow}>
+            {game.hookWindow}
+          </code>
+          <Button size="sm" onClick={() => unlink(exe)}>
+            Remove
+          </Button>
+        </SettingsRow>
+      </SettingsSection>
+    )
+  }
+  return (
+    <SettingsSection title="Advanced">
+      <SettingsRow
+        label="Hook another process"
+        description={`For when ${name}’s window shows a game that runs in a process of its own, such as gamescope upscaling it or ShaderGlass adding shaders. Choose the game while it runs; it is hooked whenever this window is chosen.`}
+      >
+        <Button size="sm" onClick={() => setPicking(true)}>
+          Choose…
+        </Button>
+      </SettingsRow>
+      {shown.map(([key, other]) => (
+        <SettingsRow
+          key={key}
+          leading={<GameIcon exe={other.exe ?? key} />}
+          label={gameName(key, other, manifest)}
+          description={<span className="th-path">{other.exe ?? key}</span>}
+        >
+          <Button size="sm" variant="ghost" onClick={() => unlink(other.exe ?? key)}>
+            Remove
+          </Button>
+        </SettingsRow>
+      ))}
+      <HookProcessDialog open={picking} onOpenChange={setPicking} app={app} appLabel={name} />
+    </SettingsSection>
+  )
+}
+
 /** A session in brief: its reading time and lines (as Log & Sessions counts them), and its age. */
 function SessionStats({
   manifest,
@@ -695,6 +772,8 @@ function GamePage({ gameId, game, onDeleted }: { gameId: string; game: HookGame;
           ) : null
         }}
       />
+
+      <ProcessLinks exe={exe} name={name} game={game} manifest={manifest} />
 
       <ConfirmDialog
         open={deleting}

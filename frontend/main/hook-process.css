@@ -1,0 +1,86 @@
+/* Hook another process (HookProcessDialog.tsx): a filter over the running games, one per row. */
+.hp-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+}
+.hp-dialog .k-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-2);
+}
+.hp-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 18rem;
+  overflow-y: auto;
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius-md);
+  background: var(--k-sunken);
+}
+.hp-item {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2-5);
+  min-width: 0;
+  padding: var(--k-space-2) var(--k-space-3);
+  border: 0;
+  border-bottom: 1px solid var(--k-line);
+  background: transparent;
+  color: var(--k-text);
+  font: inherit;
+  text-align: start;
+  cursor: default;
+}
+.hp-item:last-child {
+  border-bottom: 0;
+}
+.hp-item:hover {
+  background: var(--k-hover);
+}
+.hp-item[aria-selected='true'] {
+  background: var(--k-accent-soft);
+  box-shadow: inset 2px 0 0 var(--k-accent);
+}
+.hp-item:focus-visible {
+  outline: 2px solid var(--k-focus);
+  outline-offset: -2px;
+}
+.hp-item-icon {
+  flex: none;
+  width: var(--k-icon);
+  height: var(--k-icon);
+  color: var(--k-text-3);
+}
+.hp-item-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.hp-item-name {
+  font-size: var(--k-text-md);
+  font-weight: var(--k-weight-medium);
+}
+.hp-item-path {
+  overflow: hidden;
+  color: var(--k-text-3);
+  font-size: var(--k-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hp-item-badges {
+  display: flex;
+  flex: none;
+  gap: var(--k-space-1);
+}
+.hp-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--k-space-2);
+  padding: var(--k-space-6) 0;
+  color: var(--k-text-2);
+  font-size: var(--k-text-sm);
+}
+.hp-error {
+  color: var(--k-danger-text);
+}

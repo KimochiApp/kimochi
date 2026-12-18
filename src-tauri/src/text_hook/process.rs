@@ -30,6 +30,22 @@ pub struct Target {
     pub wine: Option<super::wine::Wine>,
 }
 
+/// A running process, for choosing one to hook in place of a window's own (`through.rs`): its id,
+/// its parent's, and the name of the program it runs. A Windows program under Wine is named as
+/// Windows names it (`Game.exe`), not by the Wine loader that runs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Running {
+    pub pid: u32,
+    pub ppid: u32,
+    pub name: String,
+}
+
+/// A program's file name, lowercased: what a game is matched by across launches, whatever folder
+/// or drive it is seen through (a Wine drive letter, a Flatpak's view of the home folder).
+pub fn program_name(path: &str) -> String {
+    path.trim().rsplit(['\\', '/']).next().unwrap_or_default().to_lowercase()
+}
+
 /// The PE image's bitness from its header: 32 for i386, 64 for x64, `None` for anything else
 /// (ARM64 native images cannot take x86/x64 hook DLLs). `bytes` is the start of the file.
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
@@ -254,10 +270,20 @@ mod imp {
         }
         pids.into_iter().filter_map(|p| target(p).ok()).collect()
     }
+
+    /// Every running process.
+    pub fn running() -> Vec<Running> {
+        processes().into_iter().map(|(pid, ppid, name)| Running { pid, ppid, name }).collect()
+    }
+
+    /// The name of the program process `pid` runs.
+    pub fn program(pid: u32) -> Option<String> {
+        processes().into_iter().find(|(p, _, _)| *p == pid).map(|(_, _, name)| name)
+    }
 }
 
 #[cfg(windows)]
-pub use imp::{age, game_processes, target};
+pub use imp::{age, game_processes, program, running, target};
 
 /// Not known off Windows.
 #[cfg(not(windows))]
@@ -266,9 +292,9 @@ pub fn age(_pid: u32) -> Option<std::time::Duration> {
 }
 
 #[cfg(target_os = "linux")]
-pub use super::linux::target;
+pub use super::linux::{program, running, target};
 #[cfg(target_os = "macos")]
-pub use super::macos::target;
+pub use super::macos::{program, running, target};
 /// Under Wine, the window's process alone; its engine children are found inside the prefix
 /// (`wine::windows_targets`), where the parent links are.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -283,6 +309,14 @@ pub fn target(_pid: u32) -> Result<Target, String> {
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn game_processes(_pid: u32) -> Vec<Target> {
     Vec::new()
+}
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub fn running() -> Vec<Running> {
+    Vec::new()
+}
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub fn program(_pid: u32) -> Option<String> {
+    None
 }
 
 #[cfg(test)]
@@ -342,6 +376,14 @@ mod tests {
         std::fs::write(dir.join("resources.pak"), b"").unwrap();
         assert!(is_chromium_dir(&dir));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn programs_are_named_by_their_file_whatever_the_path() {
+        assert_eq!(program_name("C:\\Games\\VN\\Game.exe"), "game.exe");
+        assert_eq!(program_name("Z:\\home\\me\\Games/VN/Game.EXE"), "game.exe");
+        assert_eq!(program_name("/usr/bin/gamescope"), "gamescope");
+        assert_eq!(program_name("ShaderGlass.exe"), "shaderglass.exe");
     }
 
     #[test]
