@@ -2570,6 +2570,10 @@ function hookCardUnits() {
 /** Shows the card as it should be now, and publishes it as somewhere the pointer may go. */
 function syncHookCard() {
   if (!hook.card) return
+  // The layer overlay covers the source's output, so its own size is its origin: the card waits on
+  // one (`no-display`), and with Auto OCR off no scan sets it.
+  if (waylandLayer && !state.origin && !state.detached && innerWidth > 1 && innerHeight > 1)
+    state.origin = { x: 0, y: 0, width: innerWidth, height: innerHeight }
   // Gaming Mode: nothing can point at the card's bar, buttons or menu; the game menu has them.
   hook.card.bare(window.__KIMOCHI_PLATFORM__?.os === 'linux' && nativeGamescope)
   const view = hookCardView()
@@ -6747,12 +6751,6 @@ listenAtStartup('source-bounds', async ({ payload }) => {
   const changed =
     !was || was.fullscreen !== next.fullscreen || was.onScreen !== next.onScreen || was.settling !== next.settling
   state.sourceWindow = next
-  // The layer overlay covers the source's output, so that is its origin from the first bounds: the
-  // Text Hooker's card waits on one (`no-display`), and with Auto OCR off no scan sets it.
-  if (waylandLayer && !state.origin && !state.detached && innerWidth > 1 && innerHeight > 1) {
-    state.origin = { x: 0, y: 0, width: innerWidth, height: innerHeight }
-    syncHookCard()
-  }
   if (changed) {
     trace('overlay-source-window', next)
     // A window that went full screen or to another Space is no longer one to mark on hover.
