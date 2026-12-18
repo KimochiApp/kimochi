@@ -6747,6 +6747,12 @@ listenAtStartup('source-bounds', async ({ payload }) => {
   const changed =
     !was || was.fullscreen !== next.fullscreen || was.onScreen !== next.onScreen || was.settling !== next.settling
   state.sourceWindow = next
+  // The layer overlay covers the source's output, so that is its origin from the first bounds: the
+  // Text Hooker's card waits on one (`no-display`), and with Auto OCR off no scan sets it.
+  if (waylandLayer && !state.origin && !state.detached && innerWidth > 1 && innerHeight > 1) {
+    state.origin = { x: 0, y: 0, width: innerWidth, height: innerHeight }
+    syncHookCard()
+  }
   if (changed) {
     trace('overlay-source-window', next)
     // A window that went full screen or to another Space is no longer one to mark on hover.

@@ -12,6 +12,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - 🪝 **Text Hooker:** a line in full-width letters or half-width katakana matches the same line drawn the other way (７Ｆ and 7F), so the hook is still chosen automatically.
 - 📖 **Yomitan API:** holding **Shift** over the Text Hooker's card opens the pop-up, as it does over the game's text.
 - 🪝 **Text Hooker:** switching dictionary keeps the card showing the current line, instead of hiding it until the game's next line.
+- 🐧 **Linux (Wayland):** with Auto OCR off, the Text Hooker's card shows as soon as a line is hooked. Before, it waited for the first scan.
 - 🐧 **KDE Plasma (Wayland):** **Open Kimochi** in the tray, and `kimochi open`, bring the window to the front. Before, KDE only highlighted Kimochi in the taskbar.
 - 📦 **Flatpak:** `kimochi status` shows Kimochi's process id as the rest of the system knows it, not its id inside the sandbox.
 - 📦 **Flatpak on KDE Plasma:** Kimochi lists your windows and captures the game you choose without the screen-sharing dialog, and the overlay follows that window, as in the AppImage. Before, KDE refused this to the Flatpak, so you had to pick in the system's dialog every time.

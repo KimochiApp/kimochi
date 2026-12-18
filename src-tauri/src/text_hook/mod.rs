@@ -1602,7 +1602,7 @@ fn lens_lines(read: &Value) -> Vec<OcrLine> {
                 .collect();
             let (x0, y0) = points.iter().fold((f64::MAX, f64::MAX), |(x, y), p| (x.min(p.0), y.min(p.1)));
             let (x1, y1) = points.iter().fold((f64::MIN, f64::MIN), |(x, y), p| (x.max(p.0), y.max(p.1)));
-            (!points.is_empty()).then(|| OcrLine { text, x: x0, y: y0, width: x1 - x0, height: y1 - y0 })
+            (!points.is_empty()).then_some(OcrLine { text, x: x0, y: y0, width: x1 - x0, height: y1 - y0 })
         })
         .collect()
 }
