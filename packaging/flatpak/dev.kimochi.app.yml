@@ -100,6 +100,10 @@ modules:
       # The launcher entry and icons under the app id, as Flatpak exports them.
       - install -Dm644 deb/usr/share/applications/Kimochi.desktop /app/share/applications/dev.kimochi.app.desktop
       - desktop-file-edit --set-icon=dev.kimochi.app --set-key=Exec --set-value='kimochi %u' /app/share/applications/dev.kimochi.app.desktop
+      # KDE Plasma before 6.8 gives a Flatpak's Wayland connection (its security context) KWin's
+      # window list and screencast when its desktop file asks for them. 6.8 and later give them to
+      # no sandboxed process: Kimochi connects through a process on the host there.
+      - desktop-file-edit --set-key=X-KDE-Wayland-Interfaces --set-value=zkde_screencast_unstable_v1,org_kde_plasma_window_management /app/share/applications/dev.kimochi.app.desktop
       - |
         for size in 32 128 512; do
           install -Dm644 deb/usr/share/icons/hicolor/${size}x${size}/apps/kimochi.png \

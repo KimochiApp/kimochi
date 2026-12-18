@@ -62,7 +62,22 @@ const AUTH_HINT: &str = "Before Plasma 6.8 KWin offers these only to an executab
      .desktop file (Exec= its absolute path) lists them in X-KDE-Wayland-Interfaces=\
      zkde_screencast_unstable_v1,org_kde_plasma_window_management, or to every client when KWin \
      runs with KWIN_WAYLAND_NO_PERMISSION_CHECKS=1; from 6.8 to every app that is not sandboxed \
-     (Flatpak, Snap)";
+     (Flatpak, Snap), which Kimochi's Flatpak connects through a process on the host for";
+
+/// Opens a Wayland connection to KWin from outside Kimochi's sandbox, for [`connect`] to try first.
+type Connector = Box<dyn Fn() -> Option<std::os::unix::net::UnixStream> + Send + Sync>;
+static CONNECTOR: std::sync::OnceLock<Connector> = std::sync::OnceLock::new();
+
+/// From Plasma 6.8 KWin keeps both globals from every sandboxed client, which it recognises by
+/// the process that connected (its systemd unit: `app-flatpak-*`, `snap.*`) or a security
+/// context, whatever socket it used. A Flatpak hands over a socket that a process on the host
+/// connected (`flatpak-spawn --host`), which KWin judges instead. Used before this process's own
+/// connection, which keeps working where KWin authorizes the app id (before 6.8, a Flatpak's
+/// security context is judged by its desktop file's `X-KDE-Wayland-Interfaces`). Set once,
+/// before the driver starts.
+pub fn set_connector(connect: impl Fn() -> Option<std::os::unix::net::UnixStream> + Send + Sync + 'static) {
+    let _ = CONNECTOR.set(Box::new(connect));
+}
 
 // ---------------------------------------------------------------------------------------------
 // The model: what KWin has told us. Pure data, mapped to an Inventory by pure functions.
@@ -644,16 +659,33 @@ fn connect(
     outputs: Proxies<wl_output::WlOutput>,
     windows: Proxies<pwin::OrgKdePlasmaWindow>,
 ) -> std::result::Result<(EventQueue<State>, State, Setup), String> {
-    let conn = Connection::connect_to_env().map_err(|e| format!("no Wayland compositor: {e}"))?;
-    let (globals, mut queue) = registry_queue_init::<State>(&conn).map_err(|e| format!("Wayland registry: {e}"))?;
-    let qh = queue.handle();
-    let has = |name: &str| globals.contents().with_list(|l| l.iter().any(|g| g.interface == name));
-    let missing: Vec<&str> =
-        ["zkde_screencast_unstable_v1", "org_kde_plasma_window_management"].into_iter().filter(|i| !has(i)).collect();
-    if !missing.is_empty() {
-        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
-        return Err(format!("KWin does not offer {} to this process ({exe}). {AUTH_HINT}", missing.join(" or ")));
+    // A connection made for Kimochi outside its sandbox first (see `set_connector`), then its own.
+    let mut refusals = Vec::new();
+    let mut found = None;
+    let outside = CONNECTOR.get().and_then(|connect| connect()).map(|socket| (Some(socket), "a host process's"));
+    for (socket, whose) in outside.into_iter().chain([(None, "this process's")]) {
+        let conn = match socket {
+            Some(socket) => Connection::from_socket(socket),
+            None => Connection::connect_to_env(),
+        }
+        .map_err(|e| format!("no Wayland compositor: {e}"))?;
+        let (globals, queue) = registry_queue_init::<State>(&conn).map_err(|e| format!("Wayland registry: {e}"))?;
+        let has = |name: &str| globals.contents().with_list(|l| l.iter().any(|g| g.interface == name));
+        let missing: Vec<&str> = ["zkde_screencast_unstable_v1", "org_kde_plasma_window_management"]
+            .into_iter()
+            .filter(|i| !has(i))
+            .collect();
+        if missing.is_empty() {
+            found = Some((conn, globals, queue));
+            break;
+        }
+        refusals.push(format!("{} to {whose} connection", missing.join(" or ")));
     }
+    let Some((conn, globals, mut queue)) = found else {
+        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+        return Err(format!("KWin does not offer {} ({exe}). {AUTH_HINT}", refusals.join(", nor ")));
+    };
+    let qh = queue.handle();
     let screencast: screencast::ZkdeScreencastUnstableV1 =
         globals.bind(&qh, 1..=4, ()).map_err(|e| format!("zkde_screencast_unstable_v1: {e}"))?;
     let pwm: pwm::OrgKdePlasmaWindowManagement =

@@ -24,8 +24,23 @@ pub fn active() -> bool {
 /// `/usr/bin/kimochi`; an AppImage runs from a new mount each launch, and a dev build from its
 /// target directory, so the app keeps a hidden user entry naming its current executable. Plasma 6.8
 /// and later need none of this. Call before the capture backend is created.
+///
+/// In the Flatpak, Plasma 6.8 and later keep both from every sandboxed process instead, so the
+/// connection is made by a process on the host ([`crate::flatpak::host::connect`]); before 6.8,
+/// the Flatpak's own connection is authorized by its desktop file (packaging/flatpak/).
 pub fn authorize_kwin() {
     if super::x11_session() || super::session().compositor.as_deref() != Some("KDE") {
+        return;
+    }
+    if crate::flatpak::in_flatpak() {
+        let Some(socket) = host_wayland_socket() else { return };
+        kimochi_capture::linux_native::kwin::set_connector(move || match crate::flatpak::host::connect(&socket) {
+            Ok(stream) => Some(stream),
+            Err(e) => {
+                log::warn!("KWin: no connection from the host ({}): {e}", socket.display());
+                None
+            }
+        });
         return;
     }
     let Ok(exe) = std::env::current_exe() else { return };
@@ -53,6 +68,17 @@ pub fn authorize_kwin() {
     if std::fs::create_dir_all(&applications).and_then(|()| std::fs::write(&entry, text)).is_ok() {
         kimochi_capture::linux_native::kwin::note_authorization_written();
     }
+}
+
+/// The compositor's socket as the host names it: the sandbox's runtime folder and Wayland
+/// display have the host's names.
+fn host_wayland_socket() -> Option<std::path::PathBuf> {
+    let display = std::env::var_os("WAYLAND_DISPLAY").filter(|d| !d.is_empty())?;
+    let display = std::path::PathBuf::from(display);
+    if display.is_absolute() {
+        return Some(display);
+    }
+    Some(std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(display))
 }
 
 pub fn driver() -> Option<&'static str> {

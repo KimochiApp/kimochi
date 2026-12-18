@@ -283,6 +283,16 @@ pub mod host {
                     .collect();
                 Ok((serde_json::json!({ "ok": true, "names": names }), None))
             }
+            "connect" => {
+                // A Unix socket connected here, so its server judges the host's process, not
+                // Kimochi's (KWin keeps its window list and screencast from Flatpak apps).
+                use std::os::unix::fs::FileTypeExt;
+                if !std::fs::metadata(&path)?.file_type().is_socket() {
+                    return Err(io::Error::from_raw_os_error(libc::ENOTSOCK));
+                }
+                let stream = std::os::unix::net::UnixStream::connect(&path)?;
+                Ok((serde_json::json!({ "ok": true }), Some(OwnedFd::from(stream))))
+            }
             "kill" => {
                 let pid = request["pid"].as_i64().unwrap_or(0) as i32;
                 let number = request["signal"].as_i64().unwrap_or(0) as i32;
@@ -509,6 +519,13 @@ pub mod host {
         let (_, fd) =
             ask(serde_json::json!({ "op": "open", "path": path_str(path)?, "mode": mode })).map_err(relay_error)?;
         fd.ok_or_else(|| io::Error::other("the host relay sent no file"))
+    }
+
+    /// The Unix socket at `path` on the host, connected by the relay: the server sees a host
+    /// process as its client.
+    pub fn connect(path: &Path) -> io::Result<std::os::unix::net::UnixStream> {
+        let (_, fd) = ask(serde_json::json!({ "op": "connect", "path": path_str(path)? })).map_err(relay_error)?;
+        Ok(fd.ok_or_else(|| io::Error::other("the host relay sent no socket"))?.into())
     }
 
     /// Whether `path` is a file on the host, its links followed there. A path under [`root`]
@@ -787,6 +804,19 @@ mod tests {
         let gone = ask(serde_json::json!({ "op": "kill", "pid": i32::MAX, "signal": 0 })).unwrap_err();
         assert_eq!(gone.raw_os_error(), Some(libc::ESRCH));
         assert!(ask(serde_json::json!({ "op": "nope" })).is_err());
+        let dir = std::env::temp_dir().join(format!("kimochi-relay-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let listener = std::os::unix::net::UnixListener::bind(dir.join("s")).unwrap();
+        let (_, socket) = ask(serde_json::json!({ "op": "connect", "path": dir.join("s").to_str().unwrap() })).unwrap();
+        let mut socket = std::os::unix::net::UnixStream::from(socket.unwrap());
+        let (mut accepted, _) = listener.accept().unwrap();
+        std::io::Write::write_all(&mut socket, b"hi").unwrap();
+        let mut got = [0u8; 2];
+        std::io::Read::read_exact(&mut accepted, &mut got).unwrap();
+        assert_eq!(&got, b"hi");
+        let not_socket = ask(serde_json::json!({ "op": "connect", "path": "/proc/self/stat" })).unwrap_err();
+        assert_eq!(not_socket.raw_os_error(), Some(libc::ENOTSOCK));
+        let _ = std::fs::remove_dir_all(&dir);
 
         let mut child = Command::new("sleep").arg("30").spawn().unwrap();
         let state = |pid: u32| {
