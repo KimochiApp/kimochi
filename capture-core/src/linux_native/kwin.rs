@@ -13,7 +13,9 @@
 //! an absolute path), with the client's `/proc/<pid>/exe`. A desktop file that appears while KWin
 //! runs counts at once (KWin's service cache notices new files). With
 //! `KWIN_WAYLAND_NO_PERMISSION_CHECKS=1` every client gets them. From 6.8 every client that is
-//! not sandboxed (Flatpak, Snap, a security context) gets them, no desktop file needed.
+//! not sandboxed (Flatpak, Snap, a security context) gets them, no desktop file needed; KWin tells
+//! by the connecting process's systemd unit, so a Flatpak passes a connection made on the host
+//! ([`set_connector`]).
 //!
 //! **Geometry.** A window's stream is its frame geometry times the output scale, for Wayland and
 //! XWayland windows alike (`WindowScreenCastSource::boundingRect` is `frameGeometry()`: the

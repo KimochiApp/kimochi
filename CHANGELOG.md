@@ -8,6 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 📦 **Flatpak on KDE Plasma:** Kimochi lists your windows and captures the game you choose without the screen-sharing dialog, and the overlay follows that window, as in the AppImage. Before, KDE refused this to the Flatpak, so you had to pick in the system's dialog every time.
 - 📦 **Flatpak:** text hooking now works as it does in the AppImage. Kimochi reaches the game's process from outside the sandbox, including Wine desktops and Windows games under Box64 or FEX.
 - 🔊 **Flatpak:** the game's own voice clips (the ✨ in the Log) are used again. Every hooked clip failed to open from the Flatpak, so lines fell back to the recording.
 - 🔊 The first line after Kimochi starts gets its audio too. It used to arrive before the setting was read and was skipped.

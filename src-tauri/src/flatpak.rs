@@ -137,8 +137,9 @@ fn share_socket(socket: &std::path::Path, link: &std::path::Path) -> bool {
 #[cfg(target_os = "linux")]
 fn host_wayland_wanted(desktop: &str) -> bool {
     // KDE: KWin judges the process, not its socket (6.8 refuses its window list and screencast to
-    // a Flatpak either way, fedora-vm), and would only lose the app's identity (its icon in the
-    // share dialog). It gives the sandbox layer-shell already.
+    // a Flatpak either way: `platform::native::authorize_kwin` connects from the host for those),
+    // and would only lose the app's identity (its icon in the share dialog). It gives the sandbox
+    // layer-shell already.
     !desktop.split(':').any(|d| {
         d.eq_ignore_ascii_case("GNOME") || d.eq_ignore_ascii_case("KDE") || d.eq_ignore_ascii_case("gamescope")
     })

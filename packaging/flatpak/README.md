@@ -91,7 +91,17 @@ source. Outside GNOME and KDE, Kimochi has the host hard-link the compositor's s
 `$XDG_RUNTIME_DIR/app/dev.kimochi.app/wayland-host` at startup and connects there, before GTK does.
 This takes nothing the Flatpak couldn't reach already (`org.freedesktop.Flatpak` runs host programs).
 KWin decides by the process instead (6.8 refuses a Flatpak whichever socket it uses), and GNOME has
-nothing to gain, so both keep the sandbox's socket. `KIMOCHI_FLATPAK_SANDBOXED_WAYLAND=1` keeps it
+nothing to gain, so both keep the sandbox's socket for their windows.
+
+**KWin's window list and screencast** (`native.rs`, `authorize_kwin`). KWin 6.8 and later keep
+`org_kde_plasma_window_management` and `zkde_screencast_unstable_v1` from every sandboxed client,
+which it recognises by the systemd unit of the process that connected (`app-flatpak-*`, `snap.*`)
+or by a security context, never by the socket. So Kimochi's host relay (which runs under
+`flatpak-session-helper.service`) connects to KWin's socket and hands the connection back, and
+Kimochi's native KWin capture uses it: the window list without the share dialog, and capture and
+tracking of the chosen window, as in the AppImage. Before 6.8, KWin authorizes a Flatpak's security
+context by its desktop file, whose `X-KDE-Wayland-Interfaces` asks for both; the sandbox's own
+connection is used if the host's is refused. `KIMOCHI_FLATPAK_SANDBOXED_WAYLAND=1` keeps it
 everywhere; where the overlay is then unavailable, Kimochi says so at launch and points to the AppImage.
 
 **Niri window capture.** The IPC socket name includes the display and the compositor's process
@@ -153,7 +163,7 @@ whether a window is its own, such as whether Gamescope routes the controller to 
 | CLI (`flatpak run dev.kimochi.app status`, `scan`, …) | Works |
 | Clipboard input from a text hooker (Wine/Proton) | Works, through XWayland |
 | Clipboard input from native Wayland apps | Only while Kimochi is in front: KDE and GNOME don't offer sandboxed apps Wayland's data-control protocol |
-| Window list without the share dialog (KDE) | Not available: KWin keeps `zkde_screencast` and window management from sandboxed apps; the portal picker is used instead |
+| Window list without the share dialog (KDE) | Works, as in the AppImage: KWin's own list and window capture, through a connection made on the host (tested on Plasma 6.8) |
 | Text hooking (Wine/Proton games) | Works, through the host: a 32-bit Wine game on Ubuntu, ATRI (64-bit, KiriKiri Z) under Proton 11 on a Steam Deck |
 | Game pause | Works, through the host. On Plasma, a window chosen in the share dialog is paused once Kimochi has linked it to KWin's window (after its first scan) |
 | Sentence audio (recording what the computer plays) | Works (PipeWire) |
