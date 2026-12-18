@@ -94,6 +94,26 @@ test('the check runs again sooner while it is not connected', () => {
   )
 })
 
+test('only an available AnkiConnect connection enables adding cards', () => {
+  assert.equal(anki.isAnkiConnected(null), false)
+  assert.equal(
+    anki.isAnkiConnected({ state: 'connected', url: '', version: 6, latencyMs: 1, keyRequired: false }),
+    true
+  )
+  for (const state of [
+    'keyRequired',
+    'keyRejected',
+    'notRunning',
+    'timeout',
+    'notAnkiConnect',
+    'blocked',
+    'invalidUrl',
+    'error'
+  ]) {
+    assert.equal(anki.isAnkiConnected({ state }), false, state)
+  }
+})
+
 test('each engine has its way of adding cards', () => {
   assert.deepEqual(anki.ANKI_ROUTE, {
     yomitan: 'engine',

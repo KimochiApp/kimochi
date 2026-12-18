@@ -15,12 +15,14 @@ import { PopoverAddToAnki, type AnkiConfig } from '@texthooker/components/Popove
 import { TermDefinitionView } from '@texthooker/components/TermDefinition'
 import { NotebookEntryCard } from '@texthooker/components/NotebookEntryCard'
 import { usePopupScan, popupLevel, POPUP_LEVELS } from '@texthooker/hooks/usePopupScan'
+import { checkAnkiConnect } from '@texthooker/lib/ankiconnect'
 import { audioItemForEntry, stopAudio } from '@texthooker/lib/audio'
 import { indexDictionaryInfo, type DictionaryInfoEntry } from '@texthooker/lib/dictionaryInfo'
 import { hasGlossaryImages, type DictionaryMediaItem } from '@texthooker/lib/dictionaryMedia'
 import { DEFAULT_DISPLAY_PREFS, resolveDisplayPrefs, type YomitanDisplayOptions } from '@texthooker/lib/displayOptions'
 import { termAllEntries } from '@texthooker/lib/yomitan'
 import { displayCss } from '@texthooker/lib/html'
+import { isAnkiConnected, nextCheckMs, type AnkiConnectStatus } from '@ui/anki-connect'
 import type { SentenceWord } from '@texthooker/lib/boldWord'
 import type { AnkiMediaItem, ResolvedTheme, SerializedNotebookEntry, YomitanAnkiFields } from '@texthooker/lib/types'
 
@@ -131,6 +133,7 @@ function PopoverApp() {
   const [payload, setPayload] = useState<ShowPayload | null>(null)
   const [visible, setVisible] = useState(false)
   const [ankiTriggerNonce, setAnkiTriggerNonce] = useState<number | undefined>(undefined)
+  const [ankiConnection, setAnkiConnection] = useState<{ url: string; connected: boolean } | null>(null)
   // Settings → Overlay → Dictionary pop-up opacity, for the whole card.
   const [popupOpacity] = useSetting<number>('dictionaryPopupOpacity', 100)
   // Settings → Anki → Card enhancement → Bold the word: the looked-up word, bold in the card's sentence.
@@ -145,6 +148,40 @@ function PopoverApp() {
     baseUrl: string
     options: YomitanDisplayOptions | null
   } | null>(null)
+
+  const ankiUrl = payload?.kind === 'loaded' ? (payload.ankiConfig?.ankiConnectUrl ?? null) : null
+  useEffect(() => {
+    if (!visible || !ankiUrl) return
+    let live = true
+    let running = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const run = async (): Promise<void> => {
+      if (running) return
+      running = true
+      let status: AnkiConnectStatus
+      try {
+        status = await checkAnkiConnect(ankiUrl)
+      } catch (error) {
+        status = { state: 'error', url: ankiUrl, message: String(error) }
+      }
+      running = false
+      if (!live) return
+      setAnkiConnection({ url: ankiUrl, connected: isAnkiConnected(status) })
+      timer = setTimeout(() => {
+        if (document.visibilityState === 'visible') void run()
+      }, nextCheckMs(status))
+    }
+    const onVisible = (): void => {
+      if (document.visibilityState === 'visible') void run()
+    }
+    void run()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      live = false
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [visible, ankiUrl])
 
   // Listen for show/hide events from the main window (via Rust).
   useEffect(() => {
@@ -217,6 +254,7 @@ function PopoverApp() {
           stopAudio()
           setVisible(false)
           setPayload(null)
+          setAnkiConnection(null)
           setXrefStack([])
           xrefGen.current += 1
         }
@@ -436,6 +474,8 @@ function PopoverApp() {
   }
 
   const isNotebook = notebookEntry !== null
+  const ankiAvailable =
+    ankiConfig !== null && ankiConnection?.url === ankiConfig.ankiConnectUrl && ankiConnection.connected
   // The scanned word's place in its sentence, for its card; not for a cross-reference followed
   // from it, which isn't in the sentence.
   const scannedAt = payload?.kind === 'loaded' && !activeXref && boldOn !== false ? payload.sentenceWord : undefined
@@ -534,6 +574,7 @@ function PopoverApp() {
                 autoplay={audioAutoplay}
                 audioVolume={audioVolume}
                 ankiConfig={ankiConfig}
+                ankiAvailable={ankiAvailable}
                 sentence={sentence}
                 sentenceWord={sentenceWord}
                 baseUrl={baseUrl}
@@ -625,6 +666,7 @@ function EntryList({
   autoplay,
   audioVolume,
   ankiConfig,
+  ankiAvailable,
   sentence,
   sentenceWord,
   baseUrl,
@@ -642,6 +684,7 @@ function EntryList({
   autoplay: boolean
   audioVolume: number
   ankiConfig: AnkiConfig | null
+  ankiAvailable: boolean
   sentence: string | null
   sentenceWord: SentenceWord | null
   baseUrl: string | null
@@ -718,7 +761,7 @@ function EntryList({
                   autoplay={autoplay && i === firstAudioIdx}
                   volume={audioVolume}
                 />
-                {ankiConfig ? (
+                {ankiConfig && ankiAvailable ? (
                   <PopoverAddToAnki
                     term={f.expression || term}
                     fields={f}
@@ -751,6 +794,7 @@ function EntryList({
     autoplay,
     audioVolume,
     ankiConfig,
+    ankiAvailable,
     sentence,
     sentenceWord,
     ankiTriggerNonce

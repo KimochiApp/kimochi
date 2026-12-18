@@ -150,6 +150,11 @@ export function nextCheckMs(status: AnkiConnectStatus | null): number {
   return status?.state === 'connected' ? 15000 : 4000
 }
 
+/** Whether Kimochi can currently add a card through its configured AnkiConnect address. */
+export function isAnkiConnected(status: AnkiConnectStatus | null | undefined): boolean {
+  return status?.state === 'connected'
+}
+
 /** Who builds the card for each engine. */
 export type AnkiRoute =
   /** Kimochi's own pop-up adds the card; its settings are on the Anki page. */
