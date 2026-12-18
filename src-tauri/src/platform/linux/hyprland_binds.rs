@@ -182,7 +182,7 @@ static PARSER: Mutex<Option<Parser>> = Mutex::new(None);
 /// Send a command in this Hyprland's config language: the legacy parser takes `keyword`, the Lua
 /// one takes `eval` and refuses `keyword` (0.55 and 0.56: "keyword can't work with non-legacy
 /// parsers"; 0.57 dropped the legacy parser and with it `keyword`: "unknown request").
-fn command(legacy: String, lua: String) -> Option<String> {
+pub(super) fn command(legacy: String, lua: String) -> Option<String> {
     let known = *PARSER.lock().unwrap();
     let (reply, shown) = command_in(known, legacy, lua, send);
     if let Some(parser) = shown {
@@ -332,10 +332,10 @@ pub fn unbind() {
     }
 }
 
-/// Add the binds again whenever Hyprland reloads its config (`hyprctl reload`, a saved config,
-/// Omarchy changing theme): a reload drops every bind made at runtime. One thread, on Hyprland's
-/// event socket, for the life of the process.
-fn watch_reloads() {
+/// Add the binds (and the title bar rule, `hyprland_windows`) again whenever Hyprland reloads its
+/// config (`hyprctl reload`, a saved config, Omarchy changing theme): a reload drops every bind and
+/// rule made at runtime. One thread, on Hyprland's event socket, for the life of the process.
+pub(super) fn watch_reloads() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         std::thread::spawn(|| loop {
@@ -346,6 +346,7 @@ fn watch_reloads() {
                     if !line.starts_with("configreloaded>>") {
                         continue;
                     }
+                    super::hyprland_windows::apply();
                     let wanted = WANTED.lock().unwrap().clone();
                     if wanted.is_empty() {
                         continue;

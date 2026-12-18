@@ -15,7 +15,7 @@
  */
 import { WindowErrorBoundary } from './WindowErrorBoundary'
 import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
-import { Copy, Minus, Pin, PinOff, Square, Volume2, VolumeX, X } from 'lucide-react'
+import { AppWindow, Columns2, Copy, Minus, Pin, PinOff, Square, Volume2, VolumeX, X } from 'lucide-react'
 import { nativeError, panel, panelContentHeight, onEvent, quitApp } from '../bridge/tauri'
 import type { PanelStateEvent } from '../bridge/types'
 import { useGamingControls } from './useGamingControls'
@@ -50,6 +50,10 @@ export default function PanelShell({
   // and is: the maximize button shows only then, and its icon follows.
   const [resizable, setResizable] = useState(false)
   const [maximized, setMaximized] = useState(false)
+  // Hyprland only: whether the window floats (null elsewhere). Omarchy's floating workspaces put a
+  // title bar of the compositor's on floating windows, with a button that tiles them; Kimochi keeps
+  // that bar off its windows (it would be a second one), so this one tiles and floats instead.
+  const [floating, setFloating] = useState<boolean | null>(null)
   const [compact, setCompact] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [soundEffects, setSoundEffects] = useSetting<boolean>('soundEffects', true)
@@ -87,6 +91,7 @@ export default function PanelShell({
         setPinned(Boolean(info?.pinned))
         setResizable(Boolean(info?.resizable))
         setMaximized(Boolean(info?.maximized))
+        setFloating(typeof info?.floating === 'boolean' ? info.floating : null)
         setCompact(Boolean(info?.mini))
       })
       .catch(() => {
@@ -110,8 +115,8 @@ export default function PanelShell({
     }
   }, [label])
 
-  // Maximized or restored some other way (the desktop's own shortcut, a snap to the edge): the
-  // button follows, read again once a resize settles.
+  // Maximized or restored some other way (the desktop's own shortcut, a snap to the edge), or
+  // tiled or floated by Hyprland's own key: the buttons follow, read again once a resize settles.
   useEffect(() => {
     if (!resizable) return
     let timer = 0
@@ -119,7 +124,10 @@ export default function PanelShell({
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
         panel(label, 'inspect')
-          .then((info) => setMaximized(Boolean(info?.maximized)))
+          .then((info) => {
+            setMaximized(Boolean(info?.maximized))
+            if (typeof info?.floating === 'boolean') setFloating(info.floating)
+          })
           .catch(() => undefined)
       }, 300)
     }
@@ -149,15 +157,17 @@ export default function PanelShell({
   }, [mini, label])
 
   const canMaximize = !gaming && !mini && !compact && resizable
+  const canFloat = canMaximize && floating !== null
   const headerRef = useRef<HTMLElement>(null)
   const run = useCallback(
-    (action: 'pin' | 'unpin' | 'minimize' | 'maximize' | 'hide' | 'drag') => {
+    (action: 'pin' | 'unpin' | 'minimize' | 'maximize' | 'float' | 'hide' | 'drag') => {
       // The icon flips on the click; the reply confirms it (or reverts it on failure below).
       if (action === 'pin' || action === 'unpin') setPinned(action === 'pin')
       panel(label, action)
         .then((info) => {
           if (action === 'pin' || action === 'unpin') setPinned(Boolean(info?.pinned))
           if (action === 'maximize') setMaximized(Boolean(info?.maximized))
+          if (action === 'float' && typeof info?.floating === 'boolean') setFloating(info.floating)
           setError(null)
         })
         .catch((caught) => {
@@ -228,6 +238,16 @@ export default function PanelShell({
           {!gaming && (
             <button aria-label="Minimize window" title="Minimize" onClick={() => run('minimize')}>
               <Minus />
+            </button>
+          )}
+          {canFloat && (
+            <button
+              aria-label={floating ? 'Tile window' : 'Float window'}
+              title={floating ? 'Tile' : 'Float'}
+              className="native-float"
+              onClick={() => run('float')}
+            >
+              {floating ? <Columns2 /> : <AppWindow />}
             </button>
           )}
           {canMaximize && (

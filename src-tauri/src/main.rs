@@ -1229,6 +1229,29 @@ async fn panel(
         platform::capture::mark_hidden();
     }
     let settings = state.settings.clone();
+    // The title bar's tile / float button on Hyprland, and whether the window floats for it. Asked
+    // here, off the main thread (Hyprland can be slow to answer), and only for the title bar: not
+    // on every drag or pin.
+    #[cfg(target_os = "linux")]
+    if matches!(action.as_str(), "inspect" | "float") {
+        let title = app.get_webview_window(&label).and_then(|w| w.title().ok()).unwrap_or_default();
+        let ask = title.clone();
+        let floating = if action == "float" {
+            let floats =
+                tauri::async_runtime::spawn_blocking(move || platform::hyprland_windows::toggle_floating(&ask))
+                    .await
+                    .map_err(|e| e.to_string())??;
+            Some(floats)
+        } else {
+            tauri::async_runtime::spawn_blocking(move || platform::hyprland_windows::floating(&ask))
+                .await
+                .ok()
+                .flatten()
+        };
+        let mut info = panels::act_async(&app, &settings, label, "inspect".into(), rect).await?;
+        info["floating"] = json!(floating);
+        return Ok(info);
+    }
     panels::act_async(&app, &settings, label, action, rect).await
 }
 
@@ -4097,6 +4120,9 @@ fn main() {
             boot::mark("setup-start");
             #[cfg(target_os = "linux")]
             platform::initialize_wayland_overlay();
+            // Hyprland (Omarchy's floating workspaces): no compositor title bar over Kimochi's own.
+            #[cfg(target_os = "linux")]
+            platform::hyprland_windows::hide_titlebars();
             let handle = app.handle().clone();
             debug_report::install(&handle);
             // An older Kimochi Yomitan API helper is brought up to the version this build pins.

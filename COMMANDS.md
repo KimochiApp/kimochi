@@ -181,7 +181,11 @@ Mirrors `src/main/native-windows.ts`.
 
 `action`: `show`, `show_inactive`, `hide`, `drag`, `place`, `minimize`, `restore`,
 `maximize` (toggles: maximized, or back to the size before; ignored for fixed-size windows,
-Mini mode and Gaming Mode; `PanelInfo.maximized` reports it), `pin`, `unpin`, `inspect`. The main window also accepts `mini` and `expand`:
+Mini mode and Gaming Mode; `PanelInfo.maximized` reports it), `pin`, `unpin`, `inspect`,
+`float` (Hyprland only: tiles a floating window or floats a tiled one; `PanelInfo.floating`, which
+`inspect` and `float` report, is whether it floats, `null` off Hyprland). On Hyprland Kimochi also
+adds a runtime window rule, `hyprbars:no_bar`, so Omarchy's floating-window title bar
+(`omarchy-hyprland-titlebars`) is not drawn over Kimochi's own (`platform/linux/hyprland_windows.rs`). The main window also accepts `mini` and `expand`:
 temporary compact bounds and forced pin, restored on expand; `PanelInfo.mini` reports
 the current mode. Compact bounds and the forced pin are not saved to settings.
 Selecting a full-screen source or entering full screen switches to Mini mode once

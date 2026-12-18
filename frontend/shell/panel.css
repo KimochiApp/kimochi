@@ -109,6 +109,7 @@ body,
 /* The pin and the maximize square fill their box corner to corner, so they read larger than the
    other glyphs at one size. */
 .native-window-actions button.native-pin svg,
+.native-window-actions button.native-float svg,
 .native-window-actions button.native-maximize svg {
   width: var(--k-icon-xs);
   height: var(--k-icon-xs);

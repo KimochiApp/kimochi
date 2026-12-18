@@ -45,6 +45,7 @@ pub mod gaming_sources;
 pub mod gnome;
 pub mod hyprland;
 mod hyprland_binds;
+pub mod hyprland_windows;
 pub mod icons;
 mod input_guard;
 pub mod kwin;

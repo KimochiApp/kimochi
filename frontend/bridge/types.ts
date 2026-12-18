@@ -75,6 +75,8 @@ export type PanelAction =
   | 'pin'
   | 'unpin'
   | 'inspect'
+  /** Hyprland only: tile a floating window, or float a tiled one. */
+  | 'float'
   | 'mini'
   | 'expand'
 
@@ -88,6 +90,8 @@ export interface PanelInfo {
   focused: boolean
   resizable: boolean
   maximized?: boolean
+  /** Hyprland only (null elsewhere): whether the window floats rather than tiles. */
+  floating?: boolean | null
 }
 
 export interface PanelStateEvent {
