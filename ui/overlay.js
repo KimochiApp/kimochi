@@ -2085,7 +2085,18 @@ function hookCardView() {
   const hidden = hookCardHidden(bounds)
   if (hidden !== hook.hidden) {
     hook.hidden = hidden
-    if (hookMode()) log({ check: 'hook-card-shown', shown: !hidden, why: hidden ?? undefined })
+    if (hookMode())
+      log({
+        check: 'hook-card-shown',
+        shown: !hidden,
+        why: hidden ?? undefined,
+        // What the overlay had to place it by, when it had nothing.
+        ...(hidden === 'no-display' && {
+          viewport: [innerWidth, innerHeight],
+          layer: waylandLayer,
+          detached: Boolean(state.detached)
+        })
+      })
   }
   if (hidden) return null
   const game = hookGame()
@@ -2568,6 +2579,12 @@ function hookCardUnits() {
 }
 
 /** Shows the card as it should be now, and publishes it as somewhere the pointer may go. */
+// The layer overlay's surface takes its output's size once it is configured: the card can be placed
+// by it then (`syncHookCard`).
+addEventListener('resize', () => {
+  if (waylandLayer && !state.origin) syncHookCard()
+})
+
 function syncHookCard() {
   if (!hook.card) return
   // The layer overlay covers the source's output, so its own size is its origin: the card waits on
