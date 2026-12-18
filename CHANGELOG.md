@@ -8,6 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 🎮 **Steam Deck Gaming Mode:** an external controller (Bluetooth or USB, for example with the Deck docked to a TV) can be bound to shortcuts and fires them. Before, only the Deck's own buttons were seen. Kimochi now reads whichever controller you press, and goes back to the Deck as soon as you use it.
 - 🔍 **Auto OCR:** the overlay's text no longer flickers on and off while a game blinks its "next" arrow at the end of a line, and a blinking arrow no longer makes Kimochi read the same line again on every blink.
 - 🔊 **Sentence audio:** the first voiced line of a game Kimochi hasn't learned yet gets the game's own voice clip within seconds, instead of the system recording. Before, the scene's music playing on held that line for up to two minutes.
 - 🪝 **Text Hooker:** choosing the hook automatically works without a downloaded OCR model when your OCR engine is Google Lens (as it is on a fresh install), and picks the game's text from the first line it reads. Before, it said "Nothing matches the screen yet" and never chose. Where no engine can read the window, it now says so and points you to Settings → OCR.

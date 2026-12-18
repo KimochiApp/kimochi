@@ -114,6 +114,9 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
         let mut deck = crate::platform::deck_input::Reader::with_desktop();
         #[cfg(target_os = "linux")]
         let mut previous_system_menu = false;
+        // Gaming Mode: the Deck's own controller or another one (`DeckOrPad`).
+        #[cfg(target_os = "linux")]
+        let mut follow = DeckOrPad::default();
         // Whether the Deck's own controller was read while the controller menu was open: only
         // then does losing it end the menu. Any other controller (a Steam Machine's, a desktop
         // pad under Bazzite's Game Mode) never shows up in that reader at all.
@@ -237,7 +240,10 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
                         // trackpad clicks, which Steam's layouts leave unbound.
                         let buttons = with_deck_extras(buttons, &sample.buttons);
                         (devices, active, buttons, axes)
-                    } else if preferred.is_none() || preferred == Some(index) {
+                    } else if preferred == Some(index)
+                        || (preferred.is_none()
+                            && !follow.external(&sample.buttons, &sample.axes, &buttons, Instant::now()))
+                    {
                         (devices, Some(index), sample.buttons, sample.axes)
                     } else {
                         (devices, active, buttons, axes)
@@ -807,6 +813,46 @@ fn ends_deck_navigation(deck_drove: bool, deck_unread: Duration, system_menu: bo
         Some("Steam Deck controller stopped reporting")
     } else {
         None
+    }
+}
+
+/// How soon after the Deck's own controller was last used a press on a pad gilrs reads is still
+/// taken for Steam's virtual pad echoing that use, not another controller being picked up.
+const DECK_ECHO: Duration = Duration::from_millis(250);
+
+/// Pushed this far, a Deck stick counts as the Deck being used (`DeckOrPad`).
+const DECK_STICK_USED: f64 = 0.5;
+
+/// Gaming Mode on a Steam Deck: whether the poll reads the Deck's own controller or the pad gilrs
+/// reads, an external controller (Bluetooth or USB, docked or not) through Steam's virtual pad or
+/// its own device. The Deck is read while it is used; a press on the other pad while the Deck is
+/// untouched hands the reading to that pad until the Deck is used again (#458). Without this the
+/// Deck, reporting all the time, was always the one read, so nothing pressed on another
+/// controller could be bound or fire a shortcut.
+///
+/// Steam's virtual pad also mirrors the Deck's own presses, through whatever the game's layout
+/// maps them to, so a press on the pad within `DECK_ECHO` of the Deck being used stays the Deck's.
+#[derive(Default)]
+struct DeckOrPad {
+    external: bool,
+    deck_used: Option<Instant>,
+    pad_previous: Vec<bool>,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+impl DeckOrPad {
+    /// Whether this tick reads the other pad (`pad_buttons`) instead of the Deck.
+    fn external(&mut self, deck_buttons: &[bool], deck_axes: &[f64], pad_buttons: &[bool], now: Instant) -> bool {
+        let deck_used = deck_buttons.contains(&true) || deck_axes.iter().any(|value| value.abs() >= DECK_STICK_USED);
+        let pad_pressed = rising_edges(pad_buttons, &self.pad_previous).contains(&true);
+        self.pad_previous = pad_buttons.to_vec();
+        if deck_used {
+            self.deck_used = Some(now);
+            self.external = false;
+        } else if pad_pressed && self.deck_used.is_none_or(|at| now.saturating_duration_since(at) >= DECK_ECHO) {
+            self.external = true;
+        }
+        self.external
     }
 }
 
@@ -1385,6 +1431,44 @@ mod tests {
         use std::time::Duration;
         assert_eq!(ends(true, Duration::from_millis(300), false), None);
         assert_eq!(ends(true, Duration::from_millis(1200), false), None);
+    }
+
+    /// #458: a Steam Deck docked with a Bluetooth controller. The Deck reports all the time, so
+    /// the other controller is read once it is pressed with the Deck untouched, until the Deck is
+    /// used again; Steam's virtual pad echoing a Deck press never moves the reading.
+    #[test]
+    fn gaming_mode_reads_another_controller_pressed_while_the_deck_is_untouched() {
+        use super::{DeckOrPad, DECK_ECHO};
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let idle_deck = vec![false; 23];
+        let rest = [0.0; 4];
+        let mut follow = DeckOrPad::default();
+        assert!(!follow.external(&idle_deck, &rest, &states(&[]), at(0)), "nothing pressed: the Deck");
+        assert!(follow.external(&idle_deck, &rest, &states(&[0]), at(10)), "A on the other pad");
+        assert!(follow.external(&idle_deck, &rest, &states(&[0]), at(20)), "held");
+        assert!(follow.external(&idle_deck, &rest, &states(&[]), at(30)), "released: still that pad");
+        let mut deck_a = idle_deck.clone();
+        deck_a[0] = true;
+        assert!(!follow.external(&deck_a, &rest, &states(&[]), at(40)), "the Deck pressed again");
+        // Steam's virtual pad repeating the Deck's press a moment after it was let go.
+        assert!(!follow.external(&idle_deck, &rest, &states(&[0]), at(60)));
+        assert!(!follow.external(&idle_deck, &rest, &states(&[]), at(80)));
+        let later = 40 + DECK_ECHO.as_millis() as u64;
+        assert!(follow.external(&idle_deck, &rest, &states(&[13]), at(later)), "the other pad after the echo");
+        let pushed = [0.0, 0.0, 0.8, 0.0];
+        assert!(!follow.external(&idle_deck, &pushed, &states(&[]), at(later + 10)), "a Deck stick pushed");
+    }
+
+    #[test]
+    fn a_back_grip_or_trackpad_click_keeps_the_deck_read() {
+        use super::DeckOrPad;
+        let now = Instant::now();
+        let mut follow = DeckOrPad::default();
+        let mut r4 = vec![false; 23];
+        r4[18] = true;
+        // A layout mapping R4 to A on Steam's virtual pad: the pad's A comes with the grip held.
+        assert!(!follow.external(&r4, &[0.0; 4], &states(&[0]), now));
     }
 
     #[test]
