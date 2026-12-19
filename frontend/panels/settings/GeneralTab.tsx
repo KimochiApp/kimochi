@@ -35,6 +35,7 @@ export function GeneralTab(): ReactNode {
   const [sentenceAudio] = useSetting<unknown>('sentenceAudio', null)
   const recording = recordingAudio(sentenceAudio)
   const volume = Math.round(volumeOf(soundVolume) * 100)
+  const [pinOverFullscreen, setPinOverFullscreen] = useSetting<boolean>('pinOverFullscreen', true)
   const [autoMini, setAutoMini] = useSetting<boolean>('autoMiniMode', false)
   const [hintsDismissed, setHintsDismissed] = useSetting<boolean>('overlayHintsDismissed', false)
   const { props: controller } = useController()
@@ -67,9 +68,28 @@ export function GeneralTab(): ReactNode {
         <LogTextSizeRow />
       </SettingsSection>
       <SettingsSection title="Full-screen games">
-        <SettingsRow label="Switch to mini mode when games go full screen" controlId="general-auto-mini">
-          <Switch id="general-auto-mini" checked={autoMini} onCheckedChange={(checked) => void setAutoMini(checked)} />
+        <SettingsRow
+          label="Pin over full-screen games"
+          controlId="general-pin-fullscreen"
+          description="Keep Kimochi on top when the captured app goes full screen."
+        >
+          <Switch
+            id="general-pin-fullscreen"
+            checked={pinOverFullscreen}
+            onCheckedChange={(checked) => void setPinOverFullscreen(checked)}
+          />
         </SettingsRow>
+        {pinOverFullscreen && (
+          <SettingsSubgroup>
+            <SettingsRow label="Switch to mini mode when games go full screen" controlId="general-auto-mini">
+              <Switch
+                id="general-auto-mini"
+                checked={autoMini}
+                onCheckedChange={(checked) => void setAutoMini(checked)}
+              />
+            </SettingsRow>
+          </SettingsSubgroup>
+        )}
       </SettingsSection>
       <SettingsSection title="Sound">
         <SettingsRow

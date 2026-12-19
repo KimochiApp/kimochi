@@ -101,6 +101,9 @@ pub fn defaults() -> Value {
         // Keep the mouse cursor visible in the selected game (game_cursor.rs, Windows): loads a
         // small hook into the game. Opt-in. This computer's choice.
         "showGameCursor": false,
+        // Keep Kimochi pinned on top when the watched game goes full screen on Kimochi's display
+        // (compact.rs). When off, Kimochi stays behind full-screen apps and never enters auto-mini.
+        "pinOverFullscreen": true,
         // Mini mode when the watched game goes full screen on Kimochi's display (compact.rs).
         // Off: Kimochi is kept on top over the game instead, at its own size.
         "autoMiniMode": false,

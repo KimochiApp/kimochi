@@ -19,9 +19,34 @@ static CROP_VISIBLE: Mutex<bool> = Mutex::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static PIN_PENDING: AtomicBool = AtomicBool::new(false);
 
+/// The setting that keeps Kimochi pinned over a full-screen source on its display.
+pub const PIN_OVER_FULLSCREEN: &str = "pinOverFullscreen";
 /// The setting that turns on mini mode when the source goes full screen. Off by default: a
 /// reader with Kimochi on another monitor saw it shrink whenever a game went full screen.
 pub const AUTO_MINI: &str = "autoMiniMode";
+
+/// What the user's settings allow when a watched source goes full screen on Kimochi's display.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FullscreenPolicy {
+    /// Never pin or shrink over full-screen apps.
+    Off,
+    /// Keep Kimochi pinned on top at its own size.
+    Over,
+    /// Shrink into mini mode and pin on top.
+    Mini,
+}
+
+impl FullscreenPolicy {
+    fn from_settings(settings: &crate::settings::Settings) -> Self {
+        if !settings.get_or(PIN_OVER_FULLSCREEN, true) {
+            Self::Off
+        } else if settings.get_or(AUTO_MINI, false) {
+            Self::Mini
+        } else {
+            Self::Over
+        }
+    }
+}
 
 /// What a full-screen episode of the source asks of the main window: nothing, mini mode, or to
 /// be kept over the game (pinned) without changing size.
@@ -52,14 +77,14 @@ impl AutoMini {
         on_screen: bool,
         settling: bool,
         same_display: bool,
-        auto_mini: bool,
+        policy: FullscreenPolicy,
     ) -> Want {
         if self.source != source {
             self.source = source.to_owned();
             self.entered = false;
             self.declined = false;
         }
-        if !fullscreen {
+        if !fullscreen || policy == FullscreenPolicy::Off {
             self.entered = false;
             self.declined = false;
             return Want::Nothing;
@@ -67,7 +92,7 @@ impl AutoMini {
         if !on_screen || settling || !same_display {
             return Want::Nothing;
         }
-        if auto_mini {
+        if policy == FullscreenPolicy::Mini {
             if self.entered {
                 return Want::Nothing;
             }
@@ -175,7 +200,7 @@ pub fn observe_source(
 ) {
     // Nothing to decide outside full screen unless something is to be undone.
     if !state.fullscreen && !OVER_ACTIVE.load(Ordering::Relaxed) {
-        AUTO.lock().unwrap().observe(source, false, false, false, false, false);
+        AUTO.lock().unwrap().observe(source, false, false, false, false, FullscreenPolicy::Off);
         return;
     }
     // Where the main window is takes the main thread; one check at a time is plenty.
@@ -196,14 +221,14 @@ pub fn observe_source(
             return;
         }
         let same_display = on_display(&window, state.display);
-        let auto_mini = service.settings.get_or(AUTO_MINI, false);
+        let policy = FullscreenPolicy::from_settings(&service.settings);
         let want = AUTO.lock().unwrap().observe(
             &source,
             state.fullscreen,
             state.on_screen,
             state.settling,
             same_display,
-            auto_mini,
+            policy,
         );
         let (result, check) = match want {
             Want::Mini => {
@@ -384,7 +409,7 @@ mod tests {
     fn mini_mode_enters_once_per_episode_on_kimochis_display_only_when_turned_on() {
         let mut policy = AutoMini::default();
         let mut see = |source: &str, fullscreen: bool, on_screen: bool, same: bool| {
-            policy.observe(source, fullscreen, on_screen, false, same, true)
+            policy.observe(source, fullscreen, on_screen, false, same, FullscreenPolicy::Mini)
         };
         assert_eq!(see("game", false, true, true), Want::Nothing);
         assert_eq!(see("game", true, true, false), Want::Nothing, "another display: left alone");
@@ -397,20 +422,37 @@ mod tests {
     #[test]
     fn by_default_kimochi_is_kept_over_the_game_on_its_display_until_unpinned() {
         let mut policy = AutoMini::default();
-        assert_eq!(policy.observe("game", true, true, false, true, false), Want::Over);
-        assert_eq!(policy.observe("game", true, true, false, true, false), Want::Over);
-        assert_eq!(policy.observe("game", true, true, false, false, false), Want::Nothing, "moved to another display");
-        assert_eq!(policy.observe("game", true, true, false, true, false), Want::Over, "and back");
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Over), Want::Over);
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Over), Want::Over);
+        assert_eq!(
+            policy.observe("game", true, true, false, false, FullscreenPolicy::Over),
+            Want::Nothing,
+            "moved to another display"
+        );
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Over), Want::Over, "and back");
         policy.declined = true;
-        assert_eq!(policy.observe("game", true, true, false, true, false), Want::Nothing, "unpinned by hand");
-        assert_eq!(policy.observe("game", false, true, false, true, false), Want::Nothing);
-        assert_eq!(policy.observe("game", true, true, false, true, false), Want::Over, "a new episode");
+        assert_eq!(
+            policy.observe("game", true, true, false, true, FullscreenPolicy::Over),
+            Want::Nothing,
+            "unpinned by hand"
+        );
+        assert_eq!(policy.observe("game", false, true, false, true, FullscreenPolicy::Over), Want::Nothing);
+        assert_eq!(
+            policy.observe("game", true, true, false, true, FullscreenPolicy::Over),
+            Want::Over,
+            "a new episode"
+        );
     }
     #[test]
     fn selecting_fullscreen_waits_until_visible_and_finished_settling() {
         let mut policy = AutoMini::default();
-        assert_eq!(policy.observe("game", true, false, false, true, true), Want::Nothing);
-        assert_eq!(policy.observe("game", true, true, true, true, true), Want::Nothing);
-        assert_eq!(policy.observe("game", true, true, false, true, true), Want::Mini);
+        assert_eq!(policy.observe("game", true, false, false, true, FullscreenPolicy::Mini), Want::Nothing);
+        assert_eq!(policy.observe("game", true, true, true, true, FullscreenPolicy::Mini), Want::Nothing);
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Mini), Want::Mini);
+    }
+    #[test]
+    fn pin_over_fullscreen_off_disables_both_pinning_and_auto_mini() {
+        let mut policy = AutoMini::default();
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Off), Want::Nothing);
     }
 }
