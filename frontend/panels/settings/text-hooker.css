@@ -465,3 +465,13 @@
   display: block;
   font-size: var(--k-text-xs);
 }
+
+/* Custom hook process's program: typed, or Choose… from those running or on disk. */
+.th-process {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2);
+}
+.th-process > .k-field {
+  width: 11rem;
+}

@@ -1,4 +1,5 @@
-/* Hook another process (HookProcessDialog.tsx): a filter over the running games, one per row. */
+/* Custom hook process (HookProcessDialog.tsx): a filter over the running games, one per row, and
+   Browse… at the footer's far left, for a game not running yet. */
 .hp-dialog {
   width: min(32rem, calc(100vw - 2rem));
 }

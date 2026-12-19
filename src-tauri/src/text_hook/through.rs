@@ -5,12 +5,11 @@
 //! Two ways to the game's own process, tried in order whenever a window is resolved for hooking
 //! (`texthook_targets`, `texthook_start`):
 //!
-//! - **Linked by the reader.** A game's record in `textHookerGames` can name the app whose window
-//!   shows it (`hookWindow`, Settings → Text Hooker → the game → Advanced, or "Hook another
-//!   process" on the source panel). Both sides are matched by program file name, lowercased
-//!   (`process::program_name`), so a game moved to another folder, or seen through another drive
-//!   letter or sandbox, still matches. Several games can be linked to one app: whichever of them
-//!   is running is hooked, the most recently hooked first.
+//! - **Chosen by the reader.** The record in `textHookerGames` of the window's own program can name
+//!   another process to hook (`customHookProcess` on, `hookProcess` the program: Settings → Text
+//!   Hooker → the app → Hooking → Custom hook process, or Hook on the source panel's Text menu).
+//!   Both are matched by program file name, lowercased (`process::program_name`), so an app or a
+//!   game moved to another folder, or seen through another drive letter or sandbox, still matches.
 //! - **Found under gamescope.** gamescope starts the game itself, so a Windows game it runs is one
 //!   of its descendants: the deepest one that can be hooked is taken, without any setting.
 //!
@@ -23,32 +22,27 @@ use serde_json::Value;
 pub struct Via {
     /// The program whose window was captured (`gamescope`, `ShaderGlass.exe`).
     pub app: String,
-    /// Found under gamescope, rather than linked by the reader.
+    /// Found under gamescope, rather than chosen by the reader.
     pub auto: bool,
 }
 
-/// The programs (lowercased file names) of the games the reader linked to windows of program
-/// `app`, the most recently hooked first. A game linked to itself is left out.
-pub fn linked_games(games: &Value, app: &str) -> Vec<String> {
+/// The program (lowercased file name) the reader chose to hook for windows of program `app`: its
+/// record's `hookProcess`, while Custom hook process is on. Of two records of the program (two
+/// copies installed), the most recently hooked one's.
+pub fn custom_process(games: &Value, app: &str) -> Option<String> {
     let app = program_name(app);
-    let Some(games) = games.as_object() else { return Vec::new() };
-    let mut linked: Vec<(u64, String)> = games
+    let games = games.as_object()?;
+    games
         .iter()
-        .filter(|(_, game)| game["hookWindow"].as_str().is_some_and(|w| program_name(w) == app))
-        .map(|(key, game)| {
+        .filter(|(key, game)| program_name(game["exe"].as_str().unwrap_or(key)) == app)
+        .filter(|(_, game)| game["customHookProcess"].as_bool() == Some(true))
+        .filter_map(|(_, game)| {
+            let name = program_name(game["hookProcess"].as_str()?);
             let when = game["hookedAt"].as_u64().or_else(|| game["addedAt"].as_u64()).unwrap_or(0);
-            (when, program_name(game["exe"].as_str().unwrap_or(key)))
+            (!name.is_empty() && name != app).then_some((when, name))
         })
-        .filter(|(_, name)| !name.is_empty() && *name != app)
-        .collect();
-    linked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let mut out: Vec<String> = Vec::new();
-    for (_, name) in linked {
-        if !out.contains(&name) {
-            out.push(name);
-        }
-    }
-    out
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)))
+        .map(|(_, name)| name)
 }
 
 /// The running process of the first game in `wanted` that is running, other than the window's
@@ -85,8 +79,8 @@ pub fn is_wrapper(app: &str) -> bool {
     program_name(app).starts_with("gamescope")
 }
 
-/// The process to hook for a window owned by process `pid`, running program `app`: a game the
-/// reader linked to `app` that is running, else for a gamescope window that cannot be hooked
+/// The process to hook for a window owned by process `pid`, running program `app`: the process
+/// the reader chose for `app`, while it runs, else for a gamescope window that cannot be hooked
 /// itself the game under it, else `pid`. `running` lists the processes (asked for only when
 /// needed: listing them reads every process); `hookable` says whether one can be hooked.
 pub fn resolve(
@@ -97,7 +91,7 @@ pub fn resolve(
     hookable: impl Fn(u32) -> bool,
 ) -> (u32, Option<Via>) {
     let Some(app) = app else { return (pid, None) };
-    let wanted = linked_games(games, app);
+    let wanted: Vec<String> = custom_process(games, app).into_iter().collect();
     let wrapper = is_wrapper(app);
     if wanted.is_empty() && !wrapper {
         return (pid, None);
@@ -141,22 +135,26 @@ mod tests {
     }
 
     #[test]
-    fn games_are_linked_to_an_app_by_program_name_newest_first() {
+    fn the_process_chosen_for_an_app_is_found_by_program_name() {
         let games = json!({
-            "c:\\games\\a\\game.exe": { "exe": "C:\\Games\\A\\Game.exe", "hookWindow": "ShaderGlass.exe", "hookedAt": 10 },
-            "/home/me/games/b/other.exe": { "exe": "/home/me/Games/B/Other.exe", "hookWindow": "shaderglass.exe", "hookedAt": 20 },
-            "c:\\games\\c\\third.exe": { "exe": "C:\\Games\\C\\Third.exe", "hookWindow": "gamescope" },
-            "c:\\shaderglass\\shaderglass.exe": { "exe": "C:\\ShaderGlass\\ShaderGlass.exe", "hookWindow": "ShaderGlass.exe" },
-            "c:\\games\\d\\plain.exe": { "exe": "C:\\Games\\D\\Plain.exe" }
+            "c:\\tools\\shaderglass.exe": { "exe": "C:\\Tools\\ShaderGlass.exe", "customHookProcess": true, "hookProcess": "Game.exe", "hookedAt": 10 },
+            "d:\\shaderglass\\shaderglass.exe": { "exe": "D:\\ShaderGlass\\ShaderGlass.exe", "customHookProcess": true, "hookProcess": "C:\\Games\\Other.exe", "hookedAt": 20 },
+            "/usr/bin/gamescope": { "exe": "/usr/bin/gamescope", "customHookProcess": false, "hookProcess": "Third.exe" },
+            "c:\\games\\self.exe": { "exe": "C:\\Games\\Self.exe", "customHookProcess": true, "hookProcess": "self.exe" },
+            "c:\\games\\empty.exe": { "exe": "C:\\Games\\Empty.exe", "customHookProcess": true, "hookProcess": " " }
         });
-        assert_eq!(linked_games(&games, "C:\\Tools\\ShaderGlass.exe"), vec!["other.exe", "game.exe"]);
-        assert_eq!(linked_games(&games, "gamescope"), vec!["third.exe"]);
-        assert!(linked_games(&games, "plain.exe").is_empty());
-        assert!(linked_games(&Value::Null, "gamescope").is_empty());
+        // The most recently hooked of two copies, by file name whatever the path.
+        assert_eq!(custom_process(&games, "shaderglass.exe").as_deref(), Some("other.exe"));
+        // Switched off, kept for later: not used.
+        assert_eq!(custom_process(&games, "gamescope"), None);
+        assert_eq!(custom_process(&games, "Self.exe"), None);
+        assert_eq!(custom_process(&games, "Empty.exe"), None);
+        assert_eq!(custom_process(&games, "plain.exe"), None);
+        assert_eq!(custom_process(&Value::Null, "gamescope"), None);
     }
 
     #[test]
-    fn a_linked_game_is_found_running_by_name_at_its_first_process() {
+    fn a_chosen_process_is_found_running_by_name_at_its_first_process() {
         let mut running = gamescope_tree();
         // A Chromium game: its renderers run the same program under it.
         running.push(r(400, 1, "Electron Game.exe"));
@@ -185,12 +183,13 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_game_wins_over_the_window_and_over_gamescope_s_own_finding() {
-        let games = json!({ "other": { "exe": "D:\\Other.exe", "hookWindow": "ShaderGlass.exe" } });
+    fn the_chosen_process_wins_over_the_window_and_over_gamescope_s_own_finding() {
+        let games =
+            json!({ "sg": { "exe": "C:\\ShaderGlass.exe", "customHookProcess": true, "hookProcess": "Other.exe" } });
         // ShaderGlass on Windows can be hooked itself; the link still goes to the game.
         let (pid, via) = resolve(200, Some("ShaderGlass.exe"), &games, gamescope_tree, |_| true);
         assert_eq!((pid, via), (300, Some(Via { app: "ShaderGlass.exe".into(), auto: false })));
-        let games = json!({ "other": { "exe": "D:\\Other.exe", "hookWindow": "gamescope" } });
+        let games = json!({ "/usr/bin/gamescope": { "customHookProcess": true, "hookProcess": "Other.exe" } });
         let (pid, via) = resolve(100, Some("gamescope"), &games, gamescope_tree, |p| p == 104);
         assert_eq!((pid, via.map(|v| v.auto)), (300, Some(false)));
     }
@@ -200,8 +199,9 @@ mod tests {
         let unlisted = || -> Vec<Running> { panic!("processes listed for an ordinary window") };
         assert_eq!(resolve(300, Some("Other.exe"), &json!({}), unlisted, |_| true), (300, None));
         assert_eq!(resolve(300, None, &json!({}), unlisted, |_| true), (300, None));
-        // A linked game that is not running: the window's own process.
-        let games = json!({ "g": { "exe": "C:\\G\\Gone.exe", "hookWindow": "ShaderGlass.exe" } });
+        // A chosen process that is not running: the window's own process.
+        let games =
+            json!({ "sg": { "exe": "C:\\ShaderGlass.exe", "customHookProcess": true, "hookProcess": "Gone.exe" } });
         assert_eq!(resolve(200, Some("ShaderGlass.exe"), &games, gamescope_tree, |_| true), (200, None));
     }
 }

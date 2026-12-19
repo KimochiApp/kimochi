@@ -22,7 +22,8 @@
 //! and Textractor follow as for any other game.
 //!
 //! A game shown through another app's window (gamescope, ShaderGlass) is hooked at its own process,
-//! found under gamescope or linked by the reader to that app (`through.rs`). The reader can choose LunaHook for a game instead
+//! found under gamescope or chosen by the reader for that app (`through.rs`). The reader can choose
+//! LunaHook for a game instead
 //! (`textHookerGames.<exe>.engine`), and switch between the two while it is hooked.
 pub mod agent;
 pub mod clean;
@@ -1744,10 +1745,10 @@ fn hook_games() -> Value {
 /// that is another (`through.rs`), with how that was found.
 fn hook_pid(source_id: &str, games: &Value) -> Option<(u32, Option<through::Via>)> {
     let pid = window_pid(source_id)?;
-    // Off Linux only a link can lead elsewhere (gamescope is Linux's): with none, the program is
-    // not looked up at all.
-    let linked = games.as_object().is_some_and(|g| g.values().any(|game| game["hookWindow"].is_string()));
-    if !linked && !cfg!(target_os = "linux") {
+    // Off Linux only a custom hook process can lead elsewhere (gamescope is Linux's): with none, the
+    // program is not looked up at all.
+    let custom = games.as_object().is_some_and(|g| g.values().any(|game| game["customHookProcess"] == true));
+    if !custom && !cfg!(target_os = "linux") {
         return Some((pid, None));
     }
     let app = process::program(pid);
@@ -1824,13 +1825,21 @@ pub async fn texthook_targets(source_ids: Vec<String>) -> Result<Value, String> 
 }
 
 /// The processes that can be hooked, for the reader to choose the one a window shows when that is
-/// not the window's own (Settings → Text Hooker → a game → Advanced): each program once, by name.
-/// With `source_id`, the program of that window too, which the chosen game is linked to.
+/// not the window's own (Custom hook process, Settings → Text Hooker → a game → Hooking, or Hook on
+/// the source panel): each program once, by name. With `source_id`, that window's program too
+/// (`window`, its file name, and `windowExe`, its path: the record the choice is kept in).
 #[tauri::command]
 pub async fn texthook_processes(source_id: Option<String>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let window_pid = source_id.as_deref().and_then(window_pid);
         let window = window_pid.and_then(process::program);
+        let window_exe = window_pid.and_then(|pid| {
+            process::target(pid)
+                .map(|t| t.exe)
+                .ok()
+                .or_else(|| process::exe_path(pid))
+                .map(|p| p.to_string_lossy().into_owned())
+        });
         let mut seen = std::collections::BTreeSet::new();
         let mut processes: Vec<Value> = process::running()
             .into_iter()
@@ -1849,7 +1858,7 @@ pub async fn texthook_processes(source_id: Option<String>) -> Result<Value, Stri
             })
             .collect();
         processes.sort_by_cached_key(|p| p["name"].as_str().unwrap_or_default().to_lowercase());
-        json!({ "window": window, "processes": processes })
+        json!({ "window": window, "windowExe": window_exe, "processes": processes })
     })
     .await
     .map_err(|e| e.to_string())

@@ -39,6 +39,11 @@ fn parent_in_stat(stat: &str) -> Option<u32> {
     stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
 }
 
+/// The path of the program process `pid` runs (the host's, under Flatpak), hookable or not.
+pub fn exe_path(pid: u32) -> Option<std::path::PathBuf> {
+    crate::flatpak::procfs::read_link(pid, "exe").ok()
+}
+
 /// The program process `pid` runs: a Windows program under Wine (or an x86 emulator) by the name
 /// on its command line (`Game.exe`), anything else by its executable's file name.
 pub fn program(pid: u32) -> Option<String> {

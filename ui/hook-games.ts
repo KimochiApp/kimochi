@@ -105,12 +105,14 @@ export interface HookGame extends Partial<Omit<HookSettings, 'textSize'>> {
   /** H-codes inserted each time the game is hooked. */
   hookCodes?: string[]
   /**
-   * The program whose window shows this game, when that is another app's (gamescope, ShaderGlass):
-   * choosing a window of that program hooks this game's own process while it runs
-   * (text_hook/through.rs). Matched by file name (`programName`), never by path. Set under
-   * Advanced in Settings → Text Hooker, or with Hook another process on the source panel.
+   * Custom hook process: for an app whose window shows a game running in a process of its own
+   * (gamescope, ShaderGlass), choosing the app's window hooks `hookProcess` instead, while it runs
+   * (text_hook/through.rs). The program is matched by file name (`programName`), never by path.
+   * Turned off, the program is kept for turning it on again.
    */
-  hookWindow?: string
+  customHookProcess?: boolean
+  /** The program Custom hook process hooks (`Game.exe`). */
+  hookProcess?: string
   /**
    * What hooks the game, when it has an Agent script (text_hook/agent): the script (`agent`, the
    * default) or LunaHook (`luna`). Chosen on its card.
@@ -137,39 +139,33 @@ export type HookGames = Record<string, HookGame>
 
 export const gameKey = (exe: string): string => exe.toLowerCase()
 
-/** A program's file name, lowercased: how a game and the app showing it are matched (`hookWindow`). */
+/** A program's file name, lowercased: how an app and the process hooked for it are matched. */
 export const programName = (path: string): string => (path.trim().split(/[\\/]/).pop() ?? '').toLowerCase()
 
-/** The games shown through windows of program `app` (`hookWindow`), by key, the most recent first. */
-export function gamesShownThrough(games: HookGames, app: string): [string, HookGame][] {
+/** The program a game's record hooks in place of its own, while Custom hook process is on. */
+export const customProcess = (game: HookGame | null | undefined): string | null =>
+  game?.customHookProcess && game.hookProcess?.trim() ? game.hookProcess.trim() : null
+
+/** The record (key and game) of program `app` that has a custom hook process on, if any. */
+export function customProcessRecord(games: HookGames, app: string): [string, HookGame] | null {
   const name = programName(app)
-  return Object.entries(games)
-    .filter(
-      ([key, game]) => game.hookWindow && programName(game.hookWindow) === name && programName(game.exe ?? key) !== name
-    )
-    .sort(([, a], [, b]) => (b.hookedAt ?? b.addedAt ?? 0) - (a.hookedAt ?? a.addedAt ?? 0))
+  return (
+    Object.entries(games).find(([key, game]) => programName(game.exe ?? key) === name && customProcess(game)) ?? null
+  )
 }
 
 /**
- * The game at `exe` linked to windows of program `app`: a game not known yet is added (named
- * after its exe, as one first hooked is), and Text hooking comes on for it (linking it is asking
- * for it to be hooked).
+ * The app at `exe` with Custom hook process on, hooking `process` (a name or a path: its file name
+ * is kept). An app not known yet is added, named after its exe as a game first hooked is.
  */
-export function withHookWindow(game: HookGame, exe: string, app: string, now: number): HookGame {
+export function withHookProcess(game: HookGame, exe: string, process: string, now: number): HookGame {
   return {
     ...game,
     exe: game.exe ?? exe,
     addedAt: game.addedAt ?? now,
-    textHook: true,
-    hookWindow: app
+    customHookProcess: true,
+    hookProcess: process.trim().split(/[\\/]/).pop() ?? process
   }
-}
-
-/** The game without its link to another app's window. */
-export function withoutHookWindow(game: HookGame): HookGame {
-  const next = { ...game }
-  delete next.hookWindow
-  return next
 }
 
 /** Whether Text hooking is on for a game: the reader's switch, else on for a game hooked before. */

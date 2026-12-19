@@ -346,7 +346,18 @@ const MAIN: Surface = {
           param: 'source',
           label: 'Chosen source',
           default: 'window:101',
-          options: SOURCES.map((s) => ({ value: s.id, label: s.name }))
+          options: [
+            ...SOURCES.map((s) => ({ value: s.id, label: s.name })),
+            // `?gamescope=1` (preview-setup.ts): a game upscaled by gamescope, hooked through it (#459).
+            { value: 'window:109', label: 'gamescope (needs “gamescope window”)' }
+          ]
+        },
+        {
+          kind: 'toggle',
+          param: 'gamescope',
+          label: 'gamescope window',
+          on: '1',
+          help: 'Adds a gamescope window that cannot be hooked itself: Hook in its Text menu picks the game’s process.'
         },
         { kind: 'toggle', param: 'auto', label: 'Auto OCR', on: '1', off: '0', default: true },
         { kind: 'toggle', param: 'crop', label: 'Crop region', on: '1' },

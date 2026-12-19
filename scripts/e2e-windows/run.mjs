@@ -350,7 +350,7 @@ async function hookScenario() {
         await click(p, 'button[aria-label="Choose a source"]')
       else await click(p, 'button.src-card')
       await sleep(150)
-      // A game is hooked from its window: choose the window, then choose Hook in the Text select
+      // A game is hooked from its window: choose the window, then choose Hook in the Text menu
       // under its card (the Text hooking switch it replaced went with the unified sidebar).
       await click(p, '[role="menuitem"]', 'Window or screen')
       await sleep(350)
@@ -367,11 +367,11 @@ async function hookScenario() {
         const hook = await until(
           () =>
             p.eval(
-              `Boolean([...document.querySelectorAll('[role="option"]')].find(o=>o.innerText.startsWith('Hook')&&!o.hasAttribute('data-disabled')))`
+              `Boolean([...document.querySelectorAll('[role="menuitem"]')].find(o=>o.innerText.startsWith('Hook')&&!o.hasAttribute('data-disabled')))`
             ),
           10000
         ).catch(() => false)
-        if (hook) await click(p, '[role="option"]', 'Hook')
+        if (hook) await click(p, '[role="menuitem"]', 'Hook')
         await sleep(500)
       }
       await until(on, 5000)

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import { load } from './load.mjs'
 const {
   exeFolder,
-  gamesShownThrough,
+  customProcess,
+  customProcessRecord,
   programName,
-  withHookWindow,
-  withoutHookWindow,
+  withHookProcess,
   hookCardShow,
   hookGameName,
   hookSettings,
@@ -111,31 +111,36 @@ test('the Line delay is 100 ms unless the reader chose one, for every game or fo
   assert.equal(hookSettings({ flushMs: 50 }, { flushMs: 300 }).flushMs, 300)
 })
 
-test('a game shown through another app’s window is linked to that app by program name', () => {
+test('an app’s custom hook process is found by program name, and only while it is on', () => {
   assert.equal(programName('C:\\Games\\VN\\Game.EXE'), 'game.exe')
   assert.equal(programName('/usr/bin/gamescope'), 'gamescope')
   const games = {
-    'c:\\games\\a\\game.exe': { exe: 'C:\\Games\\A\\Game.exe', hookWindow: 'ShaderGlass.exe', hookedAt: 5 },
-    '/home/me/b/other.exe': { exe: '/home/me/B/Other.exe', hookWindow: 'shaderglass.exe', addedAt: 9 },
-    'c:\\tools\\shaderglass.exe': { exe: 'C:\\Tools\\ShaderGlass.exe', hookWindow: 'ShaderGlass.exe' },
+    'c:\\tools\\shaderglass.exe': {
+      exe: 'C:\\Tools\\ShaderGlass.exe',
+      customHookProcess: true,
+      hookProcess: 'Game.exe'
+    },
+    '/usr/bin/gamescope': { exe: '/usr/bin/gamescope', customHookProcess: false, hookProcess: 'Other.exe' },
     'c:\\games\\c\\plain.exe': { exe: 'C:\\Games\\C\\Plain.exe' }
   }
-  assert.deepEqual(
-    gamesShownThrough(games, 'C:\\Tools\\ShaderGlass.exe').map(([key]) => key),
-    ['/home/me/b/other.exe', 'c:\\games\\a\\game.exe'],
-    'the most recent first; the app itself is not its own game'
-  )
-  assert.deepEqual(gamesShownThrough(games, 'gamescope'), [])
+  assert.deepEqual(customProcessRecord(games, 'shaderglass.exe')?.[0], 'c:\\tools\\shaderglass.exe')
+  assert.equal(customProcessRecord(games, 'gamescope'), null, 'turned off')
+  assert.equal(customProcessRecord(games, 'Plain.exe'), null)
+  assert.equal(customProcess(games['/usr/bin/gamescope']), null)
+  assert.equal(customProcess({ customHookProcess: true, hookProcess: '  ' }), null)
 })
 
-test('linking a game to an app adds it if new, turns Text hooking on, and can be undone', () => {
-  const linked = withHookWindow({}, 'Z:\\Games\\Game.exe', 'gamescope', 42)
-  assert.deepEqual(linked, { exe: 'Z:\\Games\\Game.exe', addedAt: 42, textHook: true, hookWindow: 'gamescope' })
-  const known = { exe: 'C:\\G\\Game.exe', addedAt: 1, textHook: false, flushMs: 300 }
-  assert.deepEqual(withHookWindow(known, 'C:\\G\\Game.exe', 'ShaderGlass.exe', 42), {
-    ...known,
-    textHook: true,
-    hookWindow: 'ShaderGlass.exe'
+test('choosing an app’s custom hook process adds the app if new and keeps the file name alone', () => {
+  assert.deepEqual(withHookProcess({}, '/usr/bin/gamescope', '/home/me/Games/Night Harbor/NightHarbor.exe', 42), {
+    exe: '/usr/bin/gamescope',
+    addedAt: 42,
+    customHookProcess: true,
+    hookProcess: 'NightHarbor.exe'
   })
-  assert.deepEqual(withoutHookWindow({ ...known, hookWindow: 'gamescope' }), known, 'Text hooking stays as it was')
+  const known = { exe: 'C:\\T\\ShaderGlass.exe', addedAt: 1, flushMs: 300 }
+  assert.deepEqual(withHookProcess(known, 'C:\\T\\ShaderGlass.exe', ' Game.exe ', 42), {
+    ...known,
+    customHookProcess: true,
+    hookProcess: 'Game.exe'
+  })
 })

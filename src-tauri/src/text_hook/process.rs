@@ -276,6 +276,12 @@ mod imp {
         processes().into_iter().map(|(pid, ppid, name)| Running { pid, ppid, name }).collect()
     }
 
+    /// The path of the program process `pid` runs, hookable or not.
+    pub fn exe_path(pid: u32) -> Option<PathBuf> {
+        let query = Owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?);
+        image(query.0)
+    }
+
     /// The name of the program process `pid` runs.
     pub fn program(pid: u32) -> Option<String> {
         processes().into_iter().find(|(p, _, _)| *p == pid).map(|(_, _, name)| name)
@@ -283,7 +289,7 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{age, game_processes, program, running, target};
+pub use imp::{age, exe_path, game_processes, program, running, target};
 
 /// Not known off Windows.
 #[cfg(not(windows))]
@@ -292,9 +298,9 @@ pub fn age(_pid: u32) -> Option<std::time::Duration> {
 }
 
 #[cfg(target_os = "linux")]
-pub use super::linux::{program, running, target};
+pub use super::linux::{exe_path, program, running, target};
 #[cfg(target_os = "macos")]
-pub use super::macos::{program, running, target};
+pub use super::macos::{executable as exe_path, program, running, target};
 /// Under Wine, the window's process alone; its engine children are found inside the prefix
 /// (`wine::windows_targets`), where the parent links are.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -316,6 +322,10 @@ pub fn running() -> Vec<Running> {
 }
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn program(_pid: u32) -> Option<String> {
+    None
+}
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub fn exe_path(_pid: u32) -> Option<std::path::PathBuf> {
     None
 }
 
