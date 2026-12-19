@@ -8,6 +8,11 @@
  * Opened from the source panel's Text menu, for the chosen window (`sourceId`: native names its
  * program and where it is), and from Settings → Text Hooker → an app → Custom hook process
  * (`app`). What is done with the choice is the opener's (`onChoose`).
+ *
+ * Opened by Hook on a window that cannot be hooked (`reason`), it says so first and explains when
+ * another process is the answer, before any list: most such windows are not a game shown through
+ * another app, and a list straight away reads as "pick anything and it hooks". Cancel there
+ * changes nothing (the Text choice stays as it was).
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AppWindow, FolderOpen, RefreshCw } from 'lucide-react'
@@ -32,6 +37,8 @@ interface Props {
   app?: string | null
   /** What that app is called, where Kimochi knows it by a name of its own (in Settings). */
   appLabel?: string | null
+  /** Why the window cannot be hooked itself, when Hook was chosen for it: said first. */
+  reason?: string | null
   /** The process chosen (`exe` its path), with the window's program; the dialog closes after. */
   onChoose: (process: { name: string; exe: string }, window: HookWindowApp) => Promise<void> | void
 }
@@ -45,7 +52,15 @@ export function HookProcessDialog(props: Props): ReactNode {
   )
 }
 
-function Picker({ onOpenChange, sourceId, app, appLabel, onChoose }: Props): ReactNode {
+/** A reason as a sentence of its own: capitalised, with its full stop. */
+const sentence = (text: string): string => {
+  const trimmed = text.trim()
+  const capital = trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
+  return /[.!?。]$/.test(capital) ? capital : `${capital}.`
+}
+
+function Picker({ onOpenChange, sourceId, app, appLabel, reason, onChoose }: Props): ReactNode {
+  const [explained, setExplained] = useState(!reason)
   // The list, with which Refresh it answers: older than `asked`, a new one is on its way.
   const [found, setFound] = useState<{
     asked: number
@@ -104,6 +119,30 @@ function Picker({ onOpenChange, sourceId, app, appLabel, onChoose }: Props): Rea
     await choose({ name: path.split(/[\\/]/).pop() ?? path, exe: path })
   }
 
+  if (!explained)
+    return (
+      <DialogContent
+        className="hp-dialog"
+        title="This window can’t be hooked"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={() => setExplained(true)}>
+              Choose the game…
+            </Button>
+          </>
+        }
+      >
+        <p className="hp-why">{sentence(reason ?? '')}</p>
+        <p className="hp-why">
+          If this window is showing a game that runs as a program of its own, as with gamescope or ShaderGlass, you can
+          hook the game instead.
+        </p>
+      </DialogContent>
+    )
+
   return (
     <DialogContent
       className="hp-dialog"
@@ -149,7 +188,7 @@ function Picker({ onOpenChange, sourceId, app, appLabel, onChoose }: Props): Rea
         >
           {found.processes.length
             ? 'Try another name, or clear the filter.'
-            : 'Start the game and Refresh, or Browse for its program.'}
+            : 'Don’t see your game? Start it, then Refresh, or Browse for its program.'}
         </EmptyState>
       ) : (
         <div className="hp-list" role="listbox" aria-label="Running programs">

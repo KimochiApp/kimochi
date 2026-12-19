@@ -1192,7 +1192,8 @@ export function SourcePanel({
   )
   // Custom hook process: the game a window shows when it is not the window's own (gamescope,
   // ShaderGlass), chosen from those running, kept on the window's program's record.
-  const [pickingProcess, setPickingProcess] = useState(false)
+  // `'why'`: opened by Hook on a window that cannot be hooked, so the picker says why first.
+  const [pickingProcess, setPickingProcess] = useState<false | 'why' | 'list'>(false)
   const [textMenuOpen, setTextMenuOpen] = useState(false)
   // A Text Hooker source restored at launch (or changed from elsewhere) is hooked again: a window
   // shared through the portal once it is linked to its game's window (`useHookTarget`).
@@ -1543,7 +1544,7 @@ export function SourcePanel({
                     </MenuPrimitive.SubTrigger>
                     <MenuSubContent>
                       {source.type === 'window' && (
-                        <MenuItem icon={<AppWindow />} onSelect={() => setPickingProcess(true)}>
+                        <MenuItem icon={<AppWindow />} onSelect={() => setPickingProcess('list')}>
                           Choose process…
                         </MenuItem>
                       )}
@@ -1567,14 +1568,14 @@ export function SourcePanel({
                   className="k-menu-item k-menu-item-described"
                   disabled={disabled}
                   onSelect={() => {
-                    if (picks) setPickingProcess(true)
+                    if (picks) setPickingProcess('why')
                     else if (option !== mode) void chooseText(option)
                   }}
                 >
                   <span className="k-menu-item-label">
                     {label}
                     <span className="k-menu-item-description">
-                      {picks ? 'Choose the game’s process' : disabled ? hookReason : TEXT_MODE_INFO[option].tagline}
+                      {option === 'hook' && hookReason !== null ? hookReason : TEXT_MODE_INFO[option].tagline}
                     </span>
                   </span>
                   {option === mode && (
@@ -1599,9 +1600,11 @@ export function SourcePanel({
         )}
         {(mode === 'clipboard' || mode === 'websocket') && <ExternalLineBox source={mode} />}
         <HookProcessDialog
-          open={pickingProcess}
-          onOpenChange={setPickingProcess}
+          open={pickingProcess !== false}
+          onOpenChange={(open) => setPickingProcess(open ? 'list' : false)}
           sourceId={source.sourceId}
+          appLabel={source.appName || source.name || null}
+          reason={pickingProcess === 'why' ? hookReason : null}
           onChoose={chooseProcess}
         />
       </div>

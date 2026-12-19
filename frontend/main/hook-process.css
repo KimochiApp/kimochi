@@ -85,3 +85,10 @@
 .hp-error {
   color: var(--k-danger-text);
 }
+/* Hook on a window that cannot be hooked: why, and when another process is the answer. */
+.hp-why {
+  margin: 0;
+  color: var(--k-text-2);
+  font-size: var(--k-text-sm);
+  line-height: var(--k-leading-md);
+}
