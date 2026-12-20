@@ -14,8 +14,10 @@ globalThis.fetch = async (input, init) => {
   return new Response('page')
 }
 const nativeCalls = []
+const frames = new Map()
 const invoke = async (command, args) => {
   nativeCalls.push([command, args])
+  if (frames.has(args.url)) return frames.get(args.url)
   if (args.url.includes('fail')) throw new Error('native: request failed (refused)')
   return {
     status: 200,
@@ -28,33 +30,51 @@ const logs = []
 const { installBackendFetch, installAudioValidity } = await import('../host/audio-bridge.js')
 installBackendFetch(invoke, (value) => logs.push(value))
 
-test('an ArrayBuffer frame from another realm (parent window) unpacks as a Response', async () => {
-  const header = JSON.stringify({ status: 200, statusText: 'OK', headers: [['content-type', 'application/json']] })
-  const payload = Buffer.concat([Buffer.from(`${header}\n`), Buffer.from('{"type":"audioSourceList"}')])
-  const otherRealmBuffer = vm.runInNewContext('Uint8Array.from(bytes).buffer', { bytes: payload })
-  assert.equal(otherRealmBuffer instanceof ArrayBuffer, false)
+function frame(body, status = 200, type = 'audio/mpeg') {
+  const header = JSON.stringify({ status, headers: [['content-type', type]] })
+  return Buffer.concat([Buffer.from(`${header}\n`), Buffer.from(body)])
+}
 
-  const prevInvoke = globalThis.__testInvoke
-  const { installBackendFetch: install } = await import(`../host/audio-bridge.js?cross-realm`)
-  const symbol = Symbol.for('kimochi.audioBridge.installed')
-  delete globalThis[symbol]
-  const origFetch = globalThis.fetch
-  install(
-    async () => otherRealmBuffer,
-    () => {}
-  )
-  try {
-    const response = await fetch('http://127.0.0.1:5050/?term=食べる&reading=たべる')
-    assert.equal(response.status, 200)
-    assert.equal(response.headers.get('content-type'), 'application/json')
-    assert.deepEqual(await response.json(), { type: 'audioSourceList' })
-  } finally {
-    globalThis.fetch = origFetch
-    void prevInvoke
+test('parent-window frames preserve the local audio list and binary audio for Anki', async () => {
+  const url = 'http://127.0.0.1:5050/?term=cat'
+  const clip = 'https://audio.example/cat.mp3'
+  const list = { type: 'audioSourceList', audioSources: [{ url: clip }] }
+  const audio = [0xff, 0xfb, 0, 10, 0x80]
+  const parent = vm.createContext()
+  for (const [href, bytes] of [
+    [url, frame(JSON.stringify(list), 200, 'application/json')],
+    [clip, frame(audio)]
+  ]) {
+    parent.bytes = bytes
+    const buffer = vm.runInContext('Uint8Array.from(bytes).buffer', parent)
+    assert.equal(buffer instanceof ArrayBuffer, false)
+    frames.set(href, buffer)
   }
+
+  const response = await fetch(url)
+  assert.equal(response.headers.get('content-type'), 'application/json')
+  assert.deepEqual(await response.json(), list)
+  assert.deepEqual([...new Uint8Array(await (await fetch(clip)).arrayBuffer())], audio)
 })
 
-test('a cross-origin GET goes through native code and comes back as a Response', async () => {
+test('byte arrays and offset views preserve HTTP errors and empty bodies', async () => {
+  const bytes = frame('missing', 404)
+  const padded = Uint8Array.of(0, ...bytes, 0)
+  for (const value of [Array.from(bytes), padded.subarray(1, -1), new DataView(padded.buffer, 1, bytes.length)]) {
+    const url = `https://audio.example/${value.constructor.name}`
+    frames.set(url, value)
+    const response = await fetch(url)
+    assert.equal(response.status, 404)
+    assert.equal(await response.text(), 'missing')
+  }
+  const url = 'https://audio.example/empty'
+  frames.set(url, Uint8Array.from(frame([], 204)).buffer)
+  const response = await fetch(url)
+  assert.equal(response.status, 204)
+  assert.equal(response.body, null)
+})
+
+test('a legacy base64 cross-origin GET goes through native code and comes back as a Response', async () => {
   const response = await fetch('http://127.0.0.1:5050/?term=食べる&reading=たべる')
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('content-type'), 'application/json')

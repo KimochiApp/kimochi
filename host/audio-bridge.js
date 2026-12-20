@@ -33,22 +33,20 @@ function unpackResponse(frame) {
   // Native sends JSON up to the first LF and raw bytes thereafter. Some IPC
   // transports deliver byte arrays instead of ArrayBuffers, and `invoke` from
   // the parent overlay window returns an ArrayBuffer from that realm.
-  const isBuffer =
-    frame instanceof ArrayBuffer ||
-    Array.isArray(frame) ||
-    ArrayBuffer.isView(frame) ||
-    Object.prototype.toString.call(frame) === '[object ArrayBuffer]'
-  if (isBuffer) {
-    const bytes = ArrayBuffer.isView(frame)
-      ? new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength)
-      : new Uint8Array(frame)
-    const end = bytes.indexOf(10)
-    if (end < 0) throw new Error('Missing extension response metadata')
-    const meta = JSON.parse(new TextDecoder().decode(bytes.subarray(0, end)))
-    return { ...meta, body: bytes.length > end + 1 ? bytes.subarray(end + 1) : null }
+  let bytes
+  if (ArrayBuffer.isView(frame)) {
+    bytes = new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength)
+  } else if (Array.isArray(frame) || Object.prototype.toString.call(frame) === '[object ArrayBuffer]') {
+    bytes = new Uint8Array(frame)
+  } else {
+    // Older native builds can still serve the page during development.
+    return { ...frame, body: frame.body ? Uint8Array.from(atob(frame.body), (c) => c.charCodeAt(0)) : null }
   }
-  // Older native builds can still serve the page during development.
-  return { ...frame, body: frame.body ? Uint8Array.from(atob(frame.body), (c) => c.charCodeAt(0)) : null }
+
+  const end = bytes.indexOf(10)
+  if (end < 0) throw new Error('Missing extension response metadata')
+  const meta = JSON.parse(new TextDecoder().decode(bytes.subarray(0, end)))
+  return { ...meta, body: bytes.length > end + 1 ? bytes.subarray(end + 1) : null }
 }
 
 /**
