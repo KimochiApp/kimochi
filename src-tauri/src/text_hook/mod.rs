@@ -1752,7 +1752,11 @@ fn hook_pid(source_id: &str, games: &Value) -> Option<(u32, Option<through::Via>
         return Some((pid, None));
     }
     let app = process::program(pid);
-    Some(through::resolve(pid, app.as_deref(), games, process::running, |p| process::target(p).ok().map(|t| t.pid)))
+    #[cfg(target_os = "linux")]
+    let running = linux::process_tree;
+    #[cfg(not(target_os = "linux"))]
+    let running = process::running;
+    Some(through::resolve(pid, app.as_deref(), games, running, |p| process::target(p).ok().map(|t| t.pid)))
 }
 
 /// Which of these window sources can be hooked, and why not when one cannot.

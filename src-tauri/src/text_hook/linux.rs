@@ -44,10 +44,19 @@ pub fn exe_path(pid: u32) -> Option<std::path::PathBuf> {
     crate::flatpak::procfs::read_link(pid, "exe").ok()
 }
 
+// Gamescope with CAP_SYS_NICE can deny access to /proc/<pid>/exe. Its Wayland
+// thread name still identifies the wrapper, never an executable to inject into.
+fn gamescope_program(comm: &str) -> Option<String> {
+    matches!(comm.trim_end(), "gamescope" | "gamescope-wl").then(|| "gamescope".into())
+}
+
 /// The program process `pid` runs: a Windows program under Wine (or an x86 emulator) by the name
 /// on its command line (`Game.exe`), anything else by its executable's file name.
 pub fn program(pid: u32) -> Option<String> {
-    let exe = crate::flatpak::procfs::read_link(pid, "exe").ok()?;
+    let Some(exe) = exe_path(pid) else {
+        let comm = std::fs::read_to_string(crate::flatpak::procfs::dir().join(pid.to_string()).join("comm")).ok()?;
+        return gamescope_program(&comm);
+    };
     if wine::is_wine_loader(&exe) || wine::is_x86_emulator(&exe) {
         let cmdline = crate::flatpak::procfs::read(pid, "cmdline").unwrap_or_default();
         let first = String::from_utf8_lossy(cmdline.split(|b| *b == 0).next().unwrap_or_default()).trim().to_string();
@@ -60,6 +69,12 @@ pub fn program(pid: u32) -> Option<String> {
 
 /// Every process Kimochi may look into (the reader's own), as the host sees them.
 pub fn running() -> Vec<Running> {
+    process_tree().into_iter().filter(|r| !r.name.is_empty()).collect()
+}
+
+/// Keep parent links across unreadable launchers. An unnamed process cannot match
+/// a custom program, and only target() decides whether a descendant can be hooked.
+pub fn process_tree() -> Vec<Running> {
     let proc = crate::flatpak::procfs::dir();
     let Ok(entries) = std::fs::read_dir(&proc) else { return Vec::new() };
     let mut out: Vec<Running> = entries
@@ -67,7 +82,7 @@ pub fn running() -> Vec<Running> {
         .filter_map(|entry| {
             let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
             let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
-            Some(Running { pid, ppid: parent_in_stat(&stat)?, name: program(pid)? })
+            Some(Running { pid, ppid: parent_in_stat(&stat)?, name: program(pid).unwrap_or_default() })
         })
         .collect();
     out.sort_by_key(|r| r.pid);
@@ -77,6 +92,27 @@ pub fn running() -> Vec<Running> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gamescope_without_an_exe_link_still_resolves_its_game_across_an_unreadable_launcher() {
+        let app = gamescope_program("gamescope-wl\n");
+        let tree = || {
+            vec![
+                Running { pid: 19657, ppid: 19656, name: String::new() },
+                Running { pid: 19658, ppid: 19657, name: "Game.exe".into() },
+                Running { pid: 19659, ppid: 1, name: "Other.exe".into() },
+            ]
+        };
+        let (pid, via) = super::super::through::resolve(19656, app.as_deref(), &serde_json::Value::Null, tree, |p| {
+            matches!(p, 19658 | 19659).then_some(p)
+        });
+        assert_eq!(pid, 19658);
+        assert_eq!(via.unwrap().app, "gamescope");
+        assert_eq!(gamescope_program("gamescope\n").as_deref(), Some("gamescope"));
+        assert_eq!(gamescope_program("gamescopereaper\n"), None);
+        assert_eq!(gamescope_program("gamescope-session"), None);
+        assert_eq!(gamescope_program("Game.exe"), None);
+    }
 
     #[test]
     fn the_parent_is_read_past_a_name_with_spaces_and_parentheses() {
