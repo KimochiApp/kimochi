@@ -274,7 +274,7 @@ pub(super) fn bind(
         }
         Ok(())
     };
-    Ok(Bound { report, available: true, listen: Some(Box::new(listen)) })
+    Ok(Bound { report, available: true, listen: Some(Box::new(listen)), handed_on: None })
 }
 
 #[derive(Default)]

@@ -8,13 +8,17 @@
 //! - `hyprland`: the portal, plus the binds Hyprland needs before it fires one (`hyprland_binds`).
 //! - `gnome`: Kimochi's GNOME Shell extension, when it is running.
 //! - `niri`: binds written to `~/.config/niri/kimochi.kdl`, for a niri without the portal.
+//! - `xx_hotkey`: the `xx-hotkey-v1` Wayland protocol, first wherever the compositor offers it
+//!   (Hyprland 0.57, niri after 26.04, FlakeWM).
 //!
 //! A backend that cannot bind hands over to the next in the plan (on niri: the portal, then the
-//! kdl binds), so a shortcut is never bound twice.
+//! kdl binds), so a shortcut is never bound twice. `xx_hotkey` binds what it can and hands the
+//! rest on (`Bound::handed_on`): those shortcuts, and only those, go to the next backend.
 mod gnome;
 mod hyprland;
 pub mod niri;
 mod portal;
+mod xx_hotkey;
 
 use crate::{
     actions,
@@ -54,6 +58,9 @@ pub(super) struct Bound {
     /// Runs on the backend's thread until the shortcuts change, for a backend that is told of
     /// presses (the portal's signals); `None` when presses reach Kimochi some other way.
     pub listen: Option<Box<dyn FnOnce() -> Result<(), String> + Send>>,
+    /// `Some`: this backend bound only part of the set, and the plan goes on with these (maybe
+    /// none) on the next backend. `None`: it took the whole set, and the plan ends.
+    pub handed_on: Option<Vec<Shortcut>>,
 }
 
 /// One way of binding global shortcuts on this desktop.
@@ -71,18 +78,25 @@ pub(super) trait Backend: Sync {
     fn rebinds_in_place(&self) -> bool {
         false
     }
+    /// Whether it binds something of its own even when handed no shortcut (Hyprland: the held
+    /// dictionary Shift), so it still runs after a backend that bound every shortcut.
+    fn binds_extras(&self) -> bool {
+        false
+    }
 }
 
 /// The backends, in the order `plan` names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
+    XxHotkey,
     Gnome,
     Hyprland,
     Portal,
     Niri,
 }
 
-const BACKENDS: [(Kind, &dyn Backend); 4] = [
+const BACKENDS: [(Kind, &dyn Backend); 5] = [
+    (Kind::XxHotkey, &xx_hotkey::XxHotkey),
     (Kind::Gnome, &gnome::Gnome),
     (Kind::Hyprland, &hyprland::Hyprland),
     (Kind::Portal, &portal::Portal),
@@ -103,13 +117,28 @@ pub(super) struct Facts {
     /// On niri: a GlobalShortcuts portal that can grab keys there (niri itself serves
     /// `org.gnome.Shell` for xdg-desktop-portal-gnome, after 26.04).
     pub niri_portal: bool,
+    /// The compositor advertises `xx_hotkey_manager_v1`.
+    pub xx_hotkey: bool,
 }
 
-/// The backends to try, best first.
+/// The backends to try, best first. Where the compositor offers `xx-hotkey-v1`, it goes first and
+/// the session's usual plan follows unchanged, for what it hands on (and on Hyprland the held
+/// Shift); elsewhere the usual plan is all there is.
 pub(super) fn plan(facts: Facts) -> Vec<Kind> {
+    // Kimochi's GNOME extension wins wherever it runs.
     if facts.gnome_extension {
-        vec![Kind::Gnome]
-    } else if facts.hyprland {
+        return vec![Kind::Gnome];
+    }
+    let usual = usual_plan(facts);
+    if facts.xx_hotkey {
+        [Kind::XxHotkey].into_iter().chain(usual).collect()
+    } else {
+        usual
+    }
+}
+
+fn usual_plan(facts: Facts) -> Vec<Kind> {
+    if facts.hyprland {
         vec![Kind::Hyprland]
     } else if facts.niri && facts.niri_portal {
         vec![Kind::Portal, Kind::Niri]
@@ -123,11 +152,14 @@ pub(super) fn plan(facts: Facts) -> Vec<Kind> {
 fn facts() -> Facts {
     let compositor = super::session().compositor.as_deref().unwrap_or("").to_ascii_lowercase();
     let niri = compositor == "niri";
+    let gnome_extension = super::gnome::status()["nativeShortcuts"] == true;
     Facts {
-        gnome_extension: super::gnome::status()["nativeShortcuts"] == true,
+        gnome_extension,
         hyprland: compositor.contains("hypr"),
         niri,
         niri_portal: niri && niri::portal_ready(),
+        // Not asked where the extension wins: no connection is opened for nothing.
+        xx_hotkey: !gnome_extension && xx_hotkey::advertised(),
     }
 }
 
@@ -223,10 +255,10 @@ fn halt(all: bool) {
     AVAILABLE.store(false, Ordering::SeqCst);
 }
 
-/// Stop the in-place backends other than `winner` (`None`: all of them).
-fn stop_in_place(winner: Option<Kind>) {
+/// Stop the in-place backends other than `winners`.
+fn stop_in_place(winners: &[Kind]) {
     for (kind, backend) in BACKENDS {
-        if backend.rebinds_in_place() && Some(kind) != winner {
+        if backend.rebinds_in_place() && !winners.contains(&kind) {
             backend.stop();
         }
     }
@@ -285,42 +317,169 @@ pub fn apply(app: &tauri::AppHandle, settings: &Arc<Settings>, suspended: bool) 
     let run = Run { app: app.clone(), generation };
     std::thread::spawn(move || {
         let plan = plan(facts());
-        let mut errors = Vec::new();
-        for kind in &plan {
-            let backend = backend(*kind);
-            match backend.bind(&run, &wanted) {
-                Ok(bound) => {
-                    if !run.current() {
-                        return;
-                    }
-                    if !errors.is_empty() {
-                        run.record(json!({"check":"global-shortcuts-fallback","backend":backend.id(),"errors":errors}));
-                    }
-                    stop_in_place(Some(*kind));
-                    run.publish(bound.report, bound.available);
-                    if let Some(listen) = bound.listen {
-                        if let Err(error) = listen() {
-                            fail(&run, backend.id(), error);
-                        }
-                    }
-                    return;
+        let settled = settle(
+            &plan,
+            wanted,
+            |kind, shortcuts| backend(kind).bind(&run, shortcuts),
+            |kind| backend(kind).binds_extras(),
+            |kind| backend(kind).stop(),
+            || run.current(),
+        );
+        match settled {
+            Settled::Superseded => {}
+            Settled::Failed { errors } => {
+                stop_in_place(&[]);
+                let last = errors.last().cloned().unwrap_or(json!({"backend":"portal","error":"no backend"}));
+                fail(
+                    &run,
+                    last["backend"].as_str().unwrap_or("portal"),
+                    last["error"].as_str().unwrap_or("").to_owned(),
+                );
+            }
+            Settled::Bound { winners, report, available, listen, errors } => {
+                if !errors.is_empty() {
+                    let backend = report["backend"].clone();
+                    run.record(json!({"check":"global-shortcuts-fallback","backend":backend,"errors":errors}));
                 }
-                Err(error) => {
-                    // Superseded: the next set's backend may already be up, so leave it be.
-                    if !run.current() {
-                        return;
+                stop_in_place(&winners);
+                run.publish(report, available);
+                // At most one backend is told of presses on this thread (the portal); any other
+                // listens on one of its own.
+                let mut listen = listen.into_iter().rev();
+                let last = listen.next();
+                for (kind, other) in listen {
+                    let run = Run { app: run.app.clone(), generation: run.generation };
+                    std::thread::spawn(move || {
+                        if let Err(error) = other() {
+                            fail(&run, backend(kind).id(), error);
+                        }
+                    });
+                }
+                if let Some((kind, last)) = last {
+                    if let Err(error) = last() {
+                        fail(&run, backend(kind).id(), error);
                     }
-                    // Whatever it set up before failing goes, so the next one cannot double it.
-                    backend.stop();
-                    errors.push(json!({"backend":backend.id(),"error":error}));
                 }
             }
         }
-        stop_in_place(None);
-        let last = errors.last().cloned().unwrap_or(json!({"backend":"portal","error":"no backend"}));
-        fail(&run, last["backend"].as_str().unwrap_or("portal"), last["error"].as_str().unwrap_or("").to_owned());
     });
     pending
+}
+
+type Listen = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
+/// Where a plan came to.
+pub(super) enum Settled {
+    /// The shortcuts changed again meanwhile: nothing is published.
+    Superseded,
+    /// No backend bound anything.
+    Failed { errors: Vec<Value> },
+    /// `winners` bound the set between them, in plan order; `report` is theirs, merged.
+    Bound { winners: Vec<Kind>, report: Value, available: bool, listen: Vec<(Kind, Listen)>, errors: Vec<Value> },
+}
+
+/// Try `plan`'s backends in order: each binds what is left of `wanted`, and a backend that
+/// takes all of what it was handed ends the plan. Every shortcut goes to one backend at most; one
+/// that fails is stopped (`stop`) so the next cannot double what it set up. Backends after one
+/// that bound everything are tried only for their extras (`binds_extras`).
+pub(super) fn settle(
+    plan: &[Kind],
+    wanted: Vec<Shortcut>,
+    mut bind: impl FnMut(Kind, &[Shortcut]) -> Result<Bound, String>,
+    binds_extras: impl Fn(Kind) -> bool,
+    mut stop: impl FnMut(Kind),
+    current: impl Fn() -> bool,
+) -> Settled {
+    let mut remaining = wanted;
+    let mut bound: Vec<(Kind, Bound)> = Vec::new();
+    let mut errors = Vec::new();
+    for &kind in plan {
+        if !bound.is_empty() && remaining.is_empty() && !binds_extras(kind) {
+            continue;
+        }
+        match bind(kind, &remaining) {
+            Ok(mut result) => {
+                if !current() {
+                    return Settled::Superseded;
+                }
+                let handed_on = result.handed_on.take();
+                bound.push((kind, result));
+                match handed_on {
+                    Some(rest) => remaining = rest,
+                    None => {
+                        remaining.clear();
+                        break;
+                    }
+                }
+            }
+            Err(error) => {
+                // Superseded: the next set's backend may already be up, so leave it be.
+                if !current() {
+                    return Settled::Superseded;
+                }
+                // Whatever it set up before failing goes, so the next one cannot double it.
+                stop(kind);
+                errors.push(json!({"backend":backend(kind).id(),"error":error}));
+            }
+        }
+    }
+    if bound.is_empty() {
+        return Settled::Failed { errors };
+    }
+    let mut report = bound[0].1.report.clone();
+    let mut available = false;
+    let mut listen = Vec::new();
+    let mut winners = Vec::new();
+    for (index, (kind, result)) in bound.into_iter().enumerate() {
+        available |= result.available;
+        if let Some(l) = result.listen {
+            listen.push((kind, l));
+        }
+        winners.push(kind);
+        if index == 0 {
+            continue;
+        }
+        let Value::Object(extra) = result.report else { continue };
+        for (key, value) in extra {
+            match (key.as_str(), value) {
+                ("registered" | "failed", Value::Array(items)) => {
+                    if let Some(list) = report[key.as_str()].as_array_mut() {
+                        list.extend(items);
+                    } else {
+                        report[key.as_str()] = Value::Array(items);
+                    }
+                }
+                ("backend" | "pending", _) => {}
+                (_, value) => {
+                    if report.get(&key).is_none() {
+                        report[key.as_str()] = value;
+                    }
+                }
+            }
+        }
+    }
+    // Handed on and taken by no later backend: failed, with the reason it was handed on.
+    if !remaining.is_empty() {
+        let last = errors.last().and_then(|e| e["error"].as_str()).unwrap_or("no other backend").to_owned();
+        let handed = report["handedOn"].as_array().cloned().unwrap_or_default();
+        let failed: Vec<Value> = remaining
+            .iter()
+            .map(|s| {
+                let why = handed.iter().find(|h| h["name"] == s.name.as_str()).and_then(|h| h["error"].as_str());
+                let error = match why {
+                    Some(why) => format!("{why}; {last}"),
+                    None => last.clone(),
+                };
+                json!({"name":s.name,"accelerator":s.accelerator,"error":error})
+            })
+            .collect();
+        if let Some(list) = report["failed"].as_array_mut() {
+            list.extend(failed);
+        } else {
+            report["failed"] = Value::Array(failed);
+        }
+    }
+    Settled::Bound { winners, report, available, listen, errors }
 }
 
 fn fail(run: &Run, backend: &str, error: String) {
@@ -380,5 +539,252 @@ mod tests {
         assert_eq!(plan(Facts { niri: true, ..Facts::default() }), [Kind::Niri]);
         // A later niri serves xdg-desktop-portal-gnome: the portal, and the kdl binds if it refuses.
         assert_eq!(plan(Facts { niri: true, niri_portal: true, ..Facts::default() }), [Kind::Portal, Kind::Niri]);
+    }
+
+    #[test]
+    fn xx_hotkey_goes_first_only_where_the_compositor_offers_it() {
+        let xx = |facts: Facts| plan(Facts { xx_hotkey: true, ..facts });
+        // Without it, every desktop keeps exactly the plan it had.
+        for facts in [
+            Facts::default(),
+            Facts { hyprland: true, ..Facts::default() },
+            Facts { niri: true, ..Facts::default() },
+            Facts { niri: true, niri_portal: true, ..Facts::default() },
+        ] {
+            assert!(!plan(facts).contains(&Kind::XxHotkey), "{facts:?}");
+            // With it: first, then that same plan for whatever it hands on.
+            assert_eq!(xx(facts), [vec![Kind::XxHotkey], plan(facts)].concat(), "{facts:?}");
+        }
+        assert_eq!(xx(Facts { hyprland: true, ..Facts::default() }), [Kind::XxHotkey, Kind::Hyprland]);
+        assert_eq!(
+            xx(Facts { niri: true, niri_portal: true, ..Facts::default() }),
+            [Kind::XxHotkey, Kind::Portal, Kind::Niri]
+        );
+        // The GNOME extension still wins outright.
+        assert_eq!(xx(Facts { gnome_extension: true, ..Facts::default() }), [Kind::Gnome]);
+    }
+
+    mod settle {
+        use super::super::{settle, Bound, Kind, Settled, Shortcut};
+        use serde_json::{json, Value};
+        use std::cell::RefCell;
+
+        fn shortcut(name: &str, accelerator: &str) -> Shortcut {
+            Shortcut { name: name.into(), accelerator: accelerator.into(), description: name.into() }
+        }
+        fn set() -> Vec<Shortcut> {
+            vec![shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Shift+F7"), shortcut("toggleOverlay", "Z")]
+        }
+
+        /// What a fake backend does with what it's handed.
+        #[derive(Clone)]
+        enum Does {
+            /// Binds everything (`None`) or hands on the named shortcuts.
+            Binds(Option<Vec<&'static str>>),
+            Fails(&'static str),
+        }
+
+        struct Fakes {
+            does: Vec<(Kind, Does)>,
+            /// Every `bind` call: the backend, and the shortcuts it was handed.
+            calls: RefCell<Vec<(Kind, Vec<String>)>>,
+            stopped: RefCell<Vec<Kind>>,
+        }
+
+        impl Fakes {
+            fn new(does: Vec<(Kind, Does)>) -> Self {
+                Fakes { does, calls: RefCell::default(), stopped: RefCell::default() }
+            }
+            fn run(&self, plan: &[Kind], wanted: Vec<Shortcut>) -> Settled {
+                settle(
+                    plan,
+                    wanted,
+                    |kind, shortcuts| {
+                        let names: Vec<String> = shortcuts.iter().map(|s| s.name.clone()).collect();
+                        self.calls.borrow_mut().push((kind, names.clone()));
+                        let does = self.does.iter().find(|(k, _)| *k == kind).map(|(_, d)| d.clone()).unwrap();
+                        let id = format!("{kind:?}").to_lowercase();
+                        match does {
+                            Does::Fails(error) => Err(error.into()),
+                            Does::Binds(hands_on) => {
+                                let rest: Option<Vec<Shortcut>> = hands_on.as_ref().map(|names| {
+                                    shortcuts.iter().filter(|s| names.contains(&s.name.as_str())).cloned().collect()
+                                });
+                                let registered: Vec<String> = names
+                                    .iter()
+                                    .filter(|n| !rest.iter().flatten().any(|s| &s.name == *n))
+                                    .cloned()
+                                    .collect();
+                                let handed: Vec<Value> = rest
+                                    .iter()
+                                    .flatten()
+                                    .map(|s| json!({"name":s.name,"error":"denied: taken"}))
+                                    .collect();
+                                Ok(Bound {
+                                    report: json!({"backend":id,"pending":false,"registered":registered,"failed":[],"handedOn":handed,"only":id}),
+                                    available: !registered.is_empty() || kind == Kind::Hyprland,
+                                    listen: None,
+                                    handed_on: rest,
+                                })
+                            }
+                        }
+                    },
+                    |kind| kind == Kind::Hyprland,
+                    |kind| self.stopped.borrow_mut().push(kind),
+                    || true,
+                )
+            }
+            fn calls(&self) -> Vec<(Kind, Vec<String>)> {
+                self.calls.borrow().clone()
+            }
+            /// No shortcut was given to two backends that both kept it.
+            fn assert_bound_once(&self, report: &Value) {
+                let mut names: Vec<&str> =
+                    report["registered"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+                let all = names.len();
+                names.sort();
+                names.dedup();
+                assert_eq!(names.len(), all, "a shortcut bound twice: {report}");
+            }
+        }
+
+        fn names(list: &[&str]) -> Vec<String> {
+            list.iter().map(|s| s.to_string()).collect()
+        }
+
+        #[test]
+        fn without_xx_hotkey_the_one_backend_takes_the_whole_set() {
+            let fakes = Fakes::new(vec![(Kind::Hyprland, Does::Binds(None))]);
+            let Settled::Bound { winners, report, .. } = fakes.run(&[Kind::Hyprland], set()) else { panic!() };
+            assert_eq!(winners, [Kind::Hyprland]);
+            assert_eq!(fakes.calls(), [(Kind::Hyprland, names(&["triggerScan", "quickShot", "toggleOverlay"]))]);
+            assert_eq!(report["backend"], "hyprland");
+        }
+
+        #[test]
+        fn what_xx_hotkey_denies_goes_to_the_next_backend_and_only_that() {
+            let fakes = Fakes::new(vec![
+                (Kind::XxHotkey, Does::Binds(Some(vec!["toggleOverlay"]))),
+                (Kind::Hyprland, Does::Binds(None)),
+            ]);
+            let Settled::Bound { winners, report, available, errors, .. } =
+                fakes.run(&[Kind::XxHotkey, Kind::Hyprland], set())
+            else {
+                panic!()
+            };
+            assert_eq!(winners, [Kind::XxHotkey, Kind::Hyprland]);
+            assert_eq!(
+                fakes.calls(),
+                [
+                    (Kind::XxHotkey, names(&["triggerScan", "quickShot", "toggleOverlay"])),
+                    (Kind::Hyprland, names(&["toggleOverlay"])),
+                ]
+            );
+            assert_eq!(report["backend"], "xxhotkey");
+            assert_eq!(report["registered"], json!(["triggerScan", "quickShot", "toggleOverlay"]));
+            assert_eq!(report["failed"], json!([]));
+            assert_eq!(report["only"], "xxhotkey");
+            assert!(available && errors.is_empty());
+            fakes.assert_bound_once(&report);
+        }
+
+        #[test]
+        fn hyprland_still_binds_the_held_shift_when_xx_hotkey_took_everything() {
+            let fakes =
+                Fakes::new(vec![(Kind::XxHotkey, Does::Binds(Some(vec![]))), (Kind::Hyprland, Does::Binds(None))]);
+            let Settled::Bound { winners, .. } = fakes.run(&[Kind::XxHotkey, Kind::Hyprland], set()) else { panic!() };
+            assert_eq!(winners, [Kind::XxHotkey, Kind::Hyprland]);
+            // Handed nothing: it binds only its extras.
+            assert_eq!(fakes.calls()[1], (Kind::Hyprland, vec![]));
+        }
+
+        #[test]
+        fn backends_with_nothing_left_to_bind_are_not_tried() {
+            // niri with a portal: the portal and the kdl file stay out of it (and the kdl file
+            // is emptied by `stop_in_place`, since niri is no winner).
+            let fakes = Fakes::new(vec![
+                (Kind::XxHotkey, Does::Binds(Some(vec![]))),
+                (Kind::Portal, Does::Binds(None)),
+                (Kind::Niri, Does::Binds(None)),
+            ]);
+            let Settled::Bound { winners, report, .. } = fakes.run(&[Kind::XxHotkey, Kind::Portal, Kind::Niri], set())
+            else {
+                panic!()
+            };
+            assert_eq!(winners, [Kind::XxHotkey]);
+            assert_eq!(fakes.calls().len(), 1);
+            assert_eq!(report["registered"], json!(["triggerScan", "quickShot", "toggleOverlay"]));
+        }
+
+        #[test]
+        fn a_failing_xx_hotkey_leaves_the_whole_set_to_the_usual_plan() {
+            let fakes = Fakes::new(vec![
+                (Kind::XxHotkey, Does::Fails("the compositor closed the xx-hotkey-v1 connection")),
+                (Kind::Portal, Does::Binds(None)),
+            ]);
+            let Settled::Bound { winners, report, errors, .. } = fakes.run(&[Kind::XxHotkey, Kind::Portal], set())
+            else {
+                panic!()
+            };
+            assert_eq!(winners, [Kind::Portal]);
+            assert_eq!(*fakes.stopped.borrow(), [Kind::XxHotkey]);
+            assert_eq!(fakes.calls()[1], (Kind::Portal, names(&["triggerScan", "quickShot", "toggleOverlay"])));
+            assert_eq!(report["backend"], "portal");
+            assert_eq!(errors.len(), 1);
+        }
+
+        #[test]
+        fn handed_on_shortcuts_skip_a_failing_backend_for_the_next() {
+            let fakes = Fakes::new(vec![
+                (Kind::XxHotkey, Does::Binds(Some(vec!["toggleOverlay"]))),
+                (Kind::Portal, Does::Fails("No GlobalShortcuts portal")),
+                (Kind::Niri, Does::Binds(None)),
+            ]);
+            let Settled::Bound { winners, report, .. } = fakes.run(&[Kind::XxHotkey, Kind::Portal, Kind::Niri], set())
+            else {
+                panic!()
+            };
+            assert_eq!(winners, [Kind::XxHotkey, Kind::Niri]);
+            assert_eq!(fakes.calls()[2], (Kind::Niri, names(&["toggleOverlay"])));
+            assert_eq!(*fakes.stopped.borrow(), [Kind::Portal]);
+            fakes.assert_bound_once(&report);
+        }
+
+        #[test]
+        fn a_shortcut_no_backend_takes_is_reported_with_why() {
+            let fakes = Fakes::new(vec![
+                (Kind::XxHotkey, Does::Binds(Some(vec!["toggleOverlay"]))),
+                (Kind::Portal, Does::Fails("No GlobalShortcuts portal")),
+            ]);
+            let Settled::Bound { report, available, .. } = fakes.run(&[Kind::XxHotkey, Kind::Portal], set()) else {
+                panic!()
+            };
+            assert!(available);
+            assert_eq!(report["registered"], json!(["triggerScan", "quickShot"]));
+            assert_eq!(
+                report["failed"],
+                json!([{"name":"toggleOverlay","accelerator":"Z","error":"denied: taken; No GlobalShortcuts portal"}])
+            );
+        }
+
+        #[test]
+        fn nothing_bound_anywhere_fails_as_before() {
+            let fakes = Fakes::new(vec![(Kind::Portal, Does::Fails("No GlobalShortcuts portal"))]);
+            let Settled::Failed { errors } = fakes.run(&[Kind::Portal], set()) else { panic!() };
+            assert_eq!(errors, [json!({"backend":"portal","error":"No GlobalShortcuts portal"})]);
+        }
+
+        #[test]
+        fn a_superseded_set_publishes_nothing() {
+            let settled = settle(
+                &[Kind::XxHotkey, Kind::Hyprland],
+                set(),
+                |_, _| Ok(Bound { report: json!({}), available: true, listen: None, handed_on: Some(vec![]) }),
+                |_| true,
+                |_| {},
+                || false,
+            );
+            assert!(matches!(settled, Settled::Superseded));
+        }
     }
 }

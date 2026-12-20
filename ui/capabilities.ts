@@ -29,6 +29,11 @@ export interface GlobalShortcutReport {
   pending?: boolean
   registered?: string[]
   failed?: { name: string; accelerator?: string | null; error?: string }[]
+  /**
+   * `xx-hotkey` only: the shortcuts the compositor's `xx-hotkey-v1` didn't take (denied, revoked,
+   * or a key it can't name), with why; the next backend bound them, or they are in `failed`.
+   */
+  handedOn?: { name: string; accelerator?: string | null; error?: string }[]
   /** niri without a working shortcuts portal: Kimochi's binds file and whether niri reads it. */
   niri?: NiriShortcutSetup
 }

@@ -19,7 +19,7 @@ impl Backend for Gnome {
             .collect();
         let result = crate::platform::linux::gnome::request("shortcuts", json!({"bindings":bindings}))?;
         let available = result["registered"].as_array().is_some_and(|v| !v.is_empty());
-        Ok(Bound { report: result, available, listen: None })
+        Ok(Bound { report: result, available, listen: None, handed_on: None })
     }
     fn stop(&self) {
         if report()["backend"] == "gnome-shell" {

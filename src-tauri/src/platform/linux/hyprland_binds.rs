@@ -263,9 +263,7 @@ fn apply(shortcuts: &[Shortcut]) -> Vec<(String, String)> {
             .collect();
     };
     // A crashed run's binds still dispatch to this app; take them back rather than call them taken.
-    for bind in existing.iter().filter(|b| b.description.starts_with(MARK)) {
-        remove(&Combo::of(bind));
-    }
+    remove_marked(&existing);
     let globals: Vec<Global> = super::hyprland::ipc_request_patient(b"j/globalshortcuts")
         .and_then(|data| serde_json::from_slice(&data).ok())
         .unwrap_or_default();
@@ -314,6 +312,21 @@ fn apply(shortcuts: &[Shortcut]) -> Vec<(String, String)> {
         failed.len()
     );
     failed
+}
+
+fn remove_marked(existing: &[Bind]) {
+    for bind in existing.iter().filter(|b| b.description.starts_with(MARK)) {
+        remove(&Combo::of(bind));
+    }
+}
+
+/// Take back the binds a crashed run left (`MARK`), and any this run still holds, before keys are
+/// bound another way (`xx-hotkey-v1`, which Hyprland denies a key a bind holds).
+pub fn remove_leftovers() {
+    unbind();
+    if let Some(existing) = binds() {
+        remove_marked(&existing);
+    }
 }
 
 /// Whether Kimochi's own binds hold both Shift keys (`Shift_L`, `Shift_R`), so the portal's

@@ -302,6 +302,14 @@ combinations the config already binds (reported in Settings), re-adds them after
 restart/rebinding, KDE/GNOME shortcut dialogs and physical fullscreen shortcuts
 remain unverified.
 
+Where the compositor advertises `xx_hotkey_manager_v1` (wayland-protocols' experimental
+`xx-hotkey-v1`; Hyprland 0.57, niri after 26.04, FlakeWM), shortcuts go through it first
+(`shortcuts/xx_hotkey.rs`), on a Wayland connection of Kimochi's own (wayland-client, the
+version kimochi-capture uses; XML vendored in `src-tauri/protocols/`). Whatever it denies or
+can't name goes on to the plan above, so the portal and Hyprland's binds still serve those, and
+Hyprland's held Shift (the protocol fires a lone modifier only as a tap on release). No library is
+loaded for it beyond what Wayland sessions already have.
+
 ### Dictionary audio runtime
 
 WebKitGTK requires GStreamer base/good/bad plugins for audio, including `appsink`,

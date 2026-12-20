@@ -9,6 +9,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 ## [Unreleased]
 
 - New **Pin over full-screen games** setting in Settings → General → Full-screen games. Turn it off to keep Kimochi behind a full-screen game instead of on top of it; the overlay and dictionary pop-ups still show over the game. Thanks to Hilichiu for the idea and the code!
+- Linux: on Hyprland 0.57 and later, niri (after 26.04) and FlakeWM, Kimochi's global shortcuts now go straight to the compositor through the new `xx-hotkey-v1` Wayland protocol, with no portal or config binds involved. Other desktops work as before, and a key the compositor won't give is bound the old way. Thanks to foob2483 for the suggestion!
 
 ## [1.5.1] - 2026-12-19
 

@@ -3170,6 +3170,29 @@ Kimochi's GNOME extension when it runs (`gnome.rs`); Hyprland, the portal plus i
 (`hyprland.rs`, reported as `portal`); niri, the portal first only where it can grab keys, then
 the kdl binds (`niri.rs`); anywhere else the portal (`portal.rs`).
 
+**`xx-hotkey-v1`** (`platform/linux/shortcuts/xx_hotkey.rs`, protocol XML vendored in
+`src-tauri/protocols/`). Where the compositor's registry has `xx_hotkey_manager_v1` (Hyprland 0.57,
+niri after 26.04, FlakeWM) and the GNOME extension doesn't win, the plan is `xx-hotkey` followed by
+the session's usual plan, unchanged. Kimochi keeps one Wayland connection of its own for it (so a
+new set's commits always follow the last set's `destroy`s), sets the app id (`Kimochi`, or
+`dev.kimochi.app` in the Flatpak), and per shortcut creates a hotkey, sets the description and key
+trigger (an unshifted keysym plus Shift 1 / Ctrl 2 / Alt 4 / Super 8) and commits, waiting up to 3 s
+for `bound` or `denied`. `triggered` dispatches the action (`global-shortcut-activated`, `backend:
+xx-hotkey`); `released` is ignored. What it doesn't bind it hands on (`Bound::handed_on`, listed in
+the report's `handedOn` with why): a `denied` commit (Hyprland denies a key a compositor bind holds,
+and an unmodified key that types text), an unanswered one, a key the protocol can't name (no key,
+mouse buttons, AltGr, Scroll Lock, which xkb counts as a modifier and the protocol fires only as a
+tap, keypad keys, `Plus`), and a revoked one. Those shortcuts, and only those, go to the next
+backend in the plan (`settle`); a backend handed nothing runs only if it binds something of its own
+(`binds_extras`: Hyprland's held Shift, which the protocol can't give, since it fires a lone modifier
+only as a tap on release). The report is the first backend's with the others' `registered`, `failed`
+and extra fields merged in, and `backend: xx-hotkey`. A `revoked` hotkey (Hyprland revokes one a
+reloaded config now binds) is recorded (`global-shortcut-revoked`) and never committed again with
+the same key: the set is re-applied with it handed on, until its key changes in Settings or Kimochi
+restarts. If binding fails outright (the connection closed), the usual plan takes the whole set.
+Before committing on Hyprland, Kimochi removes runtime binds of its own (a crashed run's), which
+Hyprland would otherwise deny the keys for. `KIMOCHI_XX_HOTKEY=0` skips the protocol.
+
 **niri binds** (`platform/linux/shortcuts/niri.rs`). niri 26.04 has no GlobalShortcuts portal (its
 portals.conf hands it to xdg-desktop-portal-gnome, which grabs keys through `org.gnome.Shell`) and
 no runtime binds. Kimochi writes each enabled action shortcut as a bind to

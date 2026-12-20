@@ -61,6 +61,11 @@ impl Backend for Hyprland {
                 .collect()
         })
     }
+    fn binds_extras(&self) -> bool {
+        // The held Shift for dictionary lookup, which `xx-hotkey-v1` can't give: it fires a
+        // modifier key only as a tap, on release.
+        true
+    }
     fn stop(&self) {
         hyprland_binds::unbind();
         super::portal::Portal.stop();

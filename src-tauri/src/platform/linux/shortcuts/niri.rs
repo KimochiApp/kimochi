@@ -38,6 +38,7 @@ impl Backend for Niri {
             report: json!({"backend":"niri","pending":false,"registered":registered,"failed":failed,"niri":setup}),
             available,
             listen: None,
+            handed_on: None,
         })
     }
     fn rebinds_in_place(&self) -> bool {
