@@ -144,21 +144,18 @@ function TourContent({ release, currentVersion }: { release: WhatsNewRelease; cu
     <DialogContent
       className="whats-new wn-dialog"
       title={releaseTitle(release, currentVersion)}
-      description={
-        <>
-          {release.summary}
-          <a
-            className="wn-changelog-link"
-            href={changelog}
-            onClick={(event) => {
-              event.preventDefault()
-              void openUrl(changelog).catch(() => undefined)
-            }}
-          >
-            Full changelog
-            <ArrowUpRight />
-          </a>
-        </>
+      actions={
+        <a
+          className="wn-changelog-link"
+          href={changelog}
+          onClick={(event) => {
+            event.preventDefault()
+            void openUrl(changelog).catch(() => undefined)
+          }}
+        >
+          Full changelog
+          <ArrowUpRight />
+        </a>
       }
       footer={
         <>

@@ -1,0 +1,35 @@
+{
+  "canvas": [1152, 648],
+  "focus": {
+    "x": 133,
+    "y": 54,
+    "width": 636,
+    "height": 540
+  },
+  "notes": [
+    {
+      "text": "Trims letterbox, pillarbox & 3DS bars",
+      "side": "right",
+      "ax": 727,
+      "ay": 319,
+      "lx": 797,
+      "ly": 319
+    },
+    {
+      "text": "New High default, up to 2560 px",
+      "side": "right",
+      "ax": 727,
+      "ay": 423,
+      "lx": 797,
+      "ly": 423
+    },
+    {
+      "text": "Bolds the word in Yomitan API cards",
+      "side": "right",
+      "ax": 727,
+      "ay": 517,
+      "lx": 797,
+      "ly": 517
+    }
+  ]
+}

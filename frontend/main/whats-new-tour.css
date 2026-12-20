@@ -11,7 +11,9 @@
   max-height: none;
 }
 .whats-new.wn-dialog .k-dialog-header {
+  align-items: center;
   border-bottom: 0;
+  padding-top: var(--k-space-3);
   padding-bottom: var(--k-space-3);
 }
 /* The body does not scroll as a whole: the slide's text does, so the banner stays. */
@@ -476,11 +478,13 @@
 .wn-changelog-link {
   display: inline-flex;
   align-items: center;
-  vertical-align: baseline;
   gap: var(--k-space-0-5);
   color: var(--k-text-3);
   font-size: var(--k-text-xs);
+  font-weight: var(--k-weight-medium);
+  line-height: 1;
   text-decoration: none;
+  white-space: nowrap;
   transition: color var(--k-fast) var(--k-ease-out);
 }
 .wn-changelog-link:hover {
@@ -508,11 +512,6 @@
 .wn-footer-end {
   display: flex;
   justify-content: flex-end;
-}
-/* The release's full changelog: a quiet link at the end of the summary line. */
-.wn-changelog-link {
-  margin-left: var(--k-space-1-5);
-  white-space: nowrap;
 }
 .wn-dots {
   display: flex;
