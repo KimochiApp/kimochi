@@ -281,6 +281,11 @@ pub(crate) fn setting_side_effects(app: &tauri::AppHandle, settings: &Arc<Settin
     if key == "appearance" {
         apply_appearance(app, Some(value));
     }
+    // Pinning over full-screen games turned on or off: the watch reports the source again, so a
+    // game already full screen is pinned over, or let go, now rather than at its next change.
+    if key == compact::PIN_OVER_FULLSCREEN {
+        WATCH_ASKED.fetch_add(1, Ordering::Relaxed);
+    }
     if key == game_pause::SETTING {
         game_pause::send(game_pause::Input::SetEnabled(value.as_bool().unwrap_or(false)));
     }

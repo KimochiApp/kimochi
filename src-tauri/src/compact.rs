@@ -19,7 +19,9 @@ static CROP_VISIBLE: Mutex<bool> = Mutex::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static PIN_PENDING: AtomicBool = AtomicBool::new(false);
 
-/// The setting that keeps Kimochi pinned over a full-screen source on its display.
+/// The setting that keeps Kimochi pinned over a full-screen source on its display. On by default
+/// (as before it existed); off, Kimochi is left where it is, behind the game, and never enters mini
+/// mode by itself. The overlay and pop-ups still show over the game either way.
 pub const PIN_OVER_FULLSCREEN: &str = "pinOverFullscreen";
 /// The setting that turns on mini mode when the source goes full screen. Off by default: a
 /// reader with Kimochi on another monitor saw it shrink whenever a game went full screen.
@@ -198,8 +200,11 @@ pub fn observe_source(
     source: &str,
     state: &crate::platform::WindowState,
 ) {
-    // Nothing to decide outside full screen unless something is to be undone.
-    if !state.fullscreen && !OVER_ACTIVE.load(Ordering::Relaxed) {
+    // Nothing to decide outside full screen, or with pinning turned off, unless something is to
+    // be undone.
+    if (!state.fullscreen || FullscreenPolicy::from_settings(&service.settings) == FullscreenPolicy::Off)
+        && !OVER_ACTIVE.load(Ordering::Relaxed)
+    {
         AUTO.lock().unwrap().observe(source, false, false, false, false, FullscreenPolicy::Off);
         return;
     }
@@ -454,5 +459,39 @@ mod tests {
     fn pin_over_fullscreen_off_disables_both_pinning_and_auto_mini() {
         let mut policy = AutoMini::default();
         assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Off), Want::Nothing);
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Off), Want::Nothing);
+        assert!(!policy.entered && !policy.declined);
+    }
+    #[test]
+    fn the_policy_follows_the_settings_and_an_older_file_keeps_pinning_on() {
+        let dir = std::env::temp_dir().join(format!("kimochi-compact-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let load = |name: &str, json: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, json).unwrap();
+            FullscreenPolicy::from_settings(&crate::settings::Settings::load(path))
+        };
+        assert_eq!(load("older.json", r#"{"overlayOpacity": 50}"#), FullscreenPolicy::Over, "as before the setting");
+        assert_eq!(load("mini.json", r#"{"autoMiniMode": true}"#), FullscreenPolicy::Mini);
+        assert_eq!(load("off.json", r#"{"pinOverFullscreen": false, "autoMiniMode": true}"#), FullscreenPolicy::Off);
+        assert_eq!(load("on.json", r#"{"pinOverFullscreen": true}"#), FullscreenPolicy::Over);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn turning_pinning_off_mid_episode_lets_go_and_turning_it_on_again_pins_again() {
+        let mut policy = AutoMini::default();
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Over), Want::Over);
+        // Off while pinned over the game: `Nothing` puts the pin back as it was (`set_over`).
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Off), Want::Nothing);
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Over), Want::Over, "on again");
+        // Unpinned by hand, then the setting turned off and on: turning it on is asking again.
+        policy.declined = true;
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Over), Want::Nothing);
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Off), Want::Nothing);
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Over), Want::Over);
+        // With mini mode chosen, turning pinning on mid-episode enters mini mode once.
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Off), Want::Nothing);
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Mini), Want::Mini);
+        assert_eq!(policy.observe("game", true, true, false, true, FullscreenPolicy::Mini), Want::Nothing);
     }
 }
