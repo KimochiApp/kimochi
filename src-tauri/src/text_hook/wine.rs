@@ -163,6 +163,8 @@ pub fn is_game_program(program: &str) -> bool {
     let lower = program.trim().to_ascii_lowercase().replace('/', "\\");
     let name = lower.rsplit('\\').next().unwrap_or_default();
     const WINE_OWN: &[&str] = &[
+        "steam.exe",
+        "steamwebhelper.exe",
         "start.exe",
         "explorer.exe",
         "services.exe",
@@ -581,7 +583,7 @@ mod imp {
         }
         let mut image =
             String::from_utf8_lossy(cmdline.split(|b| *b == 0).next().unwrap_or_default()).trim().to_string();
-        if !image.to_ascii_lowercase().ends_with(".exe") {
+        if !is_game_program(&image) {
             return Err("this is part of Wine, not a game".into());
         }
         let exe = match unix_path(&prefix, &image, |p| std::fs::read_link(outside(p)).ok()) {
@@ -994,6 +996,10 @@ mod tests {
         assert!(is_game_program("nana25w.exe"));
         assert!(is_game_program("Z:\\home\\u\\Games\\vn\\game.exe"));
         assert!(!is_game_program("start.exe"));
+        assert!(!is_game_program("EXPLORER.EXE"));
+        assert!(!is_game_program(r"Z:\Steam\steam.exe"));
+        assert!(!is_game_program("steamwebhelper.exe"));
+        assert!(!is_game_program("Kimochi-Hookd-x86.exe"));
         assert!(!is_game_program("C:\\windows\\system32\\winedevice.exe"));
         assert!(!is_game_program("Z:\\opt\\Kimochi\\hookd\\kimochi-hookd-x64.exe"));
         assert!(!is_game_program("wineserver"));

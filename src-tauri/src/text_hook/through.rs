@@ -14,7 +14,7 @@
 //!   of its descendants: the deepest one that can be hooked is taken, without any setting.
 //!
 //! Neither applies, or neither finds a running game: the window's own process, as before.
-use super::process::{program_name, Running};
+use super::process::{program_name, Running, Target};
 use serde_json::Value;
 
 /// How a window's game was found when it is not the window's own process.
@@ -57,6 +57,40 @@ pub fn linked_process(running: &[Running], wanted: &[String], window: u32) -> Op
     })
 }
 
+/// A Wine desktop can resolve to another PID. Keep the resolved image and PID together,
+/// and deduplicate by the program name that the custom hook setting actually stores.
+pub fn choices(
+    running: &[Running],
+    window: Option<u32>,
+    source: Option<&Target>,
+    target: impl Fn(u32) -> Option<Target>,
+) -> Vec<Value> {
+    let mut programs = std::collections::BTreeMap::new();
+    let own = source.map(|t| program_name(&t.exe.to_string_lossy()));
+    for r in running {
+        if Some(r.pid) == window {
+            continue;
+        }
+        let Some(t) = target(r.pid) else { continue };
+        let path = t.exe.to_string_lossy();
+        let name = path.rsplit(['\\', '/']).next().unwrap_or_default();
+        let key = program_name(name);
+        if Some(t.pid) == window || source.is_some_and(|s| s.pid == t.pid) || own.as_ref() == Some(&key) {
+            continue;
+        }
+        programs.entry(key).or_insert_with(|| {
+            serde_json::json!({
+                "pid": t.pid,
+                "name": name,
+                "exe": t.exe,
+                "bits": t.bits,
+                "wine": t.wine.is_some(),
+            })
+        });
+    }
+    programs.into_values().collect()
+}
+
 /// Every descendant of process `root`, nearest first (breadth first).
 pub fn descendants(running: &[Running], root: u32) -> Vec<u32> {
     let mut out = vec![root];
@@ -82,13 +116,13 @@ pub fn is_wrapper(app: &str) -> bool {
 /// The process to hook for a window owned by process `pid`, running program `app`: the process
 /// the reader chose for `app`, while it runs, else for a gamescope window that cannot be hooked
 /// itself the game under it, else `pid`. `running` lists the processes (asked for only when
-/// needed: listing them reads every process); `hookable` says whether one can be hooked.
+/// needed: listing them reads every process); `target` gives the resolved host PID.
 pub fn resolve(
     pid: u32,
     app: Option<&str>,
     games: &Value,
     running: impl FnOnce() -> Vec<Running>,
-    hookable: impl Fn(u32) -> bool,
+    target: impl Fn(u32) -> Option<u32>,
 ) -> (u32, Option<Via>) {
     let Some(app) = app else { return (pid, None) };
     let wanted: Vec<String> = custom_process(games, app).into_iter().collect();
@@ -101,9 +135,18 @@ pub fn resolve(
     if let Some(game) = linked_process(&all, &wanted, pid) {
         return (game, via(false));
     }
-    if wrapper && !hookable(pid) {
-        // The deepest first: a launcher's game is under the launcher.
-        if let Some(game) = descendants(&all, pid).into_iter().rev().find(|p| hookable(*p)) {
+    if wrapper && target(pid).is_none() {
+        // Prefer a game in this tree. A Wine desktop searches the whole prefix, which may
+        // also contain games started outside gamescope.
+        let mut desktop = None;
+        for child in descendants(&all, pid).into_iter().rev() {
+            let Some(game) = target(child) else { continue };
+            if game == child {
+                return (game, via(true));
+            }
+            desktop.get_or_insert(game);
+        }
+        if let Some(game) = desktop {
             return (game, via(true));
         }
     }
@@ -175,11 +218,82 @@ mod tests {
 
     #[test]
     fn a_gamescope_window_hooks_the_game_under_it() {
-        let hookable = |pid| pid == 104;
+        let hookable = |pid| (pid == 104).then_some(pid);
         let (pid, via) = resolve(100, Some("gamescope"), &json!({}), gamescope_tree, hookable);
         assert_eq!((pid, via), (104, Some(Via { app: "gamescope".into(), auto: true })));
         // Nothing hookable under it: the window's own process, and its own reason.
-        assert_eq!(resolve(100, Some("gamescope"), &json!({}), gamescope_tree, |_| false), (100, None));
+        assert_eq!(resolve(100, Some("gamescope"), &json!({}), gamescope_tree, |_| None), (100, None));
+    }
+
+    #[test]
+    fn proton_desktop_and_game_are_one_choice_and_one_gamescope_target() {
+        use super::super::wine::{is_game_program, Wine};
+
+        let mut running = vec![
+            r(19656, 1, "gamescope-wl"),
+            r(19684, 19656, "gamescopereaper"),
+            r(19757, 19684, "explorer.exe"),
+            r(19792, 19684, "otomeki.exe"),
+            r(19800, 19684, "start.exe"),
+            r(19801, 19792, "kimochi-hookd-x64.exe"),
+        ];
+        let game = Target {
+            pid: 19792,
+            exe: "/games/otomeki.exe".into(),
+            bits: 32,
+            arm64: false,
+            wine: Some(Wine {
+                binary: "/bin/wine".into(),
+                prefix: "/pfx".into(),
+                env: vec![],
+                image: r"Z:\games\otomeki.exe".into(),
+                flatpak: None,
+                namespace: None,
+                host_pid: Some(19792),
+                emulator: None,
+            }),
+        };
+        for _ in 0..2 {
+            running.reverse();
+            let target = |pid| {
+                let row = running.iter().find(|r| r.pid == pid)?;
+                match pid {
+                    19757 | 19792 => Some(game.clone()),
+                    _ if is_game_program(&row.name) => {
+                        Some(Target { pid, exe: row.name.clone().into(), ..game.clone() })
+                    }
+                    _ => None,
+                }
+            };
+            assert!(choices(&running, Some(19792), Some(&game), target).is_empty());
+            assert!(choices(&running, Some(19757), Some(&game), target).is_empty());
+            let rows = choices(&running, Some(19656), None, target);
+            assert_eq!(
+                rows,
+                vec![json!({
+                    "pid": 19792, "name": "otomeki.exe", "exe": "/games/otomeki.exe", "bits": 32, "wine": true
+                })]
+            );
+            let hook =
+                |games| resolve(19656, Some("gamescope-wl"), games, || running.clone(), |p| target(p).map(|t| t.pid));
+            assert_eq!(hook(&Value::Null), (19792, Some(Via { app: "gamescope-wl".into(), auto: true })));
+            let saved = json!({ "gamescope-wl": { "customHookProcess": true, "hookProcess": rows[0]["name"] } });
+            assert_eq!(hook(&saved), (19792, Some(Via { app: "gamescope-wl".into(), auto: false })));
+        }
+    }
+
+    #[test]
+    fn gamescope_prefers_its_own_game_to_a_desktops_prefix_wide_match() {
+        let tree = || vec![r(1, 0, "gamescope"), r(2, 1, "game.exe"), r(3, 1, "explorer.exe"), r(4, 0, "other.exe")];
+        let hook = |direct| {
+            resolve(1, Some("gamescope"), &Value::Null, tree, |pid| match pid {
+                2 => direct,
+                3 => Some(4),
+                _ => None,
+            })
+        };
+        assert_eq!(hook(Some(2)).0, 2);
+        assert_eq!(hook(None).0, 4);
     }
 
     #[test]
@@ -187,21 +301,21 @@ mod tests {
         let games =
             json!({ "sg": { "exe": "C:\\ShaderGlass.exe", "customHookProcess": true, "hookProcess": "Other.exe" } });
         // ShaderGlass on Windows can be hooked itself; the link still goes to the game.
-        let (pid, via) = resolve(200, Some("ShaderGlass.exe"), &games, gamescope_tree, |_| true);
+        let (pid, via) = resolve(200, Some("ShaderGlass.exe"), &games, gamescope_tree, Some);
         assert_eq!((pid, via), (300, Some(Via { app: "ShaderGlass.exe".into(), auto: false })));
         let games = json!({ "/usr/bin/gamescope": { "customHookProcess": true, "hookProcess": "Other.exe" } });
-        let (pid, via) = resolve(100, Some("gamescope"), &games, gamescope_tree, |p| p == 104);
+        let (pid, via) = resolve(100, Some("gamescope"), &games, gamescope_tree, |p| (p == 104).then_some(p));
         assert_eq!((pid, via.map(|v| v.auto)), (300, Some(false)));
     }
 
     #[test]
     fn other_windows_are_their_own_process_without_listing_any() {
         let unlisted = || -> Vec<Running> { panic!("processes listed for an ordinary window") };
-        assert_eq!(resolve(300, Some("Other.exe"), &json!({}), unlisted, |_| true), (300, None));
-        assert_eq!(resolve(300, None, &json!({}), unlisted, |_| true), (300, None));
+        assert_eq!(resolve(300, Some("Other.exe"), &json!({}), unlisted, Some), (300, None));
+        assert_eq!(resolve(300, None, &json!({}), unlisted, Some), (300, None));
         // A chosen process that is not running: the window's own process.
         let games =
             json!({ "sg": { "exe": "C:\\ShaderGlass.exe", "customHookProcess": true, "hookProcess": "Gone.exe" } });
-        assert_eq!(resolve(200, Some("ShaderGlass.exe"), &games, gamescope_tree, |_| true), (200, None));
+        assert_eq!(resolve(200, Some("ShaderGlass.exe"), &games, gamescope_tree, Some), (200, None));
     }
 }

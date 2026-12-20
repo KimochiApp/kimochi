@@ -1752,7 +1752,7 @@ fn hook_pid(source_id: &str, games: &Value) -> Option<(u32, Option<through::Via>
         return Some((pid, None));
     }
     let app = process::program(pid);
-    Some(through::resolve(pid, app.as_deref(), games, process::running, |p| process::target(p).is_ok()))
+    Some(through::resolve(pid, app.as_deref(), games, process::running, |p| process::target(p).ok().map(|t| t.pid)))
 }
 
 /// Which of these window sources can be hooked, and why not when one cannot.
@@ -1833,31 +1833,14 @@ pub async fn texthook_processes(source_id: Option<String>) -> Result<Value, Stri
     tauri::async_runtime::spawn_blocking(move || {
         let window_pid = source_id.as_deref().and_then(window_pid);
         let window = window_pid.and_then(process::program);
-        let window_exe = window_pid.and_then(|pid| {
-            process::target(pid)
-                .map(|t| t.exe)
-                .ok()
-                .or_else(|| process::exe_path(pid))
-                .map(|p| p.to_string_lossy().into_owned())
-        });
-        let mut seen = std::collections::BTreeSet::new();
-        let mut processes: Vec<Value> = process::running()
-            .into_iter()
-            .filter(|r| Some(r.pid) != window_pid)
-            .filter_map(|r| {
-                let target = process::target(r.pid).ok()?;
-                seen.insert(game_key(&target.exe)).then(|| {
-                    json!({
-                        "pid": r.pid,
-                        "name": r.name,
-                        "exe": target.exe,
-                        "bits": target.bits,
-                        "wine": target.wine.is_some(),
-                    })
-                })
-            })
-            .collect();
-        processes.sort_by_cached_key(|p| p["name"].as_str().unwrap_or_default().to_lowercase());
+        let source = window_pid.and_then(|pid| process::target(pid).ok());
+        let window_exe = source
+            .as_ref()
+            .map(|t| t.exe.clone())
+            .or_else(|| window_pid.and_then(process::exe_path))
+            .map(|p| p.to_string_lossy().into_owned());
+        let processes =
+            through::choices(&process::running(), window_pid, source.as_ref(), |pid| process::target(pid).ok());
         json!({ "window": window, "windowExe": window_exe, "processes": processes })
     })
     .await
