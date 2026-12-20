@@ -136,18 +136,12 @@ pub fn resolve(
         return (game, via(false));
     }
     if wrapper && target(pid).is_none() {
-        // Prefer a game in this tree. A Wine desktop searches the whole prefix, which may
-        // also contain games started outside gamescope.
-        let mut desktop = None;
+        // Only follow a game in this tree. A Wine desktop can resolve to a different game
+        // anywhere in the prefix, so require the descendant itself to be the target.
         for child in descendants(&all, pid).into_iter().rev() {
-            let Some(game) = target(child) else { continue };
-            if game == child {
-                return (game, via(true));
+            if target(child) == Some(child) {
+                return (child, via(true));
             }
-            desktop.get_or_insert(game);
-        }
-        if let Some(game) = desktop {
-            return (game, via(true));
         }
     }
     (pid, None)
@@ -293,7 +287,7 @@ mod tests {
             })
         };
         assert_eq!(hook(Some(2)).0, 2);
-        assert_eq!(hook(None).0, 4);
+        assert_eq!(hook(None), (1, None));
     }
 
     #[test]
