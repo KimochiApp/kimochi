@@ -98,9 +98,6 @@ static LAST: std::sync::Mutex<Option<std::collections::HashMap<&'static str, Val
 pub fn install(app: &tauri::AppHandle) {
     let _ = APP.set(app.clone());
     kimochi_capture::set_diagnostics(record_now);
-    // From the Flatpak, other programs' processes are the host's, read through its relay.
-    #[cfg(target_os = "linux")]
-    kimochi_capture::set_process_exe(|pid| crate::flatpak::procfs::read_link(pid, "exe").ok());
     let Some(file) = verbose_file(app) else { return };
     let Some(until) = std::fs::read_to_string(&file).ok().and_then(|text| text.trim().parse::<u64>().ok()) else {
         return;

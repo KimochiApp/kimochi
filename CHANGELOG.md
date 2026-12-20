@@ -8,6 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- 🎮 **Steam Deck Gaming Mode** keeps Read along and the radial menu open in the Flatpak. They could close on their own about a second after you opened them.
 - 🎮 **Steam Deck Gaming Mode:** an external controller (Bluetooth or USB, for example with the Deck docked to a TV) can be bound to shortcuts and fires them. Before, only the Deck's own buttons were seen. Kimochi now reads whichever controller you press, and goes back to the Deck as soon as you use it.
 - 🎮 **Steam Deck Gaming Mode** no longer shows a touch reminder when you press controller buttons in Kimochi. With Text Hooker on, **Scan & read along** opens the current line. Press **B** to return to the game.
 - 🪟 **Hyprland:** on Omarchy's floating workspaces, a floating Kimochi window no longer gets a second title bar from the desktop above its own. Kimochi's title bar has a new button to tile the window or float it again.

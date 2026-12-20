@@ -3703,6 +3703,11 @@ fn main() {
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --no-proxy-server",
         );
     }
+    // Gamescope reports the focused window's host PID. The input watchdog runs in a
+    // separate Flatpak process and exits before Tauri setup, so it needs the same host
+    // process reader as the app before either checks X11 window ownership.
+    #[cfg(target_os = "linux")]
+    kimochi_capture::set_process_exe(|pid| flatpak::procfs::read_link(pid, "exe").ok());
     // The game pause guard (game_pause/guard.rs): owns paused games, resumes them if the app dies.
     if game_pause::guard::run_if_invoked() {
         return;
