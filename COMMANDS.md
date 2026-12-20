@@ -506,7 +506,9 @@ read.
 
 `view_flags({flags})` lets the owning renderer publish `autoOcrEnabled`,
 `textOverlayVisible`, `debugOverlayVisible` and `overlayVisible` into the snapshot, so
-panels can render those toggles without each keeping its own copy.
+panels can render those toggles without each keeping its own copy. `autoOcrEnabled` is also
+remembered in settings (`autoOcrEnabled`, a machine key: not synced, kept across profile
+switches) when it changes, and the next launch starts the snapshot from it.
 
 `watch_source` emits `source-bounds` `{sourceId, bounds, onScreen, fullscreen, settling,
 display, scaled}` when the tracked window moves, resizes, changes on-screen state or goes in or out

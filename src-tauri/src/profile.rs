@@ -70,6 +70,9 @@ pub const MACHINE_KEYS: &[&str] = &[
     // Look up on hover: how this computer's pointer and windowing system can be read (not on
     // Wayland, not in Gaming Mode), so a choice made on one computer must not reach another.
     "overlayHoverLookup",
+    // Whether Auto OCR was on when Kimochi quit: it reads this computer's chosen source, so
+    // turning it on elsewhere must not start reading here.
+    "autoOcrEnabled",
 ];
 
 /// Settings that follow the profile but never sync: they name this computer's sessions.
@@ -314,6 +317,7 @@ mod tests {
             "scannedTextHistory": ["a"],
             "texthookerSourceSessions": { "app": "s1" },
             "overlayHoverLookup": true,
+            "autoOcrEnabled": true,
         });
         let out = synced_part(&settings);
         let text = out.to_string();
@@ -325,6 +329,7 @@ mod tests {
             "windowPositions",
             "texthookerSourceSessions",
             "overlayHoverLookup",
+            "autoOcrEnabled",
         ] {
             assert!(!text.contains(secret), "{secret} leaked: {text}");
         }
