@@ -184,11 +184,11 @@ function Picker({ onOpenChange, sourceId, app, appLabel, reason, onChoose }: Pro
         <EmptyState
           className="hp-empty"
           icon={<AppWindow />}
-          title={found.processes.length ? 'Nothing matches' : 'No game to hook is running'}
+          title={filter.trim() ? 'Nothing matches' : 'No other game found'}
         >
-          {found.processes.length
+          {filter.trim()
             ? 'Try another name, or clear the filter.'
-            : 'Don’t see your game? Start it, then Refresh, or Browse for its program.'}
+            : 'This list excludes the window’s own program. Start another game and select Refresh, or Browse for its program.'}
         </EmptyState>
       ) : (
         <div className="hp-list" role="listbox" aria-label="Running programs">
