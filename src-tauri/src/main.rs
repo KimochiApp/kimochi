@@ -1152,9 +1152,15 @@ fn overlay_text_boxes(window: tauri::WebviewWindow, rects: Vec<Rect>) {
 #[tauri::command]
 fn view_flags(state: State<Shared>, flags: HashMap<String, bool>) {
     let mut v = state.view.lock().unwrap();
+    let mut auto_ocr_changed = None;
     for (name, value) in flags {
         match name.as_str() {
-            "autoOcrEnabled" => v.auto_ocr = value,
+            "autoOcrEnabled" => {
+                if v.auto_ocr != value {
+                    auto_ocr_changed = Some(value);
+                }
+                v.auto_ocr = value;
+            }
             "textOverlayVisible" => v.text_overlay_visible = value,
             "debugOverlayVisible" => v.debug_overlay_visible = value,
             "overlayVisible" => {
@@ -1168,6 +1174,9 @@ fn view_flags(state: State<Shared>, flags: HashMap<String, bool>) {
         }
     }
     drop(v);
+    if let Some(enabled) = auto_ocr_changed {
+        let _ = state.settings.set("autoOcrEnabled", Value::Bool(enabled));
+    }
     browser_bridge::on_view_flags();
 }
 
@@ -4229,6 +4238,7 @@ fn main() {
                     status: "Choose a source; preview before sending to OCR.".into(),
                     overlay_visible: true,
                     text_overlay_visible: true,
+                    auto_ocr: store.get_or("autoOcrEnabled", false),
                     frontmost_app: platform::frontmost_app(),
                     ..View::default()
                 }),

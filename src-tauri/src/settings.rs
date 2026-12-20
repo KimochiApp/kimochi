@@ -23,6 +23,7 @@ pub fn defaults() -> Value {
         "scannedTextFontSize": 14,
         "scannedTextHistory": [],
         "audioSettings": { "voiceId": "j210dv0vWm7fCknyQpbA" },
+        "autoOcrEnabled": false,
         "autoScanSettings": { "enabled": false, "scanDelay": 500 },
         // `lookupButton`: held, it stands in for the lookup key (`gamepad::lookup_held`). On a
         // Steam Deck the upper left back grip (L4), beside the controller menu's R4; elsewhere none.
