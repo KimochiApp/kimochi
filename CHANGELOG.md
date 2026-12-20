@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- New **Pin over full-screen games** setting in Settings → General → Full-screen games. Turn it off to keep Kimochi behind a full-screen game instead of on top of it; the overlay and dictionary pop-ups still show over the game. Thanks to Hilichiu for the idea and the code!
+
 ## [1.5.1] - 2026-12-19
 
 ### Fixed
