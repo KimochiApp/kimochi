@@ -470,6 +470,8 @@ export function createController(context) {
    * that one closes first. Read along with no text yet scans first, as Scan does.
    */
   async function runItem(id) {
+    // Scan & read along uses the hooked line. Resolve before checking which shortcut closes the reader.
+    if (id === 'scan' && context.status().hooked) id = 'dictionary'
     if (mode !== 'idle') {
       const own = { dictionary: ['words', 'dictionary'], history: ['history'], card: ['card', 'place'] }[id] ?? []
       const was = mode

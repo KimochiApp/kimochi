@@ -341,3 +341,48 @@ test('a frame that cannot reach native hands the request to its parent, which pl
   top.win.fire('message', { data: null, source: frame.win })
   assert.equal(calls.length, 1)
 })
+
+test('Gaming Mode panels only renew focus, leaving controller presses to shortcut capture (#464)', async () => {
+  const { transform } = await import('esbuild')
+  const hook = await readFile(new URL('../frontend/shell/useGamingControls.ts', import.meta.url), 'utf8')
+  const { code } = await transform(hook, { loader: 'ts', format: 'cjs' })
+  const module = {}
+  const beats = []
+  let tick, cleanup
+  const document = { hasFocus: () => true, visibilityState: 'visible' }
+  const mocks = {
+    react: {
+      useEffect(effect) {
+        cleanup = effect()
+      },
+      useState: (value) => [value, () => {}]
+    },
+    '../bridge/tauri': {
+      onEvent: () => assert.fail('panel subscribed to controller presses'),
+      hotkeysLoad: async () => ({}),
+      onSettingsChanged: async () => () => {}
+    },
+    '../bridge/capabilities': { useCapabilities: () => ({}), isGamingMode: () => true },
+    '@tauri-apps/api/core': { invoke: async (name, { label }) => beats.push([name, label]) }
+  }
+  const window = {
+    setInterval(fn, ms) {
+      assert.equal(ms, 500)
+      tick = fn
+      return 1
+    },
+    clearInterval: (id) => assert.equal(id, 1)
+  }
+  vm.runInNewContext(code, { module, require: (id) => mocks[id], document, window })
+  assert.equal(module.exports.useGamingControls('settings'), undefined)
+  document.hasFocus = () => false
+  tick()
+  document.hasFocus = () => true
+  document.visibilityState = 'hidden'
+  tick()
+  assert.equal(beats.length, 1)
+  document.visibilityState = 'visible'
+  tick()
+  assert.deepEqual(beats, Array(2).fill(['panel_controller_input', 'settings']))
+  cleanup()
+})

@@ -67,7 +67,7 @@ export default function PanelShell({
   // itself, so the bridge only adds a second highlight, and a wrong one whenever the system cursor
   // and the page's last pointer differ (a pen tablet in range is a pointer of its own).
   useNativeHover(capabilities.os !== 'windows')
-  const controllerNote = useGamingControls(label)
+  useGamingControls(label)
   const gaming = isGamingMode(capabilities)
   // Gaming Mode: a long press is a right-click, and WebKitGTK's context menu (Back, Reload…) takes a
   // grab Gamescope never lets go of, leaving every Kimochi window untappable. Nothing here needs it.
@@ -275,11 +275,6 @@ export default function PanelShell({
       {error && (
         <div className="native-panel-error" role="status">
           {error}
-        </div>
-      )}
-      {controllerNote && (
-        <div className="native-panel-note" role="status">
-          {controllerNote}
         </div>
       )}
       <main className="native-content">

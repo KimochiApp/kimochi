@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { historyEntries, historyIndex } from '../ui/controller-history.js'
+import { radialItemForHotkey } from '../ui/radial-items.js'
 import { itemFor } from '../ui/radial-menu.js'
 test('history ignores malformed and duplicate entries without editing durable text', () => {
   const text = '日本語\n<script>untouched</script>'
@@ -781,15 +782,39 @@ test('Back from reading tells the host the reader left; one mode making way for 
   assert.equal(left, 2, 'nothing was open to leave')
 })
 
-test('an item’s shortcut that cannot run says why, instead of doing nothing', async (t) => {
+test('Scan & read along toggles the hooked line and scans again on OCR (#465)', async (t) => {
+  const id = radialItemForHotkey('menuScan').id
+  assert.equal(radialItemForHotkey('triggerScan'), undefined)
+  let hooked = true
+  const node = new Element('#text', '猫')
+  node.connected = true
+  const h = controllerHarness(t, async () => [], {
+    status: () => ({ hasText: true, hooked, textVisible: true }),
+    extraUnits: () => [{ node, text: '猫', vertical: false, box: { x: 10, y: 20, width: 30, height: 30 } }]
+  })
+  await h.controller.runItem(id)
+  assert.equal(h.controller.mode, 'words')
+  assert.deepEqual(h.lookups, ['猫'])
+  await h.controller.runItem(id)
+  assert.equal(h.controller.mode, 'idle')
+  assert.equal(h.effects().scans, 0)
+
+  hooked = false
+  await h.controller.runItem(id)
+  await h.controller.runItem(id)
+  assert.equal(h.effects().scans, 2)
+  assert.equal(h.controller.mode, 'words')
+})
+
+test('Scan & read along reports a missing hooked line without scanning (#465)', async (t) => {
   const said = []
   const h = controllerHarness(t, async () => [], {
     unavailable: (label, reason) => said.push([label, reason]),
-    status: () => ({ hasText: true, hooked: true, autoAvailable: true, textVisible: true, center: null, area: null })
+    status: () => ({ hasText: false, hooked: true })
   })
-  await h.controller.runItem('scan')
+  await h.controller.runItem(radialItemForHotkey('menuScan').id)
   assert.equal(h.controller.mode, 'idle')
-  assert.deepEqual(said, [['Scan', 'Not with the Text Hooker']])
+  assert.deepEqual(said, [['Read along', 'No line yet']])
   assert.deepEqual(h.effects(), { scans: 0, actions: 0 })
 })
 
