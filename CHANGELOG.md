@@ -9,6 +9,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 ## [Unreleased]
 
 - 🎮 **Steam Deck Gaming Mode:** an external controller (Bluetooth or USB, for example with the Deck docked to a TV) can be bound to shortcuts and fires them. Before, only the Deck's own buttons were seen. Kimochi now reads whichever controller you press, and goes back to the Deck as soon as you use it.
+- 🎮 **Steam Deck Gaming Mode** no longer shows a touch reminder when you press controller buttons in Kimochi. With Text Hooker on, **Scan & read along** opens the current line. Press the shortcut again to return to the game.
 - 🪟 **Hyprland:** on Omarchy's floating workspaces, a floating Kimochi window no longer gets a second title bar from the desktop above its own. Kimochi's title bar has a new button to tile the window or float it again.
 - 🐧 **Linux:** pictures from dictionaries that store them as AVIF (such as 例解学習国語辞典) now show in Hachidori's pop-up and search page. Before, they stayed blank on systems whose WebView can't draw AVIF, including the AppImage.
 - 🔍 **Auto OCR:** the overlay's text no longer flickers on and off while a game blinks its "next" arrow at the end of a line, and a blinking arrow no longer makes Kimochi read the same line again on every blink.
