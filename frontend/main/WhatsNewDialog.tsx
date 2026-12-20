@@ -17,7 +17,7 @@ import { open as openUrl } from '@tauri-apps/plugin-shell'
 import { Button, Callout, Dialog, DialogClose, DialogContent, Spinner } from '@kit'
 import { displayHtml } from '@texthooker/lib/html'
 import { WHATS_NEW_TITLE, comingTitle, offeredRelease, releaseDate, whatsNewEntries } from '@ui/changelog'
-import { changelogUrl, releaseTitle, tourFor, type WhatsNewRelease } from '@ui/whats-new'
+import { NEXT, changelogUrl, releaseTitle, tourFor, type WhatsNewRelease } from '@ui/whats-new'
 import { fetchChangelog } from '../bridge/changelog'
 import { useUpdateStatus } from '../bridge/updates'
 import { WHATS_NEW_RELEASES } from '../bridge/whatsNew'
@@ -139,7 +139,8 @@ const PREVIEW_SLIDE = Number(new URLSearchParams(location.search).get('wnslide')
 function TourContent({ release, currentVersion }: { release: WhatsNewRelease; currentVersion: string }): JSX.Element {
   const [index, setIndex] = useState(() => Math.min(PREVIEW_SLIDE, release.slides.length - 1))
   const last = index >= release.slides.length - 1
-  const changelog = changelogUrl(release.slug)
+  const changelogSlug = release.slug === NEXT ? NEXT : PREVIEW_RELEASE ? release.slug : currentVersion || release.slug
+  const changelog = changelogUrl(changelogSlug)
   return (
     <DialogContent
       className="whats-new wn-dialog"

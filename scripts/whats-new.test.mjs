@@ -8,7 +8,7 @@ import { load } from './load.mjs'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const FOLDER = path.join(root, 'site-docs/public/whats-new')
 
-const { IMAGE_WIDTHS, NEXT, imageVariant, mediaUrl, parseWhatsNew, releaseTitle, sortReleases, tourFor } =
+const { IMAGE_WIDTHS, NEXT, hasOwnTour, imageVariant, mediaUrl, parseWhatsNew, releaseTitle, sortReleases, tourFor } =
   await load('whats-new.ts')
 
 const SAMPLE = `---
@@ -98,8 +98,10 @@ test('releases sort newest first, next on top', () => {
   )
 })
 
-test('the tour for a version: its own, else next while unreleased', () => {
+test('the tour for a version: its own, else next while unreleased, else its minor line on patch releases', () => {
   const one = parseWhatsNew('## A\n\nx', '1.4.0')
+  const oneFive = parseWhatsNew('## C\n\nz', '1.5.0')
+  const oneFiveTwo = parseWhatsNew('## D\n\nw', '1.5.2')
   const next = parseWhatsNew('## B\n\ny', NEXT)
   assert.equal(tourFor([one, next], '1.4.0')?.slug, '1.4.0')
   assert.equal(tourFor([one, next], '1.4.1')?.slug, NEXT)
@@ -107,6 +109,16 @@ test('the tour for a version: its own, else next while unreleased', () => {
   // A released version whose folder has no slides shows the Changelog, not next's tour.
   assert.equal(tourFor([parseWhatsNew('', '1.5.0'), next], '1.5.0'), null)
   assert.equal(releaseTitle(next, '1.4.1'), 'Kimochi 1.4.1')
+  // Patch releases without their own folder inherit the newest tour in the same minor line at or before them.
+  assert.equal(tourFor([oneFive, one], '1.5.1')?.slug, '1.5.0')
+  assert.equal(tourFor([oneFive, one], '1.5.2')?.slug, '1.5.0')
+  assert.equal(tourFor([oneFiveTwo, oneFive], '1.5.1')?.slug, '1.5.0')
+  assert.equal(tourFor([oneFiveTwo, oneFive], '1.5.2')?.slug, '1.5.2')
+  assert.equal(tourFor([oneFive, one], '1.6.0'), null)
+  // hasOwnTour distinguishes an explicit tour for a version from an inherited one.
+  assert.equal(hasOwnTour([oneFive], '1.5.0'), true)
+  assert.equal(hasOwnTour([oneFive], '1.5.1'), false)
+  assert.equal(hasOwnTour([parseWhatsNew('', '1.5.1')], '1.5.1'), false)
 })
 
 test('every release folder parses and names only files it has', async () => {

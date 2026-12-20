@@ -250,17 +250,43 @@ export function sortReleases<T extends { slug: string }>(releases: readonly T[])
   })
 }
 
+/** `1.5.1` → [1, 5, 1], or null for non-semver slugs like `next`. */
+function semver(version: string): [number, number, number] | null {
+  const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].*)?$/.exec(version.trim())
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
+}
+
+/** Whether `releases` has a What's new tour written specifically for `currentVersion`. */
+export function hasOwnTour(releases: readonly WhatsNewRelease[], currentVersion: string): boolean {
+  return releases.some((r) => r.slug === currentVersion && r.slides.length > 0)
+}
+
 /**
- * The tour for the running version: its own folder, or `next` while the version has none (a
- * development build ahead of the last release). Null when neither exists or has slides: then the
- * app shows the Changelog instead.
+ * The tour for the running version:
+ * 1. Its own folder (`1.5.0`), if it has slides.
+ * 2. An explicit empty folder for this version means no tour (show the Changelog instead).
+ * 3. `next` while unreleased (a development build ahead of the last release).
+ * 4. For a patch release (`1.5.1` with no folder of its own), the newest tour in the same
+ *    `major.minor` line at or before `currentVersion` (`1.5.0`), so anyone updating directly from
+ *    an older minor release still sees the `1.5` tour.
+ * 5. Otherwise null: the app shows the Changelog instead.
  */
 export function tourFor(releases: readonly WhatsNewRelease[], currentVersion: string): WhatsNewRelease | null {
   const own = releases.find((r) => r.slug === currentVersion && r.slides.length > 0)
   if (own) return own
+  if (releases.some((r) => r.slug === currentVersion)) return null
   const next = releases.find((r) => r.slug === NEXT && r.slides.length > 0)
-  const released = releases.some((r) => r.slug === currentVersion)
-  return !released && next ? next : null
+  if (next) return next
+  const current = semver(currentVersion)
+  if (current && current[2] > 0) {
+    const sameMinor = sortReleases(releases).find((r) => {
+      if (r.slides.length === 0) return false
+      const v = semver(r.slug)
+      return v !== null && v[0] === current[0] && v[1] === current[1] && v[2] <= current[2]
+    })
+    if (sameMinor) return sameMinor
+  }
+  return null
 }
 
 /** The dialog's heading for a release: its own title, else "Kimochi <version>". */

@@ -4,8 +4,10 @@
  */
 import { useEffect, useState } from 'react'
 import { launchAnnouncement } from '@ui/changelog'
+import { hasOwnTour } from '@ui/whats-new'
 import { getSetting, setSetting } from '../bridge/settings'
 import { useUpdateStatus } from '../bridge/updates'
+import { WHATS_NEW_RELEASES } from '../bridge/whatsNew'
 
 /** The setting that holds the version What's new was last shown (or silently recorded) for. */
 const LAST_SEEN = 'lastSeenVersion'
@@ -40,7 +42,9 @@ export function useWhatsNewOnLaunch(hold = false): [boolean, (open: boolean) => 
     // that has since unmounted is a no-op.
     getSetting<unknown>(LAST_SEEN, null)
       .then((seen) => {
-        const decision = launchAnnouncement(seen, currentVersion)
+        const decision = launchAnnouncement(seen, currentVersion, {
+          hasOwnTour: hasOwnTour(WHATS_NEW_RELEASES, currentVersion)
+        })
         if (decision === 'none') return
         if (decision === 'show') setOpen(true)
         return setSetting(LAST_SEEN, currentVersion)

@@ -118,15 +118,34 @@ export function releaseDate(date: string | null): string | null {
   return month ? `${Number(match[3])} ${month} ${match[1]}` : date
 }
 
+function minorLine(version: string): string | null {
+  const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].*)?$/.exec(version.trim())
+  return match ? `${match[1]}.${match[2]}` : null
+}
+
 /**
  * Whether the main window announces this version on launch, given the `lastSeenVersion` setting:
- * - `record`: never set (a fresh install, or the first build that keeps the setting): store the
- *   running version without a word.
- * - `show`: a different version was last seen (an update, or a downgrade): open What's new once
- *   and store the running version.
- * - `none`: already seen.
+ * - `record`: never set (a fresh install, or the first build that keeps the setting), OR a patch
+ *   update within the same `major.minor` line (`1.5.0` → `1.5.1`) that has no What's new tour of
+ *   its own (`hasOwnTour` is false): store the running version silently so people who already saw
+ *   this minor release's tour aren't interrupted again, while anyone upgrading across minor lines
+ *   (`1.4.0` → `1.5.1`) still gets `'show'` and sees the `1.5` tour.
+ * - `show`: a different minor/major version was last seen, or this version has its own tour: open
+ *   What's new once and store the running version.
+ * - `none`: already seen this exact version.
  */
-export function launchAnnouncement(lastSeen: unknown, currentVersion: string): 'record' | 'show' | 'none' {
+export function launchAnnouncement(
+  lastSeen: unknown,
+  currentVersion: string,
+  options?: { hasOwnTour?: boolean }
+): 'record' | 'show' | 'none' {
   if (typeof lastSeen !== 'string' || lastSeen.trim() === '') return 'record'
-  return lastSeen.trim() === currentVersion ? 'none' : 'show'
+  const seen = lastSeen.trim()
+  if (seen === currentVersion) return 'none'
+  if (!options?.hasOwnTour) {
+    const seenLine = minorLine(seen)
+    const currentLine = minorLine(currentVersion)
+    if (seenLine && currentLine && seenLine === currentLine) return 'record'
+  }
+  return 'show'
 }

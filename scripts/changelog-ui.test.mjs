@@ -183,7 +183,7 @@ test('wording', () => {
   assert.equal(releaseDate(null), null)
 })
 
-test('launchAnnouncement: record when unset, show when different, none when seen', () => {
+test('launchAnnouncement: record when unset or same-minor patch without own tour, show across minors, none when seen', () => {
   assert.equal(launchAnnouncement(null, '0.2.0'), 'record')
   assert.equal(launchAnnouncement(undefined, '0.2.0'), 'record')
   assert.equal(launchAnnouncement('', '0.2.0'), 'record')
@@ -191,4 +191,12 @@ test('launchAnnouncement: record when unset, show when different, none when seen
   assert.equal(launchAnnouncement('0.1.0', '0.2.0'), 'show')
   assert.equal(launchAnnouncement('0.3.0', '0.2.0'), 'show')
   assert.equal(launchAnnouncement('0.2.0', '0.2.0'), 'none')
+  // Patch updates within the same minor line stay quiet unless the patch has its own tour.
+  assert.equal(launchAnnouncement('1.5.0', '1.5.1'), 'record')
+  assert.equal(launchAnnouncement('1.5.1', '1.5.2'), 'record')
+  assert.equal(launchAnnouncement('1.5.0', '1.5.1', { hasOwnTour: false }), 'record')
+  assert.equal(launchAnnouncement('1.5.0', '1.5.1', { hasOwnTour: true }), 'show')
+  // Upgrading across minor lines straight to a patch still announces (and shows the minor line's tour).
+  assert.equal(launchAnnouncement('1.4.0', '1.5.1'), 'show')
+  assert.equal(launchAnnouncement('1.5.1', '1.6.0'), 'show')
 })
