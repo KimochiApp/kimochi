@@ -6,6 +6,7 @@ import path from 'node:path'
 import {
   hashOverlapsHeaders,
   ldconfigLibraries,
+  linuxAudioPlugins,
   linuxGpgErrorSource,
   linuxLayerShellSource,
   spaPlugins,
@@ -107,4 +108,12 @@ test('the AppImage bundles libgpg-error, which linuxdeploy excludes but NixOS la
     '/lib/x86_64-linux-gnu/libgpg-error.so.0'
   )
   assert.throws(() => linuxGpgErrorSource(ldconfigLibraries(ldconfig([gtk3Layer]))), /install libgpg-error0/)
+})
+
+test('the AppImage bundles the GStreamer plugins that play Ogg pronunciations', () => {
+  // Ogg Vorbis and Ogg Opus: what the Local Audio Server add-on serves for many words. Without
+  // these, WebKit answers MEDIA_ERR_SRC_NOT_SUPPORTED even where the system has the plugins.
+  for (const plugin of ['ogg', 'vorbis', 'opus', 'mpg123', 'wavparse'])
+    assert.ok(linuxAudioPlugins.includes(plugin), plugin)
+  assert.equal(new Set(linuxAudioPlugins).size, linuxAudioPlugins.length)
 })

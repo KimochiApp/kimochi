@@ -23,6 +23,9 @@ finish-args:
   # computer plays (sentence audio capture) uses PipeWire directly.
   - --socket=pulseaudio
   - --filesystem=xdg-run/pipewire-0
+  # Browser speech in dictionary pop-ups (Hachidori's "Speech" pronunciations): WebKitGTK has
+  # none, so Kimochi speaks through the desktop's speech-dispatcher, as Firefox's Flatpak does.
+  - --filesystem=xdg-run/speech-dispatcher:ro
   # Dictionaries, extensions, account sync, AnkiConnect (127.0.0.1:8765), the Yomitan API.
   - --share=network
   # Tray icon and notifications.

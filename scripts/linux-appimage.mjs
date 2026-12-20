@@ -56,6 +56,34 @@ export function hashOverlapsHeaders(bytes) {
   return false
 }
 
+// The GStreamer plugins the AppImage bundles, and with GST_PLUGIN_SYSTEM_PATH the only ones its
+// WebKit finds: a format missing here does not play in the AppImage, whatever the system has.
+// `gio` and `interleave`: giostreamsrc and deinterleave, WebKit's Web Audio decodeAudioData pipeline.
+// `ogg`, `vorbis` and `opus`: Ogg recordings, which the Local Audio Server add-on and other
+// pronunciation sources serve; without them `<audio>` refuses them (MEDIA_ERR_SRC_NOT_SUPPORTED).
+export const linuxAudioPlugins = [
+  'coreelements',
+  'app',
+  'playback',
+  'typefindfunctions',
+  'audioconvert',
+  'audioresample',
+  'volume',
+  'audiofx',
+  'debugutilsbad',
+  'autodetect',
+  'pulseaudio',
+  'audioparsers',
+  'id3demux',
+  'mpg123',
+  'wavparse',
+  'gio',
+  'interleave',
+  'ogg',
+  'vorbis',
+  'opus'
+]
+
 // WebKit loads GStreamer elements dynamically; linuxdeploy cannot infer them from ELF dependencies.
 export async function bundleLinuxAudio(appdir, env) {
   const variable = (name) => {
@@ -65,29 +93,9 @@ export async function bundleLinuxAudio(appdir, env) {
     return result.stdout.trim()
   }
   const plugins = variable('pluginsdir')
-  // `gio` and `interleave`: giostreamsrc and deinterleave, WebKit's Web Audio decodeAudioData pipeline.
-  const names = [
-    'coreelements',
-    'app',
-    'playback',
-    'typefindfunctions',
-    'audioconvert',
-    'audioresample',
-    'volume',
-    'audiofx',
-    'debugutilsbad',
-    'autodetect',
-    'pulseaudio',
-    'audioparsers',
-    'id3demux',
-    'mpg123',
-    'wavparse',
-    'gio',
-    'interleave'
-  ]
   const destination = path.join(appdir, 'usr/lib/gstreamer-1.0')
   await mkdir(destination, { recursive: true })
-  for (const name of names) {
+  for (const name of linuxAudioPlugins) {
     const source = path.join(plugins, `libgst${name}.so`)
     if (!(await exists(source))) throw new Error(`Missing ${source}; install GStreamer base/good/bad audio plugins`)
     await copyFile(source, path.join(destination, path.basename(source)))
@@ -110,7 +118,7 @@ export async function bundleLinuxAudio(appdir, env) {
   )
   if (deployed.error || deployed.status !== 0)
     throw deployed.error ?? new Error(`GStreamer dependency deployment failed (${deployed.status})`)
-  console.log(`Bundled ${names.length} GStreamer audio plugins and their scanner.`)
+  console.log(`Bundled ${linuxAudioPlugins.length} GStreamer audio plugins and their scanner.`)
 }
 
 const avifSample = fileURLToPath(new URL('../src-tauri/src/platform/linux/testdata/sample.avif', import.meta.url))

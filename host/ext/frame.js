@@ -16,11 +16,12 @@ import { connectToParent, connectViaRelay, extensionWindowLabel } from './links.
 import { createNetworkServer, installDirectNetwork, installFrameNetwork } from './network.js'
 import { installWorkerNetwork } from './worker-network.js'
 import { probeClaims, storeMarker } from './persistence.js'
-import { describe, randomId, within } from './util.js'
+import { describe, platformInfo, randomId, within } from './util.js'
 import { extCommand } from './primitives.js'
 import { installPage } from './page.js'
 import { installBlobBridge } from './blob-bridge.js'
 import { installRelayLink } from './relay-link.js'
+import { installSpeechSynthesis, needsSpeechSynthesis } from './speech-synthesis.js'
 
 export const BACKGROUND_PAGE = '/__kimochi/ext-background.html'
 
@@ -91,6 +92,10 @@ export function installFrame(win, { engine, descriptor }) {
     messages: loadMessagesSync(origin, descriptor.manifest, win)
   })
   installGlobals(win, context.chrome)
+  // Browser speech (Hachidori's default pronunciation source) where this WebKitGTK has none.
+  if (needsSpeechSynthesis(win, platformInfo(win).os)) {
+    installSpeechSynthesis(win, (action, args = {}) => upstream.call('speech', { ...args, action }), report)
+  }
   if (windowLabel) installDirectNetwork(win, { denied: descriptor.deniedHosts, report })
   else network = installFrameNetwork(win, { upstream, denied: descriptor.deniedHosts, report })
   // Module workers this document starts relay their remote requests through it (worker-network.js;

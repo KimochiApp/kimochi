@@ -940,6 +940,16 @@ surface.
 | `yomitan_profiles` | `() -> {check: 'yomitan-profiles', account, profiles: [{name, language}], current, link} \| null` |
 | `extension_window_ensure` | `({engine, reload?}) -> {label, action}` |
 | `ext_save_file` | raw bytes, header `x-kimochi-filename` (percent-encoded) `-> {saved, path?, bytes?}` |
+| `linux_speech_voices` | `() -> [{voiceURI, name, lang}]`: speech-dispatcher's voices (one per voice, not its variants; its default module first), empty without speech-dispatcher. Linux only |
+| `linux_speech_speak` | `({request: {id, text, lang?, voice?, rate?, pitch?, volume?}}) -> 'end' \| 'cancelled'`, once spoken; `voice` is a `voiceURI` (`<module>/<voice>`). Linux only |
+| `linux_speech_cancel` | `({id}) -> ()`: stops that utterance, now or before it starts, never a newer one. Linux only |
+
+The `linux_speech_*` commands give extension pages browser speech on WebKitGTK builds without
+`speechSynthesis` (Ubuntu's, the AppImage's): `host/ext/speech-synthesis.js` installs
+`speechSynthesis` and `SpeechSynthesisUtterance` in every extension document on Linux that lacks
+them, and sends `speech` calls (`voices`, `speak`, `cancel`) to the hub, which runs these commands
+(`platform/linux/speech.rs`, SSIP on speech-dispatcher's socket). Hachidori's default pronunciation
+source ("Speech: reading") speaks through it.
 
 `ext_save_file` keeps a file an engine's settings page downloads (`<a download>` on a `blob:` or
 `data:` URL: Hachidori's backup, debug info and Anki add-on), which a webview frame has no download

@@ -57,6 +57,7 @@ mod rules;
 pub mod screens;
 pub mod shift;
 pub mod shortcuts;
+pub mod speech;
 pub mod steam_input;
 pub mod tracking;
 pub mod webkit_timers;

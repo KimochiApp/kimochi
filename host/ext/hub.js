@@ -462,8 +462,37 @@ export class Hub {
         return this.reconcilePersistence(args)
       case 'log':
         return this.report({ ...args.value, kind: rec.kind, frame: rec.url })
+      case 'speech':
+        return this.speech(args)
       default:
         throw Error(`Unknown extension host call ${op}`)
+    }
+  }
+
+  /**
+   * `speechSynthesis` for an extension page on a WebKitGTK without one (speech-synthesis.js):
+   * speech-dispatcher's voices, an utterance, or cancelling the one being spoken.
+   */
+  speech({ action, id, text, lang, voice, rate, pitch, volume }) {
+    switch (action) {
+      case 'voices':
+        return this.invoke('linux_speech_voices')
+      case 'speak':
+        return this.invoke('linux_speech_speak', {
+          request: {
+            id: String(id),
+            text: String(text ?? ''),
+            lang: lang ?? null,
+            voice: voice ?? null,
+            rate,
+            pitch,
+            volume
+          }
+        })
+      case 'cancel':
+        return this.invoke('linux_speech_cancel', { id: String(id) })
+      default:
+        throw Error(`Unknown speech action ${action}`)
     }
   }
 

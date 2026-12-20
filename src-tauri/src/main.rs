@@ -3935,6 +3935,12 @@ fn main() {
         screenshots::screenshot_add_to_note,
         #[cfg(target_os = "linux")]
         platform::dictionary_images::linux_dictionary_image,
+        #[cfg(target_os = "linux")]
+        platform::speech::linux_speech_voices,
+        #[cfg(target_os = "linux")]
+        platform::speech::linux_speech_speak,
+        #[cfg(target_os = "linux")]
+        platform::speech::linux_speech_cancel,
         report,
         scan_trace::scan_trace,
         debug_report::debug_report,
