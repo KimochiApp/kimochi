@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- **Manatan SRS:** cards mined with sentence audio or a screenshot keep their word, definition and sentence. Before, adding the audio or the picture wiped every other field, so a card could end up holding nothing but its sound. Thanks to Psylia for the report!
+
 ## [1.5.2] - 2026-12-20
 
 - New **Pin over full-screen games** setting in Settings → General → Full-screen games. Turn it off to keep Kimochi behind a full-screen game instead of on top of it; the overlay and dictionary pop-ups still show over the game. Thanks to Hilichiu for the idea and the code!

@@ -556,13 +556,11 @@ async fn attach(
     let data = base64::engine::general_purpose::STANDARD.encode(&jpeg);
     let stored = anki.store_media(&filename, data).await?;
     // Filled meanwhile (by hand, or the extension's own picture): left as it is.
-    let info = call("notesInfo", json!({ "notes": [note_id] })).await?;
-    if empty(&info) != Some(true) {
-        return Ok(format!("The card's “{field}” field was filled meanwhile; left as it was."));
-    }
     let mut fields = serde_json::Map::new();
     fields.insert(field.clone(), json!(format!("<img src=\"{stored}\">")));
-    call("updateNoteFields", json!({ "note": { "id": note_id, "fields": fields } })).await?;
+    if anki.fill_empty_fields(note_id, fields).await?.is_empty() {
+        return Ok(format!("The card's “{field}” field was filled meanwhile; left as it was."));
+    }
     crate::anki_cards::enhanced(note_id, &[SCREENSHOT]);
     Ok(format!("Added the screenshot to “{field}”."))
 }

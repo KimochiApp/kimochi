@@ -1180,17 +1180,11 @@ impl SentenceAudio {
             }
         }
         // Filled meanwhile (by hand, or another card's audio): left as it is.
-        let info = anki.call("notesInfo", json!({ "notes": [note_id] })).await?;
-        if let Some(now) = info.get(0).and_then(|n| n.get("fields")) {
-            update.retain(|name, _| {
-                now.get(name).and_then(|f| f.get("value")).and_then(Value::as_str).is_none_or(|v| v.trim().is_empty())
-            });
-        }
-        if !update.is_empty() {
-            anki.call("updateNoteFields", json!({ "note": { "id": note_id, "fields": update } })).await?;
+        let written = anki.fill_empty_fields(note_id, update).await?;
+        if !written.is_empty() {
             // The Anki tab marks the card as given its audio by Kimochi.
-            let kinds: Vec<&str> = update
-                .keys()
+            let kinds: Vec<&str> = written
+                .iter()
                 .map(
                     |name| {
                         if name == field {
@@ -1282,6 +1276,16 @@ impl Anki {
     /// Store a file; the name it was stored under, for the field (ankiconnect::store_media).
     pub(crate) async fn store_media(&self, filename: &str, data: String) -> Result<String, String> {
         ankiconnect::store_media(&self.url, self.key.as_deref(), filename, data).await
+    }
+
+    /// Fill the note's still-empty fields among `fields`; the names written
+    /// (ankiconnect::fill_empty_fields).
+    pub(crate) async fn fill_empty_fields(
+        &self,
+        note_id: u64,
+        fields: serde_json::Map<String, Value>,
+    ) -> Result<Vec<String>, String> {
+        ankiconnect::fill_empty_fields(&self.url, self.key.as_deref(), note_id, fields).await
     }
 }
 

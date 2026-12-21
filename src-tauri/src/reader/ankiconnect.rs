@@ -210,6 +210,41 @@ pub(crate) async fn store_media(url: &str, key: Option<&str>, filename: &str, da
     Ok(stored_name(&stored, filename))
 }
 
+/// Kimochi's own changes to a card's fields (sentence audio, word audio, the card screenshot), one
+/// at a time: each reads the note and writes all of it back, so two at once would undo each other.
+static FILLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Put `fields` (name → text) into note `note_id` of the AnkiConnect at `url`, each only where the
+/// note has that field and it is still empty (filled meanwhile, by hand or by another card's
+/// follow-up, it is left as it is). Answers the names written; none when nothing was left to fill.
+///
+/// `updateNoteFields` is sent every field of the note, the unchanged ones with the values just
+/// read. Anki changes only the fields it is sent, but Manatan SRS's AnkiConnect replaces the whole
+/// note with them, so an update naming only the picture field blanked the word, definition and
+/// sentence, and the sentence audio's update after it left a card holding only its sound (#480).
+pub(crate) async fn fill_empty_fields(
+    url: &str,
+    key: Option<&str>,
+    note_id: u64,
+    mut fields: serde_json::Map<String, Value>,
+) -> Result<Vec<String>, String> {
+    let _one_at_a_time = FILLING.lock().await;
+    let info = action(url, key, "notesInfo", json!({ "notes": [note_id] })).await?;
+    let current =
+        info.get(0).and_then(|n| n.get("fields")).and_then(Value::as_object).ok_or("Anki did not find the card.")?;
+    let value = |field: &Value| field.get("value").and_then(Value::as_str).unwrap_or_default().to_string();
+    fields.retain(|name, _| current.get(name).is_some_and(|field| value(field).trim().is_empty()));
+    if fields.is_empty() {
+        return Ok(Vec::new());
+    }
+    let written: Vec<String> = fields.keys().cloned().collect();
+    let mut note: serde_json::Map<String, Value> =
+        current.iter().map(|(name, field)| (name.clone(), Value::String(value(field)))).collect();
+    note.extend(fields);
+    action(url, key, "updateNoteFields", json!({ "note": { "id": note_id, "fields": note } })).await?;
+    Ok(written)
+}
+
 /// `storeMediaFile`'s answer: the stored name, or the one sent when an older AnkiConnect answered
 /// without one.
 fn stored_name(result: &Value, sent: &str) -> String {
@@ -866,6 +901,79 @@ pub(crate) mod tests {
         assert_eq!((relayed.reply.status, relayed.reply.body.as_str()), (500, "oops"));
     }
 
+    /// A stand-in for Manatan SRS's note store: `updateNoteFields` replaces the note's fields with
+    /// the ones it is sent, blanking the rest (Manatan 6.4.21's AnkiConnect 2.1.0 does).
+    fn manatan_notes(note: Value) -> (String, Arc<Mutex<Value>>) {
+        let held = Arc::new(Mutex::new(note));
+        let store = held.clone();
+        let (url, _) = serve(move |body| {
+            let request: Value = serde_json::from_str(body).unwrap();
+            let mut note = store.lock().unwrap();
+            let result = match request["action"].as_str().unwrap() {
+                "notesInfo" => {
+                    let fields: serde_json::Map<String, Value> = note
+                        .as_object()
+                        .unwrap()
+                        .iter()
+                        .map(|(name, value)| (name.clone(), json!({ "value": value, "order": 0 })))
+                        .collect();
+                    json!([{ "noteId": 7, "fields": fields }])
+                }
+                "updateNoteFields" => {
+                    let sent = request["params"]["note"]["fields"].as_object().unwrap();
+                    for (name, value) in note.as_object_mut().unwrap() {
+                        *value = sent.get(name).cloned().unwrap_or(json!(""));
+                    }
+                    Value::Null
+                }
+                _ => return (200, json!({ "result": null, "error": "unsupported action" }).to_string()),
+            };
+            (200, json!({ "result": result, "error": null }).to_string())
+        });
+        (url, held)
+    }
+
+    /// Manatan SRS cards came out holding only their sound (#480): the screenshot's update named
+    /// only the picture field and the sentence audio's only its own, and Manatan blanks every field
+    /// an update leaves out. Both now send the whole note, one after the other.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn filling_a_field_keeps_the_rest_of_the_card_on_manatan() {
+        let (url, note) = manatan_notes(json!({
+            "Expression": "注目", "MainDefinition": "notice", "Sentence": "彼に<b>注目</b>した。",
+            "Picture": "", "SentenceAudio": "", "ExpressionAudio": "",
+        }));
+        let fill = |name: &str, value: &str| {
+            let mut fields = serde_json::Map::new();
+            fields.insert(name.to_string(), json!(value));
+            fill_empty_fields(&url, None, 7, fields)
+        };
+        // The card's screenshot and its sentence audio follow the new card at the same moment.
+        let (picture, audio) =
+            tokio::join!(fill("Picture", "<img src=\"mtn_1.avif\">"), fill("SentenceAudio", "[sound:mtn_2.webm]"));
+        assert_eq!(picture.unwrap(), ["Picture"]);
+        assert_eq!(audio.unwrap(), ["SentenceAudio"]);
+        assert_eq!(
+            *note.lock().unwrap(),
+            json!({
+                "Expression": "注目", "MainDefinition": "notice", "Sentence": "彼に<b>注目</b>した。",
+                "Picture": "<img src=\"mtn_1.avif\">", "SentenceAudio": "[sound:mtn_2.webm]", "ExpressionAudio": "",
+            })
+        );
+
+        // A field filled meanwhile is left as it is, and nothing is written for it.
+        assert!(fill("Picture", "<img src=\"mtn_3.avif\">").await.unwrap().is_empty());
+        assert_eq!(note.lock().unwrap()["Picture"], "<img src=\"mtn_1.avif\">");
+        // So is a field the note type doesn't have.
+        assert!(fill("WordAudio", "[sound:mtn_4.webm]").await.unwrap().is_empty());
+        assert!(note.lock().unwrap().get("WordAudio").is_none());
+        // A note that isn't there is an error, not a new card.
+        let (gone, _) = serve(|_| (200, json!({ "result": [{}], "error": null }).to_string()));
+        assert_eq!(
+            fill_empty_fields(&gone, None, 7, serde_json::Map::new()).await.unwrap_err(),
+            "Anki did not find the card."
+        );
+    }
+
     /// Against a real server that renames what it stores, opt-in:
     /// `KIMOCHI_MANATAN_E2E_URL=http://127.0.0.1:8765 cargo test --bin kimochi manatan_e2e -- --ignored`
     /// with Manatan SRS's AnkiConnect extension on, a throwaway collection and a deck named
@@ -910,6 +1018,17 @@ pub(crate) mod tests {
         let info = json!({ "action": "notesInfo", "version": 6, "params": { "notes": [note] } });
         let read = result(&relay_named(&names, &url, &info).await.unwrap().reply);
         assert_eq!(read[0]["fields"]["Back"]["value"], format!("<img src=\"{image}\"> notice"));
+
+        // A follow-up that fills one field (sentence audio, #480) keeps the others.
+        let add = json!({ "deckName": "Kimochi E2E", "modelName": "Basic", "tags": ["kimochi-e2e"],
+            "options": { "allowDuplicate": true }, "fields": { "Front": format!("音 {stamp}"), "Back": "" } });
+        let note = action(&url, None, "addNote", json!({ "note": add })).await.unwrap().as_u64().unwrap();
+        let mut fields = serde_json::Map::new();
+        fields.insert("Back".into(), json!("[sound:kimochi_e2e.mp3]"));
+        assert_eq!(fill_empty_fields(&url, None, note, fields).await.unwrap(), ["Back"]);
+        let info = action(&url, None, "notesInfo", json!({ "notes": [note] })).await.unwrap();
+        assert_eq!(info[0]["fields"]["Front"]["value"], format!("音 {stamp}"));
+        assert_eq!(info[0]["fields"]["Back"]["value"], "[sound:kimochi_e2e.mp3]");
     }
 
     /// Against a real AnkiConnect, opt-in: `KIMOCHI_ANKI_E2E_URL=http://127.0.0.1:8771
