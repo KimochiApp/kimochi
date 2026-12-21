@@ -221,6 +221,24 @@ if (
   console.log(`libgcrypt's libgpg-error: ${linuxGpgErrorSource()}`)
 }
 
+/**
+ * What a library linuxdeploy bundled belongs to when it must come from the host instead, or null.
+ * - EGL/Mesa stays on the host, and its Wayland ABI must come from the host too: SteamOS Mesa
+ *   needs wl_display_create_queue_with_name, absent in Ubuntu's bundled client library. Mixing
+ *   them prevents WebKit from creating EGL.
+ * - libpulse comes in with GStreamer's pulse plugin, but its private libpulsecommon-<version> must
+ *   match every other libpulse library in the process. The build machine's libpulse 16.1 beside
+ *   the host's 17.0 (pulled in by any host library linking libpulse-simple or
+ *   libpulse-mainloop-glib) bound across versions and leaked a gigabyte a second (#420). Any
+ *   system with a PulseAudio or PipeWire-pulse server to talk to has its own libpulse.
+ */
+export function hostOnlyLibrary(name) {
+  if (/^libwayland-(client|server|cursor|egl)\.so(?:\.|$)/.test(name)) return 'graphics stack'
+  if (/^libpulse(?:-simple|-mainloop-glib)?\.so(?:\.|$)/.test(name) || /^libpulsecommon-[\d.]+\.so$/.test(name))
+    return 'PulseAudio client'
+  return null
+}
+
 /** The SPA plugin directories the AppImage carries (see repairLinuxAppImages). */
 export const spaPlugins = ['support', 'audioconvert', 'videoconvert']
 
@@ -294,13 +312,11 @@ export async function repairLinuxAppImages({ target, release, env }) {
   if (spaDeployed.error || spaDeployed.status !== 0)
     throw spaDeployed.error ?? new Error(`PipeWire SPA deployment failed (${spaDeployed.status})`)
   const libraries = path.join(appdir, 'usr/lib')
-  // EGL/Mesa stays on the host. Its Wayland ABI must come from the host too:
-  // SteamOS Mesa needs wl_display_create_queue_with_name, absent in Ubuntu's
-  // bundled client library. Mixing them prevents WebKit from creating EGL.
   for (const name of await readdir(libraries)) {
-    if (/^libwayland-(client|server|cursor|egl)\.so(?:\.|$)/.test(name)) {
+    const reason = hostOnlyLibrary(name)
+    if (reason) {
       await rm(path.join(libraries, name))
-      console.log(`Use host graphics stack: removed bundled ${name}.`)
+      console.log(`Use the host's ${reason}: removed bundled ${name}.`)
     }
   }
   const originals = ldconfigLibraries(spawnSync('ldconfig', ['-p'], { encoding: 'utf8' }).stdout)

@@ -24,7 +24,11 @@ it was bundled), client modules and `client.conf`, with paths inside the
 AppImage. `kimochi --check-audio [seconds]` records what the computer plays with
 the binary's own PipeWire and says how it went, also on an installed AppImage. It
 leaves Wayland libraries on the host alongside Mesa/EGL; mixing Ubuntu's older
-Wayland client with SteamOS Mesa prevented WebKit EGL initialization. No driver,
+Wayland client with SteamOS Mesa prevented WebKit EGL initialization. It also
+leaves libpulse (`libpulse*.so*`, `libpulsecommon-*.so`) on the host, although
+GStreamer's bundled pulse plugin links it: each libpulse library needs the private
+`libpulsecommon` of its own version, and the build machine's 16.1 beside a host
+library's 17.0 bound across versions and leaked a gigabyte a second (#420). No driver,
 PipeWire daemon service or system configuration is bundled or installed.
 
 Gamescope Gaming Mode needs the explicit launcher in `scripts/steam-deck/` because

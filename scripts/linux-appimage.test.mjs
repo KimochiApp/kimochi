@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   hashOverlapsHeaders,
+  hostOnlyLibrary,
   ldconfigLibraries,
   linuxAudioPlugins,
   linuxGpgErrorSource,
@@ -116,4 +117,26 @@ test('the AppImage bundles the GStreamer plugins that play Ogg pronunciations', 
   for (const plugin of ['ogg', 'vorbis', 'opus', 'mpg123', 'wavparse'])
     assert.ok(linuxAudioPlugins.includes(plugin), plugin)
   assert.equal(new Set(linuxAudioPlugins).size, linuxAudioPlugins.length)
+})
+
+test('the AppImage leaves libpulse and its private libpulsecommon to the host (#420)', () => {
+  for (const name of [
+    'libpulse.so.0',
+    'libpulse.so.0.24.3',
+    'libpulsecommon-16.1.so',
+    'libpulsecommon-17.0.so',
+    'libpulse-simple.so.0',
+    'libpulse-mainloop-glib.so.0'
+  ])
+    assert.equal(hostOnlyLibrary(name), 'PulseAudio client', name)
+  assert.equal(hostOnlyLibrary('libwayland-client.so.0'), 'graphics stack')
+  assert.equal(hostOnlyLibrary('libwayland-egl.so.1'), 'graphics stack')
+  for (const name of [
+    'libpulsefoo.so.0',
+    'libsndfile.so.1',
+    'libgstpulseaudio.so',
+    'libwayland-protocols.so',
+    'libgtk-3.so.0'
+  ])
+    assert.equal(hostOnlyLibrary(name), null, name)
 })

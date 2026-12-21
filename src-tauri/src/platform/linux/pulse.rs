@@ -7,14 +7,15 @@
 //! speech with zero idle audio streams and zero GStreamer teardown deadlocks.
 //!
 //! This drives libpulse's public, stable API (a threaded main loop and one playback stream, what
-//! `pa_simple` does inside) rather than `libpulse-simple.so.0`. The AppImage bundles the build
-//! machine's `libpulse.so.0` and its private `libpulsecommon-<version>.so` for GStreamer, but not
-//! `libpulse-simple`, so loading the host's `libpulse-simple` beside the bundled `libpulse` put two
-//! `libpulsecommon` builds in one process. libpulse 16.1 then called 17.0's
+//! `pa_simple` does inside) rather than `libpulse-simple.so.0`. AppImages up to 1.5.2 bundled the
+//! build machine's `libpulse.so.0` and its private `libpulsecommon-<version>.so` (for GStreamer),
+//! but not `libpulse-simple`, so loading the host's `libpulse-simple` beside the bundled `libpulse`
+//! put two `libpulsecommon` builds in one process. libpulse 16.1 then called 17.0's
 //! `pa_pstream_send_memblock`, which grew an `align` argument, with a garbage `align`: its split
-//! loop queued zero-byte items forever and Kimochi grew by a gigabyte a second (#420). One
-//! `libpulse.so.0` brings exactly one `libpulsecommon`, and [`mixed_pulsecommon`] refuses native
-//! playback if something else in the process has loaded a second one anyway.
+//! loop queued zero-byte items forever and Kimochi grew by a gigabyte a second (#420). The
+//! AppImage now leaves libpulse to the host (`hostOnlyLibrary` in `scripts/linux-appimage.mjs`);
+//! here, one `libpulse.so.0` brings exactly one `libpulsecommon`, and [`mixed_pulsecommon`]
+//! refuses native playback if something in the process has loaded a second one anyway.
 
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
@@ -95,9 +96,9 @@ fn api() -> Option<&'static Api> {
 }
 
 fn load() -> Option<Api> {
-    // From the executable this finds the library its RUNPATH points at first: the AppImage's own
-    // `libpulse.so.0` (with its matching `libpulsecommon`), else the system's. A `libpulse.so.0`
-    // something else in the process loaded already is reused as it is.
+    // The system's `libpulse.so.0` (an AppImage's own first, through the executable's RUNPATH, if
+    // it carries one), with its matching `libpulsecommon`. A `libpulse.so.0` something else in
+    // the process loaded already is reused as it is.
     let library = unsafe { libc::dlopen(c"libpulse.so.0".as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
     if library.is_null() {
         return None;
