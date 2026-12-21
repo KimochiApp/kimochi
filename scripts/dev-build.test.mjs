@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PLATFORMS, contentType, folderName, safeName } from './dev-build.mjs'
+import { PLATFORMS, contentType, folderName, isFlatpakArtifact, safeName } from './dev-build.mjs'
 
 test('a development build is named by its date, branch and commit', () => {
   const date = new Date('2026-11-19T22:30:00Z')
@@ -29,4 +29,14 @@ test('each platform picks its bundle and nothing else', () => {
   assert.ok(PLATFORMS['windows-x64'].files.test('Kimochi_1.1.0_x64-setup.exe'))
   assert.ok(PLATFORMS.macos.files.test('Kimochi.app.zip'))
   assert.equal(contentType('Kimochi.AppImage'), 'application/vnd.appimage')
+})
+
+test('a Linux build can add its Flatpak, picked by architecture', () => {
+  assert.equal(PLATFORMS['linux-x64'].flatpak, 'x86_64')
+  assert.equal(PLATFORMS['linux-arm64'].flatpak, 'aarch64')
+  assert.equal(PLATFORMS.macos.flatpak, undefined)
+  assert.ok(isFlatpakArtifact('Kimochi_1.5.2_x86_64.flatpak', 'x86_64'))
+  assert.ok(!isFlatpakArtifact('Kimochi_1.5.2_aarch64.flatpak', 'x86_64'))
+  assert.ok(!isFlatpakArtifact('flatpak-debs', 'x86_64'))
+  assert.equal(contentType('Kimochi_1.5.2_x86_64.flatpak'), 'application/vnd.flatpak')
 })

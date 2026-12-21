@@ -7,7 +7,9 @@
   Releases paragraph before touching versions, tags, `CHANGELOG.md` or
   `.github/workflows/ci.yml`. Never bump the version or tag by hand.
 - **Development builds** (a fix for one person to try, before a release): push the branch, then
-  `npm run dev-build -- --ref <branch> [--platform linux-x64] [--name <folder>]`. It runs CI's trial
+  `npm run dev-build -- --ref <branch> [--platform linux-x64] [--flatpak] [--name <folder>]`
+  (`--flatpak` adds the Flatpak made from that build's .deb; `--save <dir>` keeps the files to
+  upload from a machine where `cf` is signed in). It runs CI's trial
   release bundles and uploads the platform's bundle to
   `https://downloads.kimochiapp.com/dev/<folder>/` (Steam Deck: `linux-x64`, the AppImage). Needs
   `gh` and Cloudflare's `cf` CLI signed in (`npm i -g cf`, `cf auth login`). Not a release: no

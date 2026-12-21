@@ -674,6 +674,8 @@ jobs:
     if: ${{ !cancelled() && needs.plan.outputs.mode == 'release' && needs.bundle.result == 'success' }}
     permissions:
       contents: write
+      # flatpak.yml's `debs` job asks for it (it reads a CI run's bundles on a manual run).
+      actions: read
     uses: ./.github/workflows/flatpak.yml
     with:
       release: ${{ needs.plan.outputs.release }}

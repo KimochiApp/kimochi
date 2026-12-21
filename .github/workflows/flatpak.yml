@@ -5,7 +5,9 @@ name: Flatpak
 #
 # - A pull request that changes the packaging (and main, once it lands) builds both bundles from
 #   the latest published release's .debs and keeps them as workflow artifacts.
-# - A manual run does the same for any release tag (input `release`), to try a bundle.
+# - A manual run does the same for any release tag (input `release`), to try a bundle, or, with
+#   input `run`, for the .debs a CI run with `bundles` built (scripts/dev-build.mjs --flatpak): a
+#   development build's Flatpak, for the architectures that run built.
 # - A `v*` tag's CI run calls this once the release's bundles are in its draft release, and the
 #   two .flatpak files are uploaded beside the .deb and AppImage (`upload`). The release does not
 #   wait for them: a Flatpak failure never holds a release back, and the job can be re-run alone.
@@ -28,11 +30,18 @@ on:
         description: Release tag whose .debs to package (empty = the latest release)
         type: string
         default: ''
+      run:
+        description: Or a CI run (with bundles) whose Linux .debs to package instead
+        type: string
+        default: ''
   workflow_call:
     inputs:
       release:
         type: string
         required: true
+      run:
+        type: string
+        default: ''
       upload:
         type: boolean
         default: false
@@ -45,26 +54,29 @@ on:
         required: false
 
 concurrency:
-  group: flatpak-${{ github.event.pull_request.number || inputs.release || github.ref }}
+  group: flatpak-${{ github.event.pull_request.number || inputs.run || inputs.release || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  # Both architectures' .debs, and the version the bundles are named after. On a tag the release
-  # is still a draft (it publishes only once every platform is in), and a draft is invisible to a
-  # read-only token: `gh release download` answers "release not found" (v1.4.0's first run). So
-  # this job reads with `contents: write`, the least that can see a draft; it writes nothing.
+  # The .debs, the version the bundles are named after, and the architectures to build (those
+  # with a .deb). On a tag the release is still a draft (it publishes only once every platform is
+  # in), and a draft is invisible to a read-only token: `gh release download` answers "release not
+  # found" (v1.4.0's first run). So this job reads with `contents: write`, the least that can see a
+  # draft; it writes nothing. `actions: read` downloads a CI run's bundles (input `run`).
   debs:
     name: Fetch the .debs
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: read
     outputs:
       release: ${{ steps.fetch.outputs.release }}
       version: ${{ steps.fetch.outputs.version }}
+      matrix: ${{ steps.fetch.outputs.matrix }}
     steps:
       - name: Download
         id: fetch
@@ -72,16 +84,44 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE: ${{ inputs.release }}
+          RUN: ${{ inputs.run }}
         run: |
           set -euo pipefail
-          if [[ -z "$RELEASE" ]]; then
-            RELEASE="$(gh release view --json tagName --jq .tagName)"
-          fi
           mkdir debs
-          gh release download "$RELEASE" --dir debs --pattern 'Kimochi_*_amd64.deb' --pattern 'Kimochi_*_arm64.deb'
+          if [[ -n "$RUN" ]]; then
+            # The Linux bundle artifacts of a CI run (Kimochi-<target>), whichever it built.
+            gh run download "$RUN" --dir run --pattern 'Kimochi-*-unknown-linux-gnu'
+            find run \( -name 'Kimochi_*_amd64.deb' -o -name 'Kimochi_*_arm64.deb' \) -exec cp -t debs {} +
+            VERSION=""
+            for deb in debs/Kimochi_*.deb; do
+              [[ -e "$deb" ]] || continue
+              VERSION="$(basename "$deb" | sed -E 's/^Kimochi_(.*)_(amd64|arm64)\.deb$/\1/')"
+            done
+            RELEASE=""
+          else
+            if [[ -z "$RELEASE" ]]; then
+              RELEASE="$(gh release view --json tagName --jq .tagName)"
+            fi
+            gh release download "$RELEASE" --dir debs --pattern 'Kimochi_*_amd64.deb' --pattern 'Kimochi_*_arm64.deb'
+            VERSION="${RELEASE#v}"
+          fi
           ls -l debs
-          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
-          echo "version=${RELEASE#v}" >> "$GITHUB_OUTPUT"
+          matrix='[]'
+          if compgen -G 'debs/*_amd64.deb' > /dev/null; then
+            matrix="$(jq -c '. + [{"arch":"x86_64","deb":"amd64","runner":"ubuntu-24.04"}]' <<< "$matrix")"
+          fi
+          if compgen -G 'debs/*_arm64.deb' > /dev/null; then
+            matrix="$(jq -c '. + [{"arch":"aarch64","deb":"arm64","runner":"ubuntu-24.04-arm"}]' <<< "$matrix")"
+          fi
+          if [[ "$matrix" == '[]' || -z "$VERSION" ]]; then
+            echo "::error::no Kimochi .deb to package"
+            exit 1
+          fi
+          {
+            echo "release=$RELEASE"
+            echo "version=$VERSION"
+            echo "matrix=$matrix"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: flatpak-debs
@@ -94,13 +134,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x86_64
-            deb: amd64
-            runner: ubuntu-24.04
-          - arch: aarch64
-            deb: arm64
-            runner: ubuntu-24.04-arm
+        include: ${{ fromJSON(needs.debs.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     container:

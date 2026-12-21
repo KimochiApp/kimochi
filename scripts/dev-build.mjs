@@ -12,7 +12,12 @@
 //       Uploads from a run already started (or finished): `gh workflow run ci.yml --ref <branch>
 //       -f bundles=true [-f platform=linux-x64]`). A run on `main` waits behind main's own CI run
 //       (one concurrency group per ref), so start it on a branch.
+//   --flatpak   also a Flatpak (linux-x64 / linux-arm64): once the bundle is built, runs
+//               flatpak.yml on the same branch with `run=<run id>` to repackage the run's .deb, as a
+//               release's Flatpak is made, and uploads the .flatpak beside the AppImage and .deb
 //   --dry-run   downloads and lists what would be uploaded, uploads nothing
+//   --save <dir> uploads nothing either, but keeps the bundles and build.json in <dir>, for a
+//               machine where `cf` is signed in to upload as `dev/<folder>/<file>` (it prints how)
 //
 // Platforms: linux-x64 (AppImage and .deb; the Steam Deck takes the AppImage), linux-arm64,
 // windows-x64, windows-arm64, macos. The folder defaults to <date>-<branch>-<commit>.
@@ -20,15 +25,15 @@
 // Needs `gh` (signed in, with Actions access) and Cloudflare's `cf` CLI (`npm i -g cf`), signed in
 // (`cf auth login`) to the account that owns the bucket. `cf` uploads at most 300 MB per file.
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ACCOUNT_ID, BUCKET, MIRROR } from './download-mirror.mjs'
 
 export const PLATFORMS = {
-  'linux-x64': { target: 'x86_64-unknown-linux-gnu', files: /\.(AppImage|deb)$/ },
-  'linux-arm64': { target: 'aarch64-unknown-linux-gnu', files: /\.(AppImage|deb)$/ },
+  'linux-x64': { target: 'x86_64-unknown-linux-gnu', files: /\.(AppImage|deb)$/, flatpak: 'x86_64' },
+  'linux-arm64': { target: 'aarch64-unknown-linux-gnu', files: /\.(AppImage|deb)$/, flatpak: 'aarch64' },
   'windows-x64': { target: 'x86_64-pc-windows-msvc', files: /-setup\.exe$/ },
   'windows-arm64': { target: 'aarch64-pc-windows-msvc', files: /-setup\.exe$/ },
   macos: { target: 'aarch64-apple-darwin', files: /\.app\.zip$/ }
@@ -51,6 +56,7 @@ export const safeName = (name) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(name)
 export function contentType(file) {
   if (file.endsWith('.AppImage')) return 'application/vnd.appimage'
   if (file.endsWith('.deb')) return 'application/vnd.debian.binary-package'
+  if (file.endsWith('.flatpak')) return 'application/vnd.flatpak'
   if (file.endsWith('.exe')) return 'application/vnd.microsoft.portable-executable'
   if (file.endsWith('.zip')) return 'application/zip'
   if (file.endsWith('.json')) return 'application/json'
@@ -67,16 +73,17 @@ const gh = (...args) => run('gh', args)
 const json = (...args) => JSON.parse(gh(...args))
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function startRun(ref, platform) {
+/** Starts a manual run of `workflow` on `ref` with `inputs`, and returns its id. */
+async function startRun(workflow, ref, inputs) {
   const before = new Date(Date.now() - 5000).toISOString()
-  gh('workflow', 'run', 'ci.yml', '--ref', ref, '-f', 'bundles=true', '-f', `platform=${platform}`)
+  gh('workflow', 'run', workflow, '--ref', ref, ...Object.entries(inputs).flatMap(([k, v]) => ['-f', `${k}=${v}`]))
   for (let i = 0; i < 30; i++) {
     await sleep(4000)
     const runs = json(
       'run',
       'list',
       '--workflow',
-      'ci.yml',
+      workflow,
       '--event',
       'workflow_dispatch',
       '--branch',
@@ -89,21 +96,28 @@ async function startRun(ref, platform) {
     const started = runs.find((r) => r.createdAt >= before)
     if (started) return started.databaseId
   }
-  throw new Error('the run did not appear; see `gh run list --workflow ci.yml`')
+  throw new Error(`the run did not appear; see \`gh run list --workflow ${workflow}\``)
 }
 
-/** Waits for the run's artifact for `target`, or fails when the run ends without it. */
-async function waitForArtifact(runId, target) {
-  const name = `Kimochi-${target}`
+/** Whether an artifact is a Flatpak bundle for `arch` (`Kimochi_<version>_<arch>.flatpak`). */
+export const isFlatpakArtifact = (name, arch) => name.startsWith('Kimochi_') && name.endsWith(`_${arch}.flatpak`)
+
+/**
+ * Waits for the run's artifact `wanted` names (a name, or a test of one), or fails when the run
+ * ends without it. `job` is part of the name of the job worth reporting on while waiting.
+ */
+async function waitForArtifact(runId, wanted, job = 'Bundle') {
+  const matches = typeof wanted === 'string' ? (name) => name === wanted : wanted
   let last = ''
   for (;;) {
     const info = json('run', 'view', String(runId), '--json', 'status,conclusion,url,jobs')
     const { artifacts } = json('api', `repos/{owner}/{repo}/actions/runs/${runId}/artifacts?per_page=100`)
-    if (artifacts.some((a) => a.name === name && !a.expired)) return { name, info }
+    const found = artifacts.find((a) => matches(a.name) && !a.expired)
+    if (found) return { name: found.name, info }
     if (info.status === 'completed')
-      throw new Error(`run ${runId} ended (${info.conclusion}) without ${name}: ${info.url}`)
-    const job = info.jobs.find((j) => j.name.includes('Bundle') && j.status !== 'completed') ?? info.jobs.at(-1)
-    const now = `${info.status}${job ? `: ${job.name} (${job.status})` : ''}`
+      throw new Error(`run ${runId} ended (${info.conclusion}) without its bundle: ${info.url}`)
+    const current = info.jobs.find((j) => j.name.includes(job) && j.status !== 'completed') ?? info.jobs.at(-1)
+    const now = `${info.status}${current ? `: ${current.name} (${current.status})` : ''}`
     if (now !== last) console.log(`  ${now}`)
     last = now
     await sleep(30_000)
@@ -139,12 +153,16 @@ function args(argv) {
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i]
     if (flag === '--dry-run') options.dryRun = true
-    else if (['--ref', '--run', '--platform', '--name'].includes(flag)) options[flag.slice(2)] = argv[++i]
+    else if (flag === '--flatpak') options.flatpak = true
+    else if (['--ref', '--run', '--platform', '--name', '--save'].includes(flag)) options[flag.slice(2)] = argv[++i]
     else throw new Error(`unknown argument: ${flag}`)
   }
   if (!options.ref === !options.run) throw new Error('pass --ref <branch> or --run <run id>')
   if (!PLATFORMS[options.platform]) throw new Error(`--platform: one of ${Object.keys(PLATFORMS).join(', ')}`)
+  if (options.flatpak && !PLATFORMS[options.platform].flatpak)
+    throw new Error('--flatpak: only for linux-x64 and linux-arm64')
   if (options.name && !safeName(options.name)) throw new Error('--name: letters, digits, dots, dashes and underscores')
+  if (options.save) options.dryRun = true
   return options
 }
 
@@ -154,12 +172,12 @@ async function main() {
   process.env.CLOUDFLARE_ACCOUNT_ID ||= ACCOUNT_ID
   if (!options.dryRun) run('cf', ['auth', 'whoami'])
 
-  const runId = options.run ?? (await startRun(options.ref, options.platform))
+  const runId = options.run ?? (await startRun('ci.yml', options.ref, { bundles: 'true', platform: options.platform }))
   const meta = json('run', 'view', String(runId), '--json', 'headBranch,headSha,url,event')
   console.log(`Run ${runId} (${meta.headBranch} @ ${meta.headSha.slice(0, 7)}): ${meta.url}`)
   if (meta.event !== 'workflow_dispatch')
     console.log('  (not a manual run: only manual runs with `bundles` and tag runs build bundles)')
-  const { name: artifact } = await waitForArtifact(runId, platform.target)
+  const { name: artifact } = await waitForArtifact(runId, `Kimochi-${platform.target}`)
 
   const work = await mkdtemp(path.join(os.tmpdir(), 'kimochi-dev-build-'))
   try {
@@ -168,6 +186,16 @@ async function main() {
     const files = (await filesUnder(work)).filter((f) => !f.includes(`${path.sep}trial-updater${path.sep}`))
     const bundles = files.filter((f) => platform.files.test(f))
     if (!bundles.length) throw new Error(`${artifact} has no ${platform.files} file`)
+    let flatpakRun
+    if (options.flatpak) {
+      // flatpak.yml as it is on the run's branch, packaging that run's .deb.
+      flatpakRun = await startRun('flatpak.yml', meta.headBranch, { run: String(runId) })
+      console.log(`Flatpak run ${flatpakRun}`)
+      const { name } = await waitForArtifact(flatpakRun, (n) => isFlatpakArtifact(n, platform.flatpak), 'Flatpak')
+      const into = path.join(work, 'flatpak')
+      gh('run', 'download', String(flatpakRun), '--name', name, '--dir', into)
+      bundles.push(...(await filesUnder(into)).filter((f) => f.endsWith('.flatpak')))
+    }
     const folder = options.name ?? folderName(new Date(), meta.headBranch, meta.headSha)
     const uploaded = []
     for (const file of bundles) {
@@ -183,6 +211,7 @@ async function main() {
       branch: meta.headBranch,
       commit: meta.headSha,
       run: meta.url,
+      ...(flatpakRun ? { flatpakRun: String(flatpakRun) } : {}),
       platform: options.platform,
       built: new Date().toISOString(),
       files: uploaded
@@ -190,6 +219,15 @@ async function main() {
     const aboutFile = path.join(work, 'build.json')
     await writeFile(aboutFile, `${JSON.stringify(about, null, 2)}\n`)
     if (!options.dryRun) upload(`dev/${folder}/build.json`, aboutFile)
+    if (options.save) {
+      const saved = path.resolve(options.save, folder)
+      await mkdir(saved, { recursive: true })
+      for (const file of [...bundles, aboutFile]) await copyFile(file, path.join(saved, path.basename(file)))
+      console.log(`\nSaved in ${saved}. To upload, where \`cf\` is signed in, for each file:`)
+      console.log(
+        `  CLOUDFLARE_ACCOUNT_ID=${ACCOUNT_ID} cf r2 objects put dev/${folder}/<file> --bucket-name ${BUCKET} --file <file> --content-type <type>`
+      )
+    }
     console.log(`\n${options.dryRun ? 'Would be' : 'Ready'} at:`)
     for (const file of uploaded) console.log(`  ${file.url}`)
   } finally {
