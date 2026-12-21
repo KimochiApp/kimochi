@@ -316,7 +316,7 @@ pub async fn reader_popup_focus(window: tauri::WebviewWindow) -> Result<(), Stri
     on_popup_main(window.app_handle(), level, |window| crate::platform::promote_to_key(&window).map(|_| ())).await
 }
 
-/// Plays decoded S16LE PCM audio from a dictionary pop-up on Linux via `libpulse-simple.so.0`
+/// Plays decoded S16LE PCM audio from a dictionary pop-up on Linux via `libpulse.so.0`
 /// (PipeWire-pulse / PulseAudio), avoiding both WebKitGTK's `HTMLAudioElement` teardown deadlock
 /// and `AudioContext`'s tiny render quantum XRUNs. Returns `false` off Linux or when PulseAudio is
 /// unavailable so the frontend falls back cleanly.

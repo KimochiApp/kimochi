@@ -6,7 +6,7 @@
    tiny ~10–21 ms quantum that underflows on VM / resampled PipeWire sinks.
    Linux therefore decodes offline with `OfflineAudioContext` (no live output
    stream) and sends buffered S16LE PCM to Rust (`reader_popup_play_pcm` via
-   `libpulse-simple.so.0`), falling back to an auto-suspending `AudioContext`
+   `libpulse.so.0`), falling back to an auto-suspending `AudioContext`
    only if PulseAudio/PipeWire-pulse is unavailable. macOS and Windows use
    `HTMLAudioElement` directly (AVFoundation / Media Foundation). */
 
