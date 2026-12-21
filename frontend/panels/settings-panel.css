@@ -121,6 +121,14 @@
 .shortcut-chip-prompt {
   color: var(--k-accent-text);
 }
+/* Set, but the desktop refused the key (the row says why): outlined in danger. */
+.shortcut-chip[data-invalid],
+.dark .shortcut-chip[data-invalid] {
+  box-shadow: inset 0 0 0 1px var(--k-danger);
+}
+.shortcut-chip[data-invalid] .shortcut-chip-kind {
+  color: var(--k-danger-text);
+}
 /* Can't be changed now (no controller, gamepad support off): dimmed, but a set one still clears. */
 .shortcut-chip-main:disabled {
   opacity: 0.5;

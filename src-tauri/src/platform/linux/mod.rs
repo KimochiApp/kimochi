@@ -508,7 +508,7 @@ pub fn capabilities() -> Value {
             // The portal share's stream: DMA-BUF offered, the format it settled on, why it ended.
             "portalStream": if portal { kimochi_capture::last_portal_stream() } else { None },
         },
-        "keys": {"primaryModifier": "ctrl", "labels": "words", "superName": "Super", "mouseButtons": "unsupported", "lookupButtons": lookup_buttons()},
+        "keys": {"primaryModifier": "ctrl", "labels": "words", "superName": "Super", "mouseButtons": "unsupported", "lookupButtons": lookup_buttons(), "anyKey": !x11 && shortcuts::compositor_decides()},
         "capture": {
             "authorization": if !portal { "granted" } else { "promptOnSelect" },
             "canOpenSettings": false,

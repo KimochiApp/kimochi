@@ -53,7 +53,7 @@ fn trigger(accelerator: &str) -> String {
             "Space" => "space",
             "Enter" => "Return",
             "ScrollLock" => "Scroll_Lock",
-            other => other,
+            other => super::keysym_name(other).unwrap_or(other),
         })
         .collect::<Vec<_>>()
         .join("+")
@@ -311,5 +311,8 @@ mod tests {
         // Keys bound on their own (#19), in xkb keysym names.
         assert_eq!(super::trigger("Insert"), "Insert");
         assert_eq!(super::trigger("Shift+ScrollLock"), "SHIFT+Scroll_Lock");
+        // Keys recorded where the compositor decides (#477), handed on by Hyprland's backend.
+        assert_eq!(super::trigger("MediaPause"), "XF86AudioPause");
+        assert_eq!(super::trigger("Alt+NumpadSubtract"), "ALT+KP_Subtract");
     }
 }

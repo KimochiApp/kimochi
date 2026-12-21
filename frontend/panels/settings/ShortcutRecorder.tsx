@@ -3,7 +3,9 @@
  * new one, or its × to clear it. While recording, the next key
  * combination with a modifier (or a key that can stand alone: a function key, Insert, Pause or
  * Scroll Lock, `standsAlone` in accelerator.ts) is saved, Escape cancels and Backspace / Delete
- * clears the shortcut. Where native can catch them (`keys.mouseButtons`), a middle, back or
+ * clears the shortcut. Where the compositor decides which keys it takes (`keys.anyKey`:
+ * xx-hotkey-v1 on Wayland), any key Kimochi can name is saved, with or without modifiers, and one
+ * it refused is outlined (`refused`), its reason under the row (HotkeyRow). Where native can catch them (`keys.mouseButtons`), a middle, back or
  * forward click is saved too; elsewhere the recorder says why it was not. Every global shortcut,
  * bound mouse button and gamepad action is paused while recording, so a binding that is already
  * in use is captured instead of firing; leaving the window ends it.
@@ -24,6 +26,8 @@ import { useSuspendHotkeys } from '../../bridge/useHotkeys'
 import { useCapabilities } from '../../bridge/capabilities'
 import { accessibilityStatus } from '../../bridge/tauri'
 
+const NO_NAME = "Kimochi can't name that key"
+
 const MOUSE_NOTICES = {
   needsAccessibility: 'Mouse buttons need Accessibility (Settings → Sources)',
   unsupported: "Mouse buttons can't be shortcuts here"
@@ -32,12 +36,15 @@ const MOUSE_NOTICES = {
 export function ShortcutRecorder({
   value,
   onChange,
-  label
+  label,
+  refused
 }: {
   value: string
   onChange: (accelerator: string) => void
   /** The shortcut's name, for the accessible label. */
   label: string
+  /** Why the compositor refused this key, when it did (the chip is outlined, the label says it). */
+  refused?: string | null
 }): ReactNode {
   const [recording, setRecording] = useState(false)
   const [held, setHeld] = useState<string[]>([])
@@ -46,6 +53,7 @@ export function ShortcutRecorder({
   const capabilities = useCapabilities()
   const platform = keyPlatformOf(capabilities)
   const mouseButtons = capabilities.keys.mouseButtons
+  const anyKey = capabilities.keys.anyKey === true
 
   useSuspendHotkeys(recording)
 
@@ -106,10 +114,13 @@ export function ShortcutRecorder({
         setHeld(heldModifierCaps(event, platform))
         return
       }
-      const accelerator = acceleratorFromEvent(event, platform)
+      const accelerator = acceleratorFromEvent(event, platform, { anyKey })
       if (accelerator) {
         onChange(accelerator)
         stop()
+      } else if (anyKey) {
+        // Any key goes here, so one that isn't saved is one Kimochi has no name for.
+        setNotice(NO_NAME)
       }
     }
     const onKeyUp = (event: KeyboardEvent): void => {
@@ -142,7 +153,7 @@ export function ShortcutRecorder({
       window.removeEventListener('auxclick', onAuxClick, true)
       window.removeEventListener('blur', stop)
     }
-  }, [recording, onChange, platform, mouseButtons])
+  }, [recording, onChange, platform, mouseButtons, anyKey])
 
   const caps = value ? acceleratorCaps(value, platform) : []
 
@@ -150,12 +161,13 @@ export function ShortcutRecorder({
     <ShortcutChip
       kind="keys"
       state={recording ? 'recording' : caps.length > 0 ? 'set' : 'empty'}
+      invalid={!recording && Boolean(refused)}
       buttonRef={buttonRef}
       label={
         recording
           ? `Recording ${label} shortcut. Press keys${mouseButtons === 'available' ? ' or a mouse button' : ''}, Escape to cancel, Delete to clear.`
           : caps.length > 0
-            ? `${label} shortcut: ${formatAccelerator(value, platform)}. Click to change.`
+            ? `${label} shortcut: ${formatAccelerator(value, platform)}.${refused ? ` ${refused}` : ''} Click to change.`
             : `Set ${label} shortcut`
       }
       onPress={() => {

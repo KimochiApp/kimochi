@@ -8,6 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- Linux (Hyprland 0.57 and later, niri, and other desktops with `xx-hotkey-v1`): setting or clearing a shortcut no longer brings up the desktop's "Global Shortcuts" dialog. Any key can now be a shortcut there, Pause, keypad and media keys included, with or without modifiers. If the desktop won't take a key, Settings shows its reason under that shortcut. Thanks to foob2483 for the report and the idea!
 - **Manatan SRS:** cards mined with sentence audio or a screenshot keep their word, definition and sentence. Before, adding the audio or the picture wiped every other field, so a card could end up holding nothing but its sound. Thanks to Psylia for the report!
 - Linux (niri and other Wayland desktops): the Text Hooker's card no longer stays on screen over other apps or over Kimochi's own window after you switch away from the game. It hides while the game isn't in front and comes back when you return to it. Thanks to foob2483 for the report and the video!
 - Linux (AppImage): fixed Kimochi sometimes using a gigabyte of memory a second, until the system closed it, after a Yomitan API pop-up played word audio. Thanks to Serevian and untir for the reports and debug logs!

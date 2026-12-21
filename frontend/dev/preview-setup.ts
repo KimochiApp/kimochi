@@ -129,6 +129,7 @@ import { SOUND_NAMES, createSoundPlayer, soundKind, soundKindOn, type SoundName 
 import { DEFAULT_CAPABILITIES_MACOS, type PlatformCapabilities } from '@ui/capabilities'
 import { LANGUAGES } from '@ui/languages'
 import { mergeHotkeysWithOverrides } from '../vendor/shared-defaults'
+import type { HotkeyOverrides } from '../vendor/shared-types'
 import {
   POPOVER_SAMPLE,
   SESSION_IDS,
@@ -840,7 +841,49 @@ function withCloudAccess(capabilities: PlatformCapabilities): PlatformCapabiliti
   }
 }
 
-const CAPABILITIES = withNiri(withCloudAccess(previewCapabilities()))
+const CAPABILITIES = withXxHotkey(withNiri(withCloudAccess(previewCapabilities())))
+
+/**
+ * `?xxhotkey=1` (with `?platform=linux`): niri binding through xx-hotkey-v1, where Settings records
+ * any key and the compositor refused one (Quick Shot on a bare A, `XX_HOTKEY_KEYS`).
+ */
+function withXxHotkey(capabilities: PlatformCapabilities): PlatformCapabilities {
+  if (!params.get('xxhotkey') || capabilities.os !== 'linux') return capabilities
+  return {
+    ...capabilities,
+    session: { backend: 'wayland', compositor: 'niri', layerShell: true },
+    keys: { ...capabilities.keys, anyKey: true },
+    input: {
+      globalShortcuts: true,
+      globalShortcutBackend: 'xx-hotkey',
+      globalShortcutReport: {
+        backend: 'xx-hotkey',
+        pending: false,
+        registered: ['triggerScan', 'openControllerMenu', 'menuPause', 'menuRecentText'],
+        failed: [
+          {
+            name: 'quickShot',
+            accelerator: 'A',
+            error: 'Ctrl, Alt or Super is required for keys that produce text',
+            compositor: true,
+            reason: 'denied',
+            message: 'Ctrl, Alt or Super is required for keys that produce text'
+          }
+        ],
+        handedOn: []
+      }
+    }
+  }
+}
+
+/** The bindings `?xxhotkey=1` starts from: Pause and a media key, and a refused bare A. */
+const XX_HOTKEY_KEYS: HotkeyOverrides = params.get('xxhotkey')
+  ? {
+      quickShot: { accelerator: 'A' },
+      menuPause: { accelerator: 'Pause', enabled: true },
+      menuRecentText: { accelerator: 'MediaPause', enabled: true }
+    }
+  : {}
 
 /** `?niri=` (with `?platform=linux`): niri's global shortcuts through Kimochi's binds file. */
 function withNiri(capabilities: PlatformCapabilities): PlatformCapabilities {
@@ -1644,7 +1687,7 @@ const HANDLERS: Record<string, Handler> = {
   history_merge_reset: ok,
 
   // hotkeys
-  hotkeys_load: () => mergeHotkeysWithOverrides({}),
+  hotkeys_load: () => mergeHotkeysWithOverrides(XX_HOTKEY_KEYS),
   hotkeys_save: ok,
   hotkeys_reapply: () => ({ registered: [], failed: [] }),
   hotkeys_suspend: ok,

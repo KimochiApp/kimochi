@@ -28,14 +28,28 @@ export interface GlobalShortcutReport {
   backend?: string
   pending?: boolean
   registered?: string[]
-  failed?: { name: string; accelerator?: string | null; error?: string }[]
+  failed?: GlobalShortcutFailure[]
   /**
-   * `xx-hotkey` only: the shortcuts the compositor's `xx-hotkey-v1` didn't take (denied, revoked,
-   * or a key it can't name), with why; the next backend bound them, or they are in `failed`.
+   * `xx-hotkey` only: the shortcuts the compositor never answered for, with why; the next backend
+   * bound them, or they are in `failed`. (What it refused is in `failed`, never handed on.)
    */
   handedOn?: { name: string; accelerator?: string | null; error?: string }[]
   /** niri without a working shortcuts portal: Kimochi's binds file and whether niri reads it. */
   niri?: NiriShortcutSetup
+}
+
+/** A shortcut that isn't bound, and why. */
+export interface GlobalShortcutFailure {
+  name: string
+  accelerator?: string | null
+  error?: string
+  /**
+   * The compositor refused it through `xx-hotkey-v1` (`reason`): `denied`, `revoked` since, or
+   * `unnamed` (no keysym Kimochi knows). `message` is the compositor's own, maybe empty.
+   */
+  compositor?: boolean
+  reason?: 'denied' | 'revoked' | 'unnamed'
+  message?: string
 }
 
 /** `globalShortcutReport.niri` (`platform/linux/shortcuts/niri.rs` `setup`). */
@@ -118,6 +132,12 @@ export interface PlatformCapabilities {
      * (`LookupButtonSupport` in ui/lookup-key.ts). Absent from older backends, which could not.
      */
     lookupButtons?: LookupButtonSupport
+    /**
+     * Whether Settings records any key for an action shortcut, for the compositor to take or
+     * refuse (Linux Wayland with `xx-hotkey-v1`), instead of only the keys every backend can bind.
+     * Absent from older backends, which could not.
+     */
+    anyKey?: boolean
   }
   capture: {
     authorization: CaptureAuthorization

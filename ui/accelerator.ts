@@ -92,6 +92,36 @@ const KEY_LABELS: Record<string, { mac: string; other: string }> = {
   pause: { mac: 'Pause', other: 'Pause' },
   scrolllock: { mac: 'ScrLk', other: 'ScrLk' },
   plus: { mac: '+', other: '+' },
+  // Recorded only where the compositor decides which keys it takes (`keys.anyKey`).
+  numpadsubtract: { mac: 'Num −', other: 'Num −' },
+  numpadmultiply: { mac: 'Num ×', other: 'Num ×' },
+  numpaddivide: { mac: 'Num ÷', other: 'Num ÷' },
+  numpaddecimal: { mac: 'Num .', other: 'Num .' },
+  numpadenter: { mac: 'Num Enter', other: 'Num Enter' },
+  printscreen: { mac: 'PrtSc', other: 'PrtSc' },
+  contextmenu: { mac: 'Menu', other: 'Menu' },
+  numlock: { mac: 'NumLk', other: 'NumLk' },
+  mediaplaypause: { mac: 'Play/Pause', other: 'Play/Pause' },
+  mediaplay: { mac: 'Play', other: 'Play' },
+  mediapause: { mac: 'Media Pause', other: 'Media Pause' },
+  mediastop: { mac: 'Stop', other: 'Stop' },
+  mediatracknext: { mac: 'Next Track', other: 'Next Track' },
+  mediatrackprevious: { mac: 'Previous Track', other: 'Previous Track' },
+  mediarecord: { mac: 'Record', other: 'Record' },
+  mediarewind: { mac: 'Rewind', other: 'Rewind' },
+  mediafastforward: { mac: 'Fast Forward', other: 'Fast Forward' },
+  audiovolumemute: { mac: 'Mute', other: 'Mute' },
+  audiovolumedown: { mac: 'Volume Down', other: 'Volume Down' },
+  audiovolumeup: { mac: 'Volume Up', other: 'Volume Up' },
+  browserhome: { mac: 'Browser Home', other: 'Browser Home' },
+  browserback: { mac: 'Browser Back', other: 'Browser Back' },
+  browserforward: { mac: 'Browser Forward', other: 'Browser Forward' },
+  browserrefresh: { mac: 'Refresh', other: 'Refresh' },
+  browserstop: { mac: 'Browser Stop', other: 'Browser Stop' },
+  browsersearch: { mac: 'Search', other: 'Search' },
+  browserfavorites: { mac: 'Favorites', other: 'Favorites' },
+  launchmail: { mac: 'Mail', other: 'Mail' },
+  eject: { mac: 'Eject', other: 'Eject' },
   mousemiddle: { mac: 'Middle Click', other: 'Middle Click' },
   mouseback: { mac: 'Mouse Back', other: 'Mouse Back' },
   mouseforward: { mac: 'Mouse Forward', other: 'Mouse Forward' }
@@ -187,6 +217,57 @@ const NAMED_CODES: Record<string, string> = {
   ...PUNCTUATION_CODES
 }
 
+/**
+ * Where the compositor decides (`keys.anyKey`): the keypad's other keys as themselves (elsewhere
+ * its Enter is Enter), and keys most keyboards have that the stricter rules leave out.
+ */
+const ANY_KEY_CODES: Record<string, string> = {
+  NumpadSubtract: 'NumpadSubtract',
+  NumpadMultiply: 'NumpadMultiply',
+  NumpadDivide: 'NumpadDivide',
+  NumpadDecimal: 'NumpadDecimal',
+  NumpadEnter: 'NumpadEnter',
+  PrintScreen: 'PrintScreen',
+  ContextMenu: 'ContextMenu',
+  NumLock: 'NumLock'
+}
+
+/**
+ * Keys named by their `KeyboardEvent.key` where the compositor decides: what the key types under
+ * the user's layout, so a media Pause key (XF86AudioPause, `MediaPause`) is told from Pause
+ * whatever its physical code. Native names each one's keysym (`xx_hotkey.rs` `keysym`).
+ */
+const ANY_KEY_NAMES = new Set([
+  'Pause',
+  'ScrollLock',
+  'Insert',
+  'PrintScreen',
+  'ContextMenu',
+  'NumLock',
+  'Help',
+  'MediaPlayPause',
+  'MediaPlay',
+  'MediaPause',
+  'MediaStop',
+  'MediaTrackNext',
+  'MediaTrackPrevious',
+  'MediaRecord',
+  'MediaRewind',
+  'MediaFastForward',
+  'AudioVolumeMute',
+  'AudioVolumeDown',
+  'AudioVolumeUp',
+  'BrowserHome',
+  'BrowserBack',
+  'BrowserForward',
+  'BrowserRefresh',
+  'BrowserStop',
+  'BrowserSearch',
+  'BrowserFavorites',
+  'LaunchMail',
+  'Eject'
+])
+
 const MODIFIER_KEYS = new Set(['Meta', 'Control', 'Alt', 'Shift', 'AltGraph', 'OS', 'Hyper', 'Super', 'CapsLock', 'Fn'])
 
 /** True while only modifiers are held (keep recording and wait for the actual key). */
@@ -195,7 +276,7 @@ export function isModifierOnly(event: Pick<KeyComboEvent, 'key'>): boolean {
 }
 
 /** The accelerator key token for a physical key, or null when it cannot be a shortcut key. */
-function keyToken(event: KeyComboEvent): string | null {
+function keyToken(event: KeyComboEvent, anyKey: boolean): string | null {
   const { code, key } = event
   const letter = /^Key([A-Z])$/.exec(code)
   if (letter) return letter[1]
@@ -204,7 +285,12 @@ function keyToken(event: KeyComboEvent): string | null {
   const numpad = /^Numpad(\d)$/.exec(code)
   if (numpad) return `Num${numpad[1]}`
   if (/^F([1-9]|1\d|2[0-4])$/.test(code)) return code
+  if (anyKey && ANY_KEY_CODES[code]) return ANY_KEY_CODES[code]
   if (NAMED_CODES[code]) return NAMED_CODES[code]
+  // A key whose physical code says nothing (a media key's is often missing), by what it types
+  // under the user's layout: a media Pause key is `MediaPause`. The physical code wins where it
+  // has one, so Ctrl+Pause (which types Break, `Cancel`) stays Pause.
+  if (anyKey && (ANY_KEY_NAMES.has(key) || /^F([1-9]|[12]\d|3[0-5])$/.test(key))) return key
   // No usable code (synthetic events): fall back to the key value.
   if (/^[a-z]$/i.test(key)) return key.toUpperCase()
   if (/^\d$/.test(key)) return key
@@ -221,14 +307,29 @@ function standsAlone(key: string): boolean {
   return /^F\d+$/.test(key) || key === 'Insert' || key === 'Pause' || key === 'ScrollLock'
 }
 
+/** How a key press is recorded. */
+export interface RecordOptions {
+  /**
+   * The compositor decides which keys it takes (`keys.anyKey`, xx-hotkey-v1 on Wayland): any key
+   * Kimochi can name is recorded, with or without modifiers, and one the compositor refuses shows
+   * its reason in Settings. Elsewhere only keys every backend can bind (`standsAlone`).
+   */
+  anyKey?: boolean
+}
+
 /**
  * The Tauri accelerator for a key press, or null when it is not a usable global shortcut: the key
  * must stand alone (`standsAlone`), or come with Command / Control / Alt (Shift alone would
- * swallow typing). ⌘ on macOS and Ctrl elsewhere become `CommandOrControl`.
+ * swallow typing), unless the compositor decides (`anyKey`). ⌘ on macOS and Ctrl elsewhere become
+ * `CommandOrControl`.
  */
-export function acceleratorFromEvent(event: KeyComboEvent, platform: KeyPlatform): string | null {
+export function acceleratorFromEvent(
+  event: KeyComboEvent,
+  platform: KeyPlatform,
+  { anyKey = false }: RecordOptions = {}
+): string | null {
   if (isModifierOnly(event)) return null
-  const key = keyToken(event)
+  const key = keyToken(event, anyKey)
   if (!key) return null
   // global-hotkey's macOS backend has no native key code for either key,
   // even with modifiers. Do not record a shortcut it cannot register.
@@ -244,7 +345,7 @@ export function acceleratorFromEvent(event: KeyComboEvent, platform: KeyPlatform
   if (event.altKey) parts.push('Alt')
   const hasModifier = parts.length > 0
   if (event.shiftKey) parts.push('Shift')
-  if (!hasModifier && !standsAlone(key)) return null
+  if (!hasModifier && !anyKey && !standsAlone(key)) return null
   return [...parts, key].join('+')
 }
 
@@ -278,4 +379,43 @@ export function heldModifierCaps(event: Omit<KeyComboEvent, 'key' | 'code'>, pla
   if (event.altKey) parts.push('Alt')
   if (event.shiftKey) parts.push('Shift')
   return parts.length ? acceleratorCaps(parts.join('+'), platform) : []
+}
+
+/** What `refusalNote` reads of a shortcut that isn't bound (`globalShortcutReport.failed`). */
+export interface ShortcutRefusal {
+  name: string
+  accelerator?: string | null
+  compositor?: boolean
+  reason?: 'denied' | 'revoked' | 'unnamed'
+  message?: string
+}
+
+/**
+ * Why the compositor refused `accelerator` for the shortcut `name`, as a sentence for Settings to
+ * show beside it, or null when it didn't (or refused another key since changed). `desktop` names
+ * the compositor ("niri", "Hyprland"); its own message is shown as it gave it.
+ */
+export function refusalNote(
+  failed: readonly ShortcutRefusal[] | null | undefined,
+  name: string,
+  accelerator: string,
+  platform: KeyPlatform,
+  desktop?: string | null
+): string | null {
+  const refusal = failed?.find((f) => f.compositor && f.name === name && f.accelerator === accelerator)
+  if (!refusal || !accelerator) return null
+  const keys = formatAccelerator(accelerator, platform)
+  // A compositor's own name keeps its case ("niri"); only the fallback starts a sentence capitalised.
+  const who = desktop?.trim() || 'your desktop'
+  const Who = desktop?.trim() || 'Your desktop'
+  const message = (refusal.message ?? '').trim().replace(/[.!]$/, '')
+  const said = message ? `: ${message}.` : '.'
+  switch (refusal.reason) {
+    case 'unnamed':
+      return `Kimochi can't pass ${keys} to ${who}. Choose another key.`
+    case 'revoked':
+      return `${Who} took ${keys} back${said} Choose another key.`
+    default:
+      return `${Who} didn't allow ${keys}${said} Choose another key.`
+  }
 }

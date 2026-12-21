@@ -54,6 +54,15 @@ impl Backend for Niri {
     }
 }
 
+/// Empty Kimochi's binds file if it still binds keys (a run that crashed, or one that bound
+/// through it before `xx-hotkey-v1` came back), so niri won't deny those keys to the protocol as
+/// its own. True when it did: niri reloads the file a moment later.
+pub(super) fn remove_leftovers() -> bool {
+    let Ok(paths) = Paths::detect() else { return false };
+    let leftover = std::fs::read_to_string(&paths.binds).is_ok_and(|s| s.starts_with(HEADER) && has_binds(&s));
+    leftover && write_binds(&paths.binds, &file(&[])).is_ok()
+}
+
 fn has_binds(text: &str) -> bool {
     text.lines().any(|line| line.contains("spawn "))
 }

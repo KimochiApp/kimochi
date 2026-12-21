@@ -36,7 +36,50 @@ pub use gnome::dispatch as dispatch_gnome;
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
+/// The plan starts with `xx-hotkey-v1`: the compositor decides which keys it takes.
+static COMPOSITOR_DECIDES: AtomicBool = AtomicBool::new(false);
+/// The plan goes on to Hyprland's backend, which takes a key `xx-hotkey-v1` found already bound
+/// without asking the user anything (`xx_hotkey::Taken::HandOn`).
+static HANDS_ON_TAKEN: AtomicBool = AtomicBool::new(false);
 static REPORT: Mutex<Option<Value>> = Mutex::new(None);
+
+/// The XKB keysym name of a key Settings records only where the compositor decides (`keys.anyKey`,
+/// named as the DOM names it: `MediaPause`, `NumpadSubtract`, `PrintScreen`), for the backends
+/// that spell keys by name (Hyprland's binds, the portal). `None` for every other key.
+pub(crate) fn keysym_name(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "Plus" | "NumpadAdd" => "KP_Add",
+        "NumpadSubtract" => "KP_Subtract",
+        "NumpadMultiply" => "KP_Multiply",
+        "NumpadDivide" => "KP_Divide",
+        "NumpadDecimal" => "KP_Decimal",
+        "NumpadEnter" => "KP_Enter",
+        "PrintScreen" => "Print",
+        "ContextMenu" => "Menu",
+        "NumLock" => "Num_Lock",
+        "MediaPlayPause" | "MediaPlay" => "XF86AudioPlay",
+        "MediaPause" => "XF86AudioPause",
+        "MediaStop" => "XF86AudioStop",
+        "MediaTrackNext" => "XF86AudioNext",
+        "MediaTrackPrevious" => "XF86AudioPrev",
+        "MediaRecord" => "XF86AudioRecord",
+        "MediaRewind" => "XF86AudioRewind",
+        "MediaFastForward" => "XF86AudioForward",
+        "AudioVolumeMute" => "XF86AudioMute",
+        "AudioVolumeDown" => "XF86AudioLowerVolume",
+        "AudioVolumeUp" => "XF86AudioRaiseVolume",
+        "BrowserHome" => "XF86HomePage",
+        "BrowserBack" => "XF86Back",
+        "BrowserForward" => "XF86Forward",
+        "BrowserRefresh" => "XF86Refresh",
+        "BrowserStop" => "XF86Stop",
+        "BrowserSearch" => "XF86Search",
+        "BrowserFavorites" => "XF86Favorites",
+        "LaunchMail" => "XF86Mail",
+        "Eject" => "XF86Eject",
+        _ => return None,
+    })
+}
 
 /// One action shortcut, as the settings give it.
 #[derive(Clone, Debug, PartialEq)]
@@ -137,6 +180,14 @@ pub(super) fn plan(facts: Facts) -> Vec<Kind> {
     }
 }
 
+/// Whether `xx-hotkey-v1` hands a key the compositor already binds to the rest of `plan`: only to
+/// Hyprland's backend, which asks nothing (its portal shows no dialog) and binds the key to Kimochi
+/// when the user's own config bind dispatches `global` to it. Never to the plain portal, whose
+/// dialog would ask the user again (niri, #477), nor to niri's kdl, which would only bind it twice.
+pub(super) fn hands_on_taken_in(plan: &[Kind]) -> bool {
+    plan.first() == Some(&Kind::XxHotkey) && plan.get(1) == Some(&Kind::Hyprland)
+}
+
 fn usual_plan(facts: Facts) -> Vec<Kind> {
     if facts.hyprland {
         vec![Kind::Hyprland]
@@ -197,6 +248,14 @@ impl Run {
 
 pub fn available() -> bool {
     AVAILABLE.load(Ordering::SeqCst)
+}
+/// `keys.anyKey`: whether Settings may record any key, for the compositor to take or refuse
+/// (`xx-hotkey-v1`), rather than only the keys every backend can bind.
+pub fn compositor_decides() -> bool {
+    COMPOSITOR_DECIDES.load(Ordering::SeqCst)
+}
+pub(super) fn hands_on_taken() -> bool {
+    HANDS_ON_TAKEN.load(Ordering::SeqCst)
 }
 pub fn report() -> Value {
     REPORT.lock().unwrap().clone().unwrap_or(json!({"backend":"portal","pending":true}))
@@ -317,6 +376,8 @@ pub fn apply(app: &tauri::AppHandle, settings: &Arc<Settings>, suspended: bool) 
     let run = Run { app: app.clone(), generation };
     std::thread::spawn(move || {
         let plan = plan(facts());
+        COMPOSITOR_DECIDES.store(plan.first() == Some(&Kind::XxHotkey), Ordering::SeqCst);
+        HANDS_ON_TAKEN.store(hands_on_taken_in(&plan), Ordering::SeqCst);
         let settled = settle(
             &plan,
             wanted,
@@ -562,6 +623,20 @@ mod tests {
         );
         // The GNOME extension still wins outright.
         assert_eq!(xx(Facts { gnome_extension: true, ..Facts::default() }), [Kind::Gnome]);
+    }
+
+    #[test]
+    fn only_hyprland_gets_a_key_the_compositor_already_binds() {
+        use super::hands_on_taken_in;
+        let xx = |facts: Facts| plan(Facts { xx_hotkey: true, ..facts });
+        // Hyprland's backend asks nothing, and takes the user's own `global, Kimochi:…` bind.
+        assert!(hands_on_taken_in(&xx(Facts { hyprland: true, ..Facts::default() })));
+        // The portal would show its dialog (niri, #477); niri's kdl would bind it twice.
+        assert!(!hands_on_taken_in(&xx(Facts { niri: true, niri_portal: true, ..Facts::default() })));
+        assert!(!hands_on_taken_in(&xx(Facts { niri: true, ..Facts::default() })));
+        assert!(!hands_on_taken_in(&xx(Facts::default())));
+        // Without the protocol nothing is handed on from it.
+        assert!(!hands_on_taken_in(&plan(Facts { hyprland: true, ..Facts::default() })));
     }
 
     mod settle {

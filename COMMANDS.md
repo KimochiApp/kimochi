@@ -718,7 +718,8 @@ active `CGEventTap` for other-mouse down/up, created only while a button is boun
 Accessibility is already allowed (Kimochi never asks for it for this). Linux has no hook. Where a
 button cannot fire, it is reported in `failed` with the reason, and `platform_capabilities`
 `keys.mouseButtons` (`available`, `needsAccessibility`, `unsupported`) tells Settings whether to
-record one.
+record one. `keys.anyKey` (Linux Wayland, `xx-hotkey-v1`) lets it record any key the compositor
+may take, which then decides; see the Linux shortcut backends below.
 
 **A mouse button as the lookup key** (`overlayLookupKey` = `MouseMiddle`, `MouseBack`,
 `MouseForward`; #204). The cursor poll reads whether it is held (`platform::lookup_button_down`:
@@ -3179,20 +3180,40 @@ new set's commits always follow the last set's `destroy`s), sets the app id (`Ki
 `dev.kimochi.app` in the Flatpak), and per shortcut creates a hotkey, sets the description and key
 trigger (an unshifted keysym plus Shift 1 / Ctrl 2 / Alt 4 / Super 8) and commits, waiting up to 3 s
 for `bound` or `denied`. `triggered` dispatches the action (`global-shortcut-activated`, `backend:
-xx-hotkey`); `released` is ignored. What it doesn't bind it hands on (`Bound::handed_on`, listed in
-the report's `handedOn` with why): a `denied` commit (Hyprland denies a key a compositor bind holds,
-and an unmodified key that types text), an unanswered one, a key the protocol can't name (no key,
-mouse buttons, AltGr, Scroll Lock, which xkb counts as a modifier and the protocol fires only as a
-tap, keypad keys, `Plus`), and a revoked one. Those shortcuts, and only those, go to the next
-backend in the plan (`settle`); a backend handed nothing runs only if it binds something of its own
-(`binds_extras`: Hyprland's held Shift, which the protocol can't give, since it fires a lone modifier
-only as a tap on release). The report is the first backend's with the others' `registered`, `failed`
+xx-hotkey`); `released` is ignored. The compositor decides which keys it takes (#477): a `denied`
+commit (niri and Hyprland deny a key one of their own binds holds, and a key that types text without
+Ctrl, Alt or Super), a revoked one, and a key the protocol can't name (a mouse button, AltGr, a name
+Kimochi has no keysym for) are reported in `failed`, each with `compositor: true`, `reason`
+(`denied`, `revoked`, `unnamed`), the compositor's `message` (maybe empty) and `error`; Settings
+shows the reason under that shortcut's row and outlines its key. They are never handed to the next
+backend: on niri that is the GlobalShortcuts portal, whose dialog then asked the user again, every
+time the set was re-applied (recording a key suspends and restores the whole set), for keys the
+compositor had just refused. A shortcut with no key is not offered at all (handed to the portal, its
+dialog asked for one). Only an unanswered commit is handed on (`Bound::handed_on`, listed in the
+report's `handedOn` with why), and on Hyprland (`hands_on_taken_in`: the plan goes on to Hyprland's
+backend) a key Hyprland already binds, denied `already_bound` or revoked since: Hyprland's backend
+asks nothing (its portal shows no dialog), and gives the key to Kimochi when that bind is the user's
+own `global, Kimochi:dev.kimochi.app.<name>` (`hyprland_binds` reads a Lua bind's
+`HL.Dispatcher(global)`, as 0.57 lists it, like `__lua`: by a description naming Kimochi), or
+reports it taken. A key that types text is refused there too, never bound some other way. What is
+handed on, and only that, goes to the next backend in the plan (`settle`); a backend handed nothing runs only if it binds something of its own (`binds_extras`:
+Hyprland's held Shift, which the protocol can't give, since it fires a lone modifier only as a tap
+on release). The keysyms (`keysym`): letters, digits and punctuation as their Latin-1 keysym, F1 to
+F35, the named keys, Pause, Scroll Lock, Print, Menu, Num Lock, the keypad (a digit as its first
+level, `Num1` as `KP_End`, so it fires whatever Num Lock is; `Plus` and the `Numpad…` operators and
+Enter) and media and browser keys by their DOM names (`MediaPause` as `XF86AudioPause`,
+`MediaPlay`/`MediaPlayPause` as `XF86AudioPlay`, `AudioVolumeUp`, `BrowserBack`, …). Where the plan
+starts with `xx-hotkey`, `platform_capabilities` `keys.anyKey` is true and Settings records any of
+these, with or without modifiers (`acceleratorFromEvent`'s `anyKey`); elsewhere today's rules
+(`standsAlone`). The report is the first backend's with the others' `registered`, `failed`
 and extra fields merged in, and `backend: xx-hotkey`. A `revoked` hotkey (Hyprland revokes one a
-reloaded config now binds) is recorded (`global-shortcut-revoked`) and never committed again with
-the same key: the set is re-applied with it handed on, until its key changes in Settings or Kimochi
-restarts. If binding fails outright (the connection closed), the usual plan takes the whole set.
-Before committing on Hyprland, Kimochi removes runtime binds of its own (a crashed run's), which
-Hyprland would otherwise deny the keys for. `KIMOCHI_XX_HOTKEY=0` skips the protocol.
+reloaded config now binds, niri one its config now binds) is recorded (`global-shortcut-revoked`)
+and never committed again with the same key: the set is re-applied with it failed, with the
+compositor's message, until its key changes in Settings or Kimochi restarts. If binding fails
+outright (the connection closed), the usual plan takes the whole set. Before committing, Kimochi
+removes binds of its own that a crashed run left (Hyprland's runtime binds; niri's `kimochi.kdl`,
+emptied and given a second to reload), which the compositor would otherwise deny the keys for as
+its own. `KIMOCHI_XX_HOTKEY=0` skips the protocol.
 
 **niri binds** (`platform/linux/shortcuts/niri.rs`). niri 26.04 has no GlobalShortcuts portal (its
 portals.conf hands it to xdg-desktop-portal-gnome, which grabs keys through `org.gnome.Shell`) and

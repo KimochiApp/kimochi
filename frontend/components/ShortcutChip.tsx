@@ -24,6 +24,8 @@ export interface ShortcutChipProps {
   /** Clearing, when something is set; leave it out for no ×. */
   onClear?: () => void
   clearLabel?: string
+  /** Outlined in danger: the key is set but the desktop refused it (the row says why). */
+  invalid?: boolean
   /** Only the main button: a set shortcut stays clearable while it can't be changed. */
   disabled?: boolean
   title?: string
@@ -39,6 +41,7 @@ export function ShortcutChip({
   onClear,
   clearLabel,
   disabled = false,
+  invalid = false,
   title,
   buttonRef
 }: ShortcutChipProps): ReactNode {
@@ -49,6 +52,7 @@ export function ShortcutChip({
       data-kind={kind}
       data-state={state}
       data-clearable={onClear ? '' : undefined}
+      data-invalid={invalid ? '' : undefined}
       data-disabled={disabled ? '' : undefined}
     >
       <button

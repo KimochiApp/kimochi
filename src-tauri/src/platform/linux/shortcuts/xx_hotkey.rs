@@ -3,11 +3,17 @@
 //! compositor answers `bound` or `denied`, with no portal dialog and no bind in the user's config.
 //! Hyprland 0.57, niri (after 26.04) and FlakeWM serve it.
 //!
-//! Only where the compositor advertises `xx_hotkey_manager_v1` is this tried, always first, and
-//! only for what it can take: a shortcut it denies (Hyprland denies a key its config already
-//! binds, or an unmodified key that types text), one whose key the protocol can't name, and one
-//! the compositor revoked are handed to the rest of the plan (the portal, Hyprland's binds, niri's
-//! kdl), so each shortcut is bound exactly once, and as before where this can't bind it.
+//! Only where the compositor advertises `xx_hotkey_manager_v1` is this tried, always first. The
+//! compositor decides which keys it takes: a shortcut it denies (Hyprland and niri deny a key
+//! their own binds hold, or one that types text without Ctrl, Alt or Super), one it revoked, and
+//! one whose key the protocol can't name fail, with the compositor's message for Settings to show
+//! beside it (#477). They are never handed to the portal: on niri that asked the user again in the
+//! portal's dialog, for a key the compositor had just refused. A shortcut with no key isn't
+//! offered at all. Only a commit the compositor never answered goes on to the rest of the plan
+//! (the portal, Hyprland's binds, niri's kdl), as does the whole set when the connection fails.
+//! One exception (`Taken::HandOn`): on Hyprland a key its config already binds (denied as
+//! `already_bound`, or revoked since) still goes to Hyprland's own backend, which asks nothing and
+//! gives it to Kimochi when that bind is the user's own `global, Kimochi:dev.kimochi.app.…`.
 //!
 //! One Wayland connection of its own for the life of the process, with one thread dispatching
 //! its events: requests on one connection reach the compositor in order, so a new set's commits
@@ -57,10 +63,10 @@ pub(super) struct Trigger {
 }
 
 /// An Electron-style accelerator (`Alt+Z`, `CommandOrControl+Shift+Space`) as a trigger, or `None`
-/// for anything this backend leaves to the next one: no key, a mouse button, AltGr, and keys
-/// whose meaning would change. Scroll Lock is a modifier key to xkb, which the protocol fires only
-/// as a tap on release and never consumes; a keypad digit's first level is its navigation key
-/// with Num Lock off; `Plus` was recorded from the keypad's + key.
+/// for what the protocol can't name: no key, a mouse button, AltGr, or a key name this table
+/// doesn't know. Whether the compositor takes a key is its own call (it answers `denied`, with a
+/// message for Settings): niri and Hyprland refuse a key that types text unless Ctrl, Alt or Super
+/// is held, and a key their own binds hold.
 pub(super) fn trigger(accelerator: &str) -> Option<Trigger> {
     let mut parts: Vec<&str> = accelerator.split('+').map(str::trim).collect();
     let key = parts.pop().filter(|k| !k.is_empty())?;
@@ -77,7 +83,10 @@ pub(super) fn trigger(accelerator: &str) -> Option<Trigger> {
     Some(Trigger { keysym: keysym(key)?, modifiers })
 }
 
-/// The keysym for an accelerator's key, in its unshifted form (`a`, not `A`).
+/// The keysym for an accelerator's key, in its unshifted form (`a`, not `A`), and for a key with
+/// two meanings its first level (a keypad digit is its navigation key, as with Num Lock off: the
+/// spec matches the first level, so it fires whatever Num Lock is). Names are Settings' (the DOM's
+/// `KeyboardEvent.key` for media and other named keys, `ui/accelerator.ts`).
 fn keysym(key: &str) -> Option<u32> {
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -86,9 +95,15 @@ fn keysym(key: &str) -> Option<u32> {
     }
     if let Some(n) = key.strip_prefix(['F', 'f']).and_then(|n| n.parse::<u32>().ok()) {
         // XKB_KEY_F1 is 0xffbe and F1..F35 run on from it.
-        return (1..=24).contains(&n).then(|| 0xffbe + n - 1);
+        return (1..=35).contains(&n).then(|| 0xffbe + n - 1);
     }
-    Some(match key.to_ascii_lowercase().as_str() {
+    let lower = key.to_ascii_lowercase();
+    if let Some(digit) = lower.strip_prefix("num").and_then(|d| d.parse::<usize>().ok()).filter(|d| *d <= 9) {
+        // KP_Insert, KP_End, KP_Down, KP_Next, KP_Left, KP_Begin, KP_Right, KP_Home, KP_Up, KP_Prior.
+        const KEYPAD: [u32; 10] = [0xff9e, 0xff9c, 0xff99, 0xff9b, 0xff96, 0xff9d, 0xff98, 0xff95, 0xff97, 0xff9a];
+        return Some(KEYPAD[digit]);
+    }
+    Some(match lower.as_str() {
         "space" => 0x20,
         "enter" | "return" => 0xff0d,
         "tab" => 0xff09,
@@ -105,6 +120,39 @@ fn keysym(key: &str) -> Option<u32> {
         "pagedown" => 0xff56,
         "end" => 0xff57,
         "pause" => 0xff13,
+        "scrolllock" => 0xff14,
+        "printscreen" | "print" => 0xff61,
+        "contextmenu" | "menu" => 0xff67,
+        "numlock" => 0xff7f,
+        "help" => 0xff6a,
+        // The keypad's other keys (`Plus` was always the keypad's +).
+        "plus" | "numpadadd" => 0xffab,
+        "numpadsubtract" => 0xffad,
+        "numpadmultiply" => 0xffaa,
+        "numpaddivide" => 0xffaf,
+        "numpaddecimal" => 0xff9f,
+        "numpadenter" => 0xff8d,
+        // Media and browser keys (XF86 keysyms), by the DOM's names for them.
+        "mediaplaypause" | "mediaplay" => 0x1008ff14,
+        "mediapause" => 0x1008ff31,
+        "mediastop" => 0x1008ff15,
+        "mediatrackprevious" => 0x1008ff16,
+        "mediatracknext" => 0x1008ff17,
+        "mediarecord" => 0x1008ff1c,
+        "mediarewind" => 0x1008ff3e,
+        "mediafastforward" => 0x1008ff97,
+        "audiovolumemute" => 0x1008ff12,
+        "audiovolumedown" => 0x1008ff11,
+        "audiovolumeup" => 0x1008ff13,
+        "browserhome" => 0x1008ff18,
+        "browserback" => 0x1008ff26,
+        "browserforward" => 0x1008ff27,
+        "browserrefresh" => 0x1008ff29,
+        "browserstop" => 0x1008ff28,
+        "browsersearch" => 0x1008ff1b,
+        "browserfavorites" => 0x1008ff30,
+        "launchmail" => 0x1008ff19,
+        "eject" => 0x1008ff2c,
         _ => return None,
     })
 }
@@ -208,10 +256,42 @@ pub(super) struct Client {
     alive: Arc<AtomicBool>,
 }
 
-/// What `bind_set` did: the actions bound, and the shortcuts left for the next backend with why.
+/// What becomes of a shortcut whose key the compositor already binds (denied `already_bound`, or
+/// revoked since): refused, or handed to the rest of the plan (`Taken::HandOn`, only where that
+/// asks the user nothing and knows the compositor's binds: Hyprland's backend).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Taken {
+    Refuse,
+    HandOn,
+}
+
+/// Why the compositor didn't take a shortcut (`globalShortcutReport.failed[].reason`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Refusal {
+    /// It answered `denied`.
+    Denied,
+    /// It revoked the binding since, and the key hasn't changed.
+    Revoked,
+    /// The protocol has no name for the key.
+    Unnamed,
+}
+
+impl Refusal {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Refusal::Denied => "denied",
+            Refusal::Revoked => "revoked",
+            Refusal::Unnamed => "unnamed",
+        }
+    }
+}
+
+/// What `bind_set` did: the actions bound, the shortcuts the compositor refused (with why, and its
+/// message), and the ones left for the next backend (with why).
 #[derive(Debug, Default)]
 pub(super) struct Outcome {
     pub bound: Vec<String>,
+    pub refused: Vec<(Shortcut, Refusal, String)>,
     pub handed_on: Vec<(Shortcut, String)>,
 }
 
@@ -257,13 +337,14 @@ impl Client {
         let _ = self.connection.flush();
     }
 
-    /// Replace the last set with `shortcuts`. `skip` names shortcuts to hand on untried, with why
-    /// (a revoked trigger: the spec leaves trying it again to the user).
+    /// Replace the last set with `shortcuts`. `revoked` names shortcuts not to commit again, with
+    /// the compositor's message (a revoked trigger: the spec leaves trying it again to the user).
     pub fn bind_set(
         &mut self,
         shortcuts: &[Shortcut],
         generation: u64,
-        skip: impl Fn(&Shortcut) -> Option<String>,
+        revoked: impl Fn(&Shortcut) -> Option<String>,
+        taken: Taken,
         wait: Duration,
     ) -> Result<Outcome, String> {
         self.release();
@@ -275,17 +356,19 @@ impl Client {
         // Per committed shortcut: its hotkey, until answered.
         let mut pending: Vec<(Shortcut, Option<XxHotkeyV1>)> = Vec::new();
         for shortcut in shortcuts {
-            if let Some(reason) = skip(shortcut) {
-                outcome.handed_on.push((shortcut.clone(), reason));
+            // No key: nothing to bind. (Handed on, the portal would ask for one in its dialog.)
+            if shortcut.accelerator.is_empty() {
+                continue;
+            }
+            if let Some(message) = revoked(shortcut) {
+                match taken {
+                    Taken::HandOn => outcome.handed_on.push((shortcut.clone(), format!("revoked: {message}"))),
+                    Taken::Refuse => outcome.refused.push((shortcut.clone(), Refusal::Revoked, message)),
+                }
                 continue;
             }
             let Some(trigger) = trigger(&shortcut.accelerator) else {
-                let reason = if shortcut.accelerator.is_empty() {
-                    "no key".to_owned()
-                } else {
-                    format!("xx-hotkey-v1 can't name {}", shortcut.accelerator)
-                };
-                outcome.handed_on.push((shortcut.clone(), reason));
+                outcome.refused.push((shortcut.clone(), Refusal::Unnamed, String::new()));
                 continue;
             };
             let entry = Arc::new(Entry {
@@ -323,7 +406,11 @@ impl Client {
                         (0, _) => "already bound".to_owned(),
                         _ => "not permitted".to_owned(),
                     };
-                    outcome.handed_on.push((shortcut.clone(), format!("denied: {why}")));
+                    if reason == 0 && taken == Taken::HandOn {
+                        outcome.handed_on.push((shortcut.clone(), format!("denied: {why}")));
+                    } else {
+                        outcome.refused.push((shortcut.clone(), Refusal::Denied, why));
+                    }
                 }
                 _ => {}
             }
@@ -339,6 +426,7 @@ impl Client {
         // Keep the order of the settings, for the report.
         let order = |name: &str| shortcuts.iter().position(|s| s.name == name);
         outcome.bound.sort_by_key(|name| order(name));
+        outcome.refused.sort_by_key(|(s, _, _)| order(&s.name));
         outcome.handed_on.sort_by_key(|(s, _)| order(&s.name));
         Ok(outcome)
     }
@@ -356,9 +444,9 @@ impl Drop for Client {
 /// advertise the protocol (or no Wayland display answered).
 static CLIENT: Mutex<Option<Option<Client>>> = Mutex::new(None);
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
-/// Shortcuts the compositor revoked, as `(action, accelerator)`: handed on until their key
+/// Shortcuts the compositor revoked, as `(action, accelerator, message)`: failed until their key
 /// changes (or Kimochi restarts), never committed again silently.
-static REVOKED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+static REVOKED: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
 
 /// Whether this session's compositor offers `xx-hotkey-v1`. `KIMOCHI_XX_HOTKEY=0` says no, to
 /// compare with the other backends.
@@ -410,8 +498,8 @@ fn notice(entry: &Entry, notice: Notice) {
         Notice::Revoked(message) => {
             eprintln!("xx-hotkey-v1: {} ({}) revoked: {message}", entry.name, entry.accelerator);
             run.record(json!({"check":"global-shortcut-revoked","backend":ID,"action":entry.name,"message":message}));
-            REVOKED.lock().unwrap().push((entry.name.clone(), entry.accelerator.clone()));
-            // Bind the set again, this one through the next backend.
+            REVOKED.lock().unwrap().push((entry.name.clone(), entry.accelerator.clone(), message));
+            // Bind the set again: this one is refused (on Hyprland, handed to its own backend).
             let app = app.clone();
             std::thread::spawn(move || {
                 use tauri::Manager;
@@ -423,13 +511,31 @@ fn notice(entry: &Entry, notice: Notice) {
     }
 }
 
-/// Why a shortcut is handed on untried: its trigger was revoked and its key hasn't changed.
+/// The compositor's message, when a shortcut's trigger was revoked and its key hasn't changed.
 fn revoked(shortcut: &Shortcut) -> Option<String> {
     let revoked = REVOKED.lock().unwrap();
     revoked
         .iter()
-        .any(|(name, accelerator)| *name == shortcut.name && *accelerator == shortcut.accelerator)
-        .then(|| "revoked by the compositor".to_owned())
+        .find(|(name, accelerator, _)| *name == shortcut.name && *accelerator == shortcut.accelerator)
+        .map(|(_, _, message)| message.clone())
+}
+
+/// A refused shortcut in `globalShortcutReport.failed`: `reason` says why, and `message` is the
+/// compositor's own words (the spec's "intended for verbatim display"), maybe empty.
+fn failure(shortcut: &Shortcut, why: Refusal, message: &str) -> Value {
+    let error = match why {
+        Refusal::Unnamed => format!("Kimochi can't name {} to the compositor", shortcut.accelerator),
+        _ if message.is_empty() => "the compositor didn't allow it".to_owned(),
+        _ => message.to_owned(),
+    };
+    json!({
+        "name": shortcut.name,
+        "accelerator": shortcut.accelerator,
+        "error": error,
+        "reason": why.as_str(),
+        "message": message,
+        "compositor": true,
+    })
 }
 
 pub(super) struct XxHotkey;
@@ -441,14 +547,17 @@ impl Backend for XxHotkey {
     fn bind(&self, run: &Run, shortcuts: &[Shortcut]) -> Result<Bound, String> {
         let _ = APP.set(run.app.clone());
         // A revoked key the user has since changed may be tried again.
-        REVOKED
-            .lock()
-            .unwrap()
-            .retain(|(name, accelerator)| shortcuts.iter().any(|s| s.name == *name && s.accelerator == *accelerator));
+        REVOKED.lock().unwrap().retain(|(name, accelerator, _)| {
+            shortcuts.iter().any(|s| s.name == *name && s.accelerator == *accelerator)
+        });
         // A crashed run's runtime binds would hold the keys (Hyprland denies a trigger a bind
         // holds); they are Kimochi's own, so take them back first.
         if crate::platform::linux::hyprland_binds::available() {
             crate::platform::linux::hyprland_binds::remove_leftovers();
+        }
+        // niri denies a key its config binds, Kimochi's own binds file included.
+        if super::niri::remove_leftovers() {
+            std::thread::sleep(Duration::from_secs(1));
         }
         let outcome = {
             let mut client = CLIENT.lock().unwrap();
@@ -458,18 +567,24 @@ impl Backend for XxHotkey {
             if !run.current() {
                 return Err("superseded".into());
             }
-            client.bind_set(shortcuts, run.generation, revoked, ANSWER)?
+            let taken = if super::hands_on_taken() { Taken::HandOn } else { Taken::Refuse };
+            client.bind_set(shortcuts, run.generation, revoked, taken, ANSWER)?
         };
         eprintln!(
-            "xx-hotkey-v1: bound {:?}; handed on {:?}",
+            "xx-hotkey-v1: bound {:?}; refused {:?}; handed on {:?}",
             outcome.bound,
+            outcome
+                .refused
+                .iter()
+                .map(|(s, why, message)| format!("{} ({}: {message})", s.name, why.as_str()))
+                .collect::<Vec<_>>(),
             outcome.handed_on.iter().map(|(s, why)| format!("{} ({why})", s.name)).collect::<Vec<_>>()
         );
         let report = json!({
             "backend": ID,
             "pending": false,
             "registered": outcome.bound,
-            "failed": [],
+            "failed": outcome.refused.iter().map(|(s, why, message)| failure(s, *why, message)).collect::<Vec<Value>>(),
             "handedOn": outcome.handed_on.iter().map(|(s, why)| json!({"name":s.name,"accelerator":s.accelerator,"error":why})).collect::<Vec<Value>>(),
         });
         Ok(Bound {

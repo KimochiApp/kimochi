@@ -156,15 +156,17 @@ after 26.04, FlakeWM), Kimochi asks it for the keys set in **Settings → Shortc
 directly: nothing to confirm, no binds added and nothing in your config. Changing a key in Settings
 takes effect at once.
 
-The compositor may refuse a key: Hyprland refuses one your config already binds, and a key that
-types text on its own (a letter without a modifier, say). Kimochi then binds that shortcut the way it
-did before, as described below for your desktop. On every other desktop nothing changes.
+Any key can be a shortcut there, with or without modifiers: Pause, the keypad's keys, Print, media
+keys like Play or Pause, and the rest. The compositor decides which it takes. Hyprland and niri
+refuse a key one of their own binds already uses, and a key that types text on its own (a letter
+without Ctrl, Alt or Super, say). Settings then shows the compositor's reason under that shortcut,
+and you choose another key. On Hyprland, a key your config already binds to Kimochi's own global
+shortcut (below) keeps working through that bind. On every other desktop nothing changes.
 
 ### Global shortcuts on Hyprland
 
 Hyprland before 0.57 lists Kimochi's shortcuts but doesn't give them keys itself, so while Kimochi
-runs it binds them for you (on 0.57 and later only the Shift binds, and any key Hyprland refused
-through `xx-hotkey-v1`): **Scan** and the **Radial menu** on the keys set in **Settings → Shortcuts &
+runs it binds them for you (on 0.57 and later only the Shift binds): **Scan** and the **Radial menu** on the keys set in **Settings → Shortcuts &
 Controls**, and <kbd>Shift</kbd> for the dictionary, without taking it from the game. These binds
 last only while Kimochi runs and never touch your config; Kimochi adds them again when Hyprland
 reloads. Once Kimochi has seen Shift through them, the overlay's text lets your clicks through to the

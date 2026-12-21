@@ -74,7 +74,12 @@ impl Combo {
             "ScrollLock" => "Scroll_Lock",
             "PageUp" => "Prior",
             "PageDown" => "Next",
-            other => other,
+            other => {
+                match other.strip_prefix("Num").filter(|d| d.len() == 1 && d.chars().all(|c| c.is_ascii_digit())) {
+                    Some(digit) => return Some(Combo { mods, key: format!("KP_{digit}") }),
+                    None => crate::platform::linux::shortcuts::keysym_name(other).unwrap_or(other),
+                }
+            }
         };
         // Spelled into a command (and Lua): keysym names only.
         key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_').then(|| Combo { mods, key: key.to_owned() })
@@ -133,11 +138,16 @@ struct Bind {
 
 impl Bind {
     /// Whether this bind (one the user wrote, not Kimochi) already fires `global`. A
-    /// `hyprland.conf` bind says what it dispatches; a Lua one is opaque (`__lua`), so one whose
-    /// description names Kimochi is taken at its word.
+    /// `hyprland.conf` bind says what it dispatches; a Lua one is opaque (`__lua`, and on 0.57
+    /// `HL.Dispatcher(global)` with a number for its argument), so one whose description names
+    /// Kimochi is taken at its word.
     fn fires(&self, global: &str) -> bool {
         (self.dispatcher == "global" && self.arg == global)
-            || (self.dispatcher == "__lua" && self.description.to_ascii_lowercase().contains("kimochi"))
+            || (self.lua() && self.description.to_ascii_lowercase().contains("kimochi"))
+    }
+    /// A bind from the Lua config, whose argument says nothing of what it does.
+    fn lua(&self) -> bool {
+        self.dispatcher == "__lua" || self.dispatcher.starts_with("HL.Dispatcher(")
     }
 }
 
@@ -292,7 +302,7 @@ fn apply(shortcuts: &[Shortcut]) -> Vec<(String, String)> {
             if !bind.fires(global) {
                 // A Lua bind says nothing of what it does: it may be the user's own for this
                 // shortcut, which its first use shows (`shortcuts.rs` then drops the report).
-                fail(if bind.dispatcher == "__lua" {
+                fail(if bind.lua() {
                     format!("{} is already bound in your Hyprland config; if that bind is Kimochi's, this goes once you use it", combo.label())
                 } else {
                     format!("{} is already bound in your Hyprland config", combo.label())
@@ -432,6 +442,11 @@ mod tests {
         assert!(Combo::parse("Alt+,").is_none());
         assert!(Combo::parse("Hyper+Z").is_none());
         assert!(Combo::parse("").is_none());
+        // Keys recorded where the compositor decides (#477), by their keysym names.
+        assert_eq!(Combo::parse("MediaPause").unwrap().legacy(), ", XF86AudioPause");
+        assert_eq!(Combo::parse("Alt+NumpadSubtract").unwrap().lua(), "ALT + KP_Subtract");
+        assert_eq!(Combo::parse("Ctrl+Num5").unwrap().lua(), "CTRL + KP_5");
+        assert_eq!(Combo::parse("PrintScreen").unwrap().lua(), "Print");
     }
 
     #[test]
@@ -474,6 +489,14 @@ mod tests {
             serde_json::json!({"modmask":5,"key":"8","dispatcher":"__lua","arg":"12","description":"Screenshot"})
         )
         .fires(global));
+        // Hyprland 0.57 names a Lua bind's dispatcher, still with an opaque argument.
+        let lua = |description: &str| {
+            bind(
+                serde_json::json!({"modmask":5,"key":"0","dispatcher":"HL.Dispatcher(global)","arg":"316","description":description}),
+            )
+        };
+        assert!(lua("Kimochi controls").fires(global));
+        assert!(!lua("Screenshot").fires(global));
     }
 
     #[test]

@@ -10,7 +10,8 @@ const {
   isPrimaryModifier,
   keyPlatformOf,
   formatAccelerator,
-  mouseButtonAccelerator
+  mouseButtonAccelerator,
+  refusalNote
 } = await load('accelerator.ts')
 const { fallbackCapabilities, normalizeCapabilities, DEFAULT_CAPABILITIES_MACOS } = await load('capabilities.ts')
 
@@ -127,6 +128,45 @@ test('macOS rejects unsupported Pause and Scroll Lock even with modifiers', () =
   }
 })
 
+test('where the compositor decides (xx-hotkey-v1), any key it might take is recorded (#477)', () => {
+  const any = (code, key, mods) => acceleratorFromEvent(press(code, key, mods), 'linux', { anyKey: true })
+  // Pause, and a media Pause key, told apart by what they type when the code says nothing.
+  assert.equal(any('Pause', 'Pause'), 'Pause')
+  assert.equal(any('', 'MediaPause'), 'MediaPause')
+  assert.equal(any('MediaPlayPause', 'MediaPlay'), 'MediaPlay')
+  assert.equal(any('AudioVolumeUp', 'AudioVolumeUp', { ctrlKey: true }), 'CommandOrControl+AudioVolumeUp')
+  // The physical key wins where it has a code: Ctrl+Pause types Break (`Cancel`), keypad 0 with
+  // Num Lock off types Insert.
+  assert.equal(any('Pause', 'Cancel', { ctrlKey: true }), 'CommandOrControl+Pause')
+  assert.equal(any('Numpad0', 'Insert'), 'Num0')
+  assert.equal(any('Numpad7', '7'), 'Num7')
+  assert.equal(any('NumpadSubtract', '-'), 'NumpadSubtract')
+  assert.equal(any('NumpadEnter', 'Enter', { altKey: true }), 'Alt+NumpadEnter')
+  assert.equal(any('PrintScreen', 'PrintScreen'), 'PrintScreen')
+  assert.equal(any('ContextMenu', 'ContextMenu'), 'ContextMenu')
+  assert.equal(any('', 'F30'), 'F30')
+  // No local rule against keys that type: the compositor refuses those, and Settings says why.
+  assert.equal(any('KeyA', 'a'), 'A')
+  assert.equal(any('KeyA', 'A', { shiftKey: true }), 'Shift+A')
+  assert.equal(any('Home', 'Home'), 'Home')
+  // Still nothing for a modifier on its own, or a key with no name.
+  assert.equal(any('ShiftLeft', 'Shift', { shiftKey: true }), null)
+  assert.equal(any('', 'Unidentified'), null)
+  // Without it, today's rules: none of these is recorded on its own.
+  for (const [code, key] of [
+    ['', 'MediaPause'],
+    ['PrintScreen', 'PrintScreen'],
+    ['KeyA', 'a'],
+    ['NumpadSubtract', '-']
+  ]) {
+    assert.equal(acceleratorFromEvent(press(code, key), 'linux'), null, key)
+  }
+  assert.equal(acceleratorFromEvent(press('NumpadEnter', 'Enter', { altKey: true }), 'linux'), 'Alt+Enter')
+  assert.deepEqual(acceleratorCaps('MediaPause', 'linux'), ['Media Pause'])
+  assert.deepEqual(acceleratorCaps('Alt+NumpadSubtract', 'linux'), ['Alt', 'Num −'])
+  assert.deepEqual(acceleratorCaps('Num0', 'linux'), ['0'])
+})
+
 test('rejects keys that cannot be global shortcuts', () => {
   assert.equal(acceleratorFromEvent(press('KeyA', 'a'), 'mac'), null)
   assert.equal(acceleratorFromEvent(press('KeyA', 'A', { shiftKey: true }), 'mac'), null)
@@ -210,4 +250,39 @@ test('mouse buttons are offered only where native says they can fire', () => {
   )
   const windows = normalizeCapabilities({ os: 'windows', keys: { mouseButtons: 'available' } })
   assert.equal(windows.keys.mouseButtons, 'available')
+})
+
+test('a key the compositor refused is explained beside its shortcut, in its words (#477)', () => {
+  const failed = [
+    {
+      name: 'triggerScan',
+      accelerator: 'A',
+      compositor: true,
+      reason: 'denied',
+      message: 'Ctrl, Alt or Super is required for keys that produce text'
+    },
+    { name: 'quickShot', accelerator: 'Shift+F7', compositor: true, reason: 'revoked', message: '' },
+    { name: 'toggleOverlay', accelerator: 'Alt+Num5', compositor: true, reason: 'unnamed', message: '' },
+    { name: 'history', accelerator: 'MouseBack', error: "mouse buttons can't be shortcuts on Linux" }
+  ]
+  assert.equal(
+    refusalNote(failed, 'triggerScan', 'A', 'linux', 'niri'),
+    "niri didn't allow A: Ctrl, Alt or Super is required for keys that produce text. Choose another key."
+  )
+  assert.equal(
+    refusalNote(failed, 'quickShot', 'Shift+F7', 'linux', 'Hyprland'),
+    'Hyprland took Shift+F7 back. Choose another key.'
+  )
+  assert.equal(
+    refusalNote(failed, 'toggleOverlay', 'Alt+Num5', 'linux', null),
+    "Kimochi can't pass Alt+5 to your desktop. Choose another key."
+  )
+  assert.equal(
+    refusalNote(failed, 'triggerScan', 'A', 'linux', ''),
+    "Your desktop didn't allow A: Ctrl, Alt or Super is required for keys that produce text. Choose another key."
+  )
+  // Changed since, not the compositor's refusal, or nothing refused: no note.
+  assert.equal(refusalNote(failed, 'triggerScan', 'Alt+A', 'linux', 'niri'), null)
+  assert.equal(refusalNote(failed, 'history', 'MouseBack', 'linux', 'niri'), null)
+  assert.equal(refusalNote(undefined, 'triggerScan', 'A', 'linux', 'niri'), null)
 })

@@ -1,7 +1,7 @@
 //! The backend against a fake compositor: a `wayland-server` serving `xx_hotkey_manager_v1` the
 //! way Hyprland 0.57 does (one binding per trigger, a denied commit answered `denied`), over a
 //! socket pair, with nothing of the desktop involved.
-use super::{trigger, Client, Entry, Notice, Trigger};
+use super::{trigger, Client, Entry, Notice, Refusal, Taken, Trigger};
 use crate::platform::linux::shortcuts::Shortcut;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
@@ -251,6 +251,10 @@ fn names(outcome: &[(Shortcut, String)]) -> Vec<(&str, &str)> {
     outcome.iter().map(|(s, why)| (s.name.as_str(), why.as_str())).collect()
 }
 
+fn refused(outcome: &[(Shortcut, Refusal, String)]) -> Vec<(&str, Refusal, &str)> {
+    outcome.iter().map(|(s, why, message)| (s.name.as_str(), *why, message.as_str())).collect()
+}
+
 #[test]
 fn accelerators_become_triggers() {
     assert_eq!(trigger("Alt+Z"), Some(SCAN));
@@ -267,11 +271,25 @@ fn accelerators_become_triggers() {
     assert_eq!(trigger("Pause"), Some(Trigger { keysym: 0xff13, modifiers: 0 }));
     assert_eq!(trigger("Ctrl+PageDown"), Some(Trigger { keysym: 0xff56, modifiers: 2 }));
     assert_eq!(trigger("Alt+Up"), Some(Trigger { keysym: 0xff52, modifiers: 4 }));
-    // Left to the next backend, as before: no key, mouse buttons, AltGr, an unknown modifier,
-    // Scroll Lock (a tap on release to the protocol), keypad keys, and F25 and up.
-    for accelerator in
-        ["", "MouseBack", "MouseMiddle", "AltGr+Z", "Hyper+Z", "Shift+ScrollLock", "Num5", "Alt+Plus", "F25", "Alt+"]
-    {
+    // Whatever else Settings records where the compositor decides (#477): bare text keys too,
+    // for the compositor to refuse.
+    assert_eq!(trigger("A"), Some(Trigger { keysym: 'a' as u32, modifiers: 0 }));
+    assert_eq!(trigger("Shift+ScrollLock"), Some(Trigger { keysym: 0xff14, modifiers: 1 }));
+    assert_eq!(trigger("F35"), Some(Trigger { keysym: 0xffe0, modifiers: 0 }));
+    assert_eq!(trigger("PrintScreen"), Some(Trigger { keysym: 0xff61, modifiers: 0 }));
+    assert_eq!(trigger("ContextMenu"), Some(Trigger { keysym: 0xff67, modifiers: 0 }));
+    // A media Pause key (XF86AudioPause), and Play.
+    assert_eq!(trigger("MediaPause"), Some(Trigger { keysym: 0x1008ff31, modifiers: 0 }));
+    assert_eq!(trigger("Ctrl+MediaPlayPause"), Some(Trigger { keysym: 0x1008ff14, modifiers: 2 }));
+    assert_eq!(trigger("AudioVolumeUp"), Some(Trigger { keysym: 0x1008ff13, modifiers: 0 }));
+    // Keypad keys: a digit is its first level (KP_End for 1), which fires whatever Num Lock is.
+    assert_eq!(trigger("Num1"), Some(Trigger { keysym: 0xff9c, modifiers: 0 }));
+    assert_eq!(trigger("Alt+Num0"), Some(Trigger { keysym: 0xff9e, modifiers: 4 }));
+    assert_eq!(trigger("Alt+Plus"), Some(Trigger { keysym: 0xffab, modifiers: 4 }));
+    assert_eq!(trigger("NumpadSubtract"), Some(Trigger { keysym: 0xffad, modifiers: 0 }));
+    assert_eq!(trigger("NumpadEnter"), Some(Trigger { keysym: 0xff8d, modifiers: 0 }));
+    // What the protocol can't name: no key, mouse buttons, AltGr, an unknown modifier or key.
+    for accelerator in ["", "MouseBack", "MouseMiddle", "AltGr+Z", "Hyper+Z", "F36", "Num10", "Unidentified", "Alt+"] {
         assert_eq!(trigger(accelerator), None, "{accelerator}");
     }
 }
@@ -284,9 +302,9 @@ fn absent_from_the_registry_means_no_client() {
 }
 
 #[test]
-fn binds_what_it_can_and_hands_on_the_rest() {
-    let refused = Trigger { keysym: 'x' as u32, modifiers: 4 };
-    let (compositor, socket) = Compositor::start(true, Fake { refuse: vec![refused], ..Fake::default() });
+fn binds_what_it_can_and_reports_what_the_compositor_refused() {
+    let text_key = Trigger { keysym: 'x' as u32, modifiers: 4 };
+    let (compositor, socket) = Compositor::start(true, Fake { refuse: vec![text_key], ..Fake::default() });
     let (client, _) = client(socket);
     let mut client = client.expect("advertised");
     let set = [
@@ -297,16 +315,18 @@ fn binds_what_it_can_and_hands_on_the_rest() {
         shortcut("history", "MouseBack"),
         shortcut("settings", ""),
     ];
-    let outcome = client.bind_set(&set, 7, |_| None, wait()).unwrap();
+    let outcome = client.bind_set(&set, 7, |_| None, Taken::Refuse, wait()).unwrap();
     assert_eq!(outcome.bound, ["triggerScan", "quickShot", "openControllerMenu"]);
+    // Refused, with the compositor's message: never handed to the portal, whose dialog would
+    // ask for them again (#477). A shortcut with no key isn't offered at all.
     assert_eq!(
-        names(&outcome.handed_on),
+        refused(&outcome.refused),
         [
-            ("toggleOverlay", "denied: an unmodified key trigger must not be a key that produces text"),
-            ("history", "xx-hotkey-v1 can't name MouseBack"),
-            ("settings", "no key"),
+            ("toggleOverlay", Refusal::Denied, "an unmodified key trigger must not be a key that produces text"),
+            ("history", Refusal::Unnamed, ""),
         ]
     );
+    assert!(outcome.handed_on.is_empty());
     let seen = compositor.eventually(|s| s.live == 3);
     assert_eq!(seen.app_id.as_deref(), Some("Kimochi"));
     assert_eq!(
@@ -322,14 +342,21 @@ fn binds_what_it_can_and_hands_on_the_rest() {
 }
 
 #[test]
-fn a_second_shortcut_on_a_taken_key_is_handed_on() {
+fn a_second_shortcut_on_a_taken_key_is_refused() {
     let (compositor, socket) = Compositor::start(true, Fake::default());
     let mut client = client(socket).0.unwrap();
     let outcome = client
-        .bind_set(&[shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Alt+Z")], 1, |_| None, wait())
+        .bind_set(
+            &[shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Alt+Z")],
+            1,
+            |_| None,
+            Taken::Refuse,
+            wait(),
+        )
         .unwrap();
     assert_eq!(outcome.bound, ["triggerScan"]);
-    assert_eq!(names(&outcome.handed_on), [("quickShot", "denied: already bound")]);
+    assert_eq!(refused(&outcome.refused), [("quickShot", Refusal::Denied, "already bound")]);
+    assert!(outcome.handed_on.is_empty());
     assert_eq!(compositor.eventually(|s| s.live == 1).bound.len(), 1);
 }
 
@@ -339,7 +366,13 @@ fn presses_and_revocations_reach_the_sink() {
     let (client, heard) = client(socket);
     let mut client = client.unwrap();
     client
-        .bind_set(&[shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Shift+F7")], 4, |_| None, wait())
+        .bind_set(
+            &[shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Shift+F7")],
+            4,
+            |_| None,
+            Taken::Refuse,
+            wait(),
+        )
         .unwrap();
     compositor.commands.send(Command::Fire(SCAN)).unwrap();
     let recv = || heard.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -361,12 +394,24 @@ fn a_new_set_replaces_the_last_without_clashing_with_it() {
     let (client, heard) = client(socket);
     let mut client = client.unwrap();
     client
-        .bind_set(&[shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Shift+F7")], 1, |_| None, wait())
+        .bind_set(
+            &[shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Shift+F7")],
+            1,
+            |_| None,
+            Taken::Refuse,
+            wait(),
+        )
         .unwrap();
     // The same key again, and Quick Shot moved: the old hotkeys go before the new commits, so
     // the fake's one-binding-per-trigger rule never sees Alt+Z twice.
     let outcome = client
-        .bind_set(&[shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Shift+F8")], 2, |_| None, wait())
+        .bind_set(
+            &[shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Shift+F8")],
+            2,
+            |_| None,
+            Taken::Refuse,
+            wait(),
+        )
         .unwrap();
     assert_eq!(outcome.bound, ["triggerScan", "quickShot"]);
     assert!(outcome.handed_on.is_empty());
@@ -384,15 +429,22 @@ fn a_new_set_replaces_the_last_without_clashing_with_it() {
 }
 
 #[test]
-fn a_revoked_trigger_is_handed_on_without_being_committed() {
+fn a_revoked_trigger_is_refused_without_being_committed() {
     let (compositor, socket) = Compositor::start(true, Fake::default());
     let mut client = client(socket).0.unwrap();
-    let skip = |s: &Shortcut| (s.name == "quickShot").then(|| "revoked by the compositor".to_owned());
+    let revoked = |s: &Shortcut| (s.name == "quickShot").then(|| "This shortcut is now bound by niri".to_owned());
     let outcome = client
-        .bind_set(&[shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Shift+F7")], 1, skip, wait())
+        .bind_set(
+            &[shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Shift+F7")],
+            1,
+            revoked,
+            Taken::Refuse,
+            wait(),
+        )
         .unwrap();
     assert_eq!(outcome.bound, ["triggerScan"]);
-    assert_eq!(names(&outcome.handed_on), [("quickShot", "revoked by the compositor")]);
+    assert_eq!(refused(&outcome.refused), [("quickShot", Refusal::Revoked, "This shortcut is now bound by niri")]);
+    assert!(outcome.handed_on.is_empty());
     assert_eq!(compositor.eventually(|s| s.live == 1).commits, [SCAN]);
 }
 
@@ -405,6 +457,7 @@ fn an_unanswered_commit_is_taken_back_and_handed_on() {
             &[shortcut("triggerScan", "Alt+Z"), shortcut("quickShot", "Shift+F7")],
             1,
             |_| None,
+            Taken::Refuse,
             Duration::from_millis(300),
         )
         .unwrap();
@@ -425,5 +478,38 @@ fn a_closed_connection_fails_the_bind_so_the_usual_plan_takes_over() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!client.alive());
-    assert!(client.bind_set(&[shortcut("triggerScan", "Alt+Z")], 1, |_| None, wait()).is_err());
+    assert!(client.bind_set(&[shortcut("triggerScan", "Alt+Z")], 1, |_| None, Taken::Refuse, wait()).is_err());
+}
+
+#[test]
+fn on_hyprland_a_taken_key_goes_to_its_backend_but_a_text_key_is_refused() {
+    let text_key = Trigger { keysym: 'x' as u32, modifiers: 0 };
+    let (_compositor, socket) = Compositor::start(true, Fake { refuse: vec![text_key], ..Fake::default() });
+    let mut client = client(socket).0.unwrap();
+    let revoked = |s: &Shortcut| (s.name == "menuPause").then(|| "now reserved by a compositor keybind".to_owned());
+    let outcome = client
+        .bind_set(
+            &[
+                shortcut("triggerScan", "Alt+Z"),
+                shortcut("quickShot", "Alt+Z"),
+                shortcut("toggleOverlay", "X"),
+                shortcut("menuPause", "Pause"),
+            ],
+            1,
+            revoked,
+            Taken::HandOn,
+            wait(),
+        )
+        .unwrap();
+    assert_eq!(outcome.bound, ["triggerScan"]);
+    // Already bound, or revoked: Hyprland's backend may give it to Kimochi (the user's own bind).
+    assert_eq!(
+        names(&outcome.handed_on),
+        [("quickShot", "denied: already bound"), ("menuPause", "revoked: now reserved by a compositor keybind")]
+    );
+    // A key the compositor won't allow at all is refused, never bound some other way.
+    assert_eq!(
+        refused(&outcome.refused),
+        [("toggleOverlay", Refusal::Denied, "an unmodified key trigger must not be a key that produces text")]
+    );
 }
