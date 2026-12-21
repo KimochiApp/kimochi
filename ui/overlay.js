@@ -67,6 +67,7 @@ import { HoverOverlay, HoverPreview, marksUnderPointer } from './hover.js'
 import { recognize } from './ocr.js'
 import { annotationGroups, fullWidth, hookAnnotations, readSpan, splitSpeaker } from './hook-match.js'
 import { createHookCard, HOOK_CARD_OPACITIES } from './hook-card.js'
+import { hookCardCover } from './hook-card-cover.js'
 import { cellMargins, glyphDrift, glyphGeometry, leadingSpaces, OWN_PITCH_GLYPHS, rowIndents } from './hook-glyphs.js'
 import { createOverlayHints, HINTS_DISMISSED } from './overlay-hints.js'
 import { hookSettings, withLegacyShowCard } from './hook-games.js'
@@ -493,6 +494,8 @@ const hook = {
   moveTo: null,
   /** Why the card is hidden (`hookCardHidden`), as last logged. */
   hidden: undefined,
+  /** Where the card counts as text for Kimochi's own windows to cover (`hookCardCover`), in desktop points. */
+  cover: [],
   /** The card (hook-card.js), made once the overlay's document is ready. */
   card: null,
   /** The session as native last reported it (`texthook-status`), for the game menu's panel. */
@@ -1492,8 +1495,16 @@ function holdAutoScan() {
  * the text stays as long as none of its windows is on top of it. So this has to describe
  * hidden text too — reporting nothing while hidden would make the text "uncovered" and
  * bring it straight back under the window that hid it.
+ *
+ * The Text Hooker's card is text too (`hook.cover`), on every desktop: on Wayland, where native
+ * cannot tell where Kimochi's windows are, any of them in front then hides it (#481). The layer
+ * overlay's own OCR text is drawn whoever is in front, so it is not reported.
  */
 function textBoxes() {
+  return [...ocrTextBoxes(), ...hook.cover]
+}
+
+function ocrTextBoxes() {
   if (waylandDisabled || waylandLayer) return []
   if (!state.info || !state.origin || !state.annotations.length) return []
   if (!overlayTextOn()) return []
@@ -1540,6 +1551,10 @@ function draw() {
   }
   // Layer-shell provides an output-local surface, not another window's position.
   // Do not draw a portal window frame at a fabricated desktop location.
+  // The Text Hooker's line is in its own card, which follows the game's focus and place too: before
+  // the OCR text below can stop early, or the card stays where it was over whatever the reader
+  // switched to (#481).
+  syncHookCard()
   const portalWindow = waylandLayer && isWaylandWindowSourceId(state.info?.source_id)
   const linkedBounds = portalWindow ? portalWindowBounds(state.info, state.sourceBounds) : null
   if (portalWindow && (!linkedBounds || state.sourceWindow?.onScreen === false)) {
@@ -1548,8 +1563,6 @@ function draw() {
   }
   // A full-screen app's Space is sliding: its text would crawl behind the picture.
   const settling = Boolean(state.sourceWindow?.settling) && !state.detached
-  // The Text Hooker's line is in its own window, which follows the game's focus and place too.
-  syncHookCard()
   // Gaming Mode: native says whether Gamescope is drawing the source (the game, for a game's text)
   // in front; over Kimochi, Steam's menus or another game the text goes. Reading holds it.
   const gamescopeFront =
@@ -2608,6 +2621,12 @@ function syncHookCard() {
   const glide = hook.glide
   hook.glide = false
   hook.card.show(view && { ...view, glide })
+  const origin = state.origin
+  const shown = origin
+    ? hook.card.rects().map((r) => ({ x: origin.x + r.x, y: origin.y + r.y, width: r.width, height: r.height }))
+    : []
+  hook.cover = hookCardCover(shown, hook.hidden, hook.cover)
+  publishTextBoxes()
   const signature = JSON.stringify(hook.card.rects())
   if (signature !== hook.cardRect) {
     // GNOME keeps the WebView up for the card even with no OCR text: tell the Shell it came or went.

@@ -397,7 +397,7 @@ closes is deselected the same way.
 | `clear` | `() -> ()` |
 | `snapshot` | `() -> ViewState` |
 | `regions` | `({rects}) -> ()` |
-| `overlay_text_boxes` | `({rects}) -> ()` — the overlay's text boxes in desktop points, drawn or not; ignored from any other window |
+| `overlay_text_boxes` | `({rects}) -> ()` — the overlay's text boxes in desktop points, drawn or not, the Text Hooker's card included (where it was, while it is hidden behind another window); ignored from any other window |
 | `view_flags` | `({flags}) -> ()` |
 | `place_overlay` | `({rect}) -> ()` |
 | `desktop` | `() -> [Rect]` |
@@ -566,7 +566,8 @@ the overlay's `overlay_text_boxes`, which it sends whenever its text or the sour
 uncovered and come straight back. A change that flips the answer wakes the watch at once.
 Where window frames are not trustworthy (Wayland, and gamescope / Steam Deck Gaming Mode)
 every visible Kimochi window counts as covering, which is the old rule: the text goes
-whenever Kimochi itself is in front. Any other application takes precedence immediately. With no frontmost
+whenever Kimochi itself is in front. The Text Hooker's card counts as text on every desktop; the
+layer-shell overlay reports only the card, since it draws its OCR text whoever is in front (#481). Any other application takes precedence immediately. With no frontmost
 application at all the last answer stands rather than a guess being made, and an
 application with no ordinary window on screen answers with window `0`, which matches no
 real window while still identifying who has focus.
