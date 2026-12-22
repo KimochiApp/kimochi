@@ -1532,11 +1532,14 @@ const HANDLERS: Record<string, Handler> = {
     const scale = Math.min(1, THUMBNAIL_EDGE / Math.max(width, height))
     return { url: thumbnailSvg(s.name, s.hue, s.kind, width, height, scale) }
   },
-  // Each call a slightly different frame, so the sidebar's crossfade is visible.
+  // Each call a slightly different frame, so the sidebar's crossfade is visible. Under reduced
+  // motion (including `npm run docs:screenshots`), keep the thumbnail's base hue fixed so repeated
+  // captures of unchanged windows stay deterministic.
   source_live_thumbnail: (a) => {
     const s = ALL_SOURCES.find((x) => x.id === a?.sourceId) ?? CURRENT_SOURCE
     const { width, height } = s.bounds
-    const hue = (s.hue + (liveTick++ % 6) * 24) % 360
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const hue = still ? s.hue : (s.hue + (liveTick++ % 6) * 24) % 360
     return { url: thumbnailSvg(s.name, hue, s.kind, width, height, 0.5), width, height }
   },
   source_preview: (a) => {

@@ -3,7 +3,7 @@
  * Renders every screenshot in the docs (site-docs/src/assets/screenshots/) from the browser
  * preview harness, never the real app, in headless Chrome at 2× (retina), light and dark.
  *
- *   npm run docs:screenshots -- [--only id,id] [--theme light|dark] [--jobs <n>] [--port <n>] [--list]
+ *   npm run docs:screenshots -- [--only id,id] [--theme light|dark] [--jobs <n>] [--port <n>] [--force] [--list]
  *
  * Shots render in parallel: `--jobs` tabs (default: the cores less two, at most 12) in one headless
  * Chrome, each with its own viewport, theme and input, focus emulated so each acts as the window in
@@ -60,6 +60,7 @@ function options(argv) {
     theme: value('--theme'),
     port: Number(value('--port') ?? 1474),
     jobs: Number(value('--jobs') ?? Math.min(12, Math.max(2, os.availableParallelism() - 2))),
+    force: argv.includes('--force'),
     list: argv.includes('--list')
   }
 }
@@ -260,11 +261,49 @@ async function rescale(page, scale) {
   return capture(page, await evaluate(page, '__stage.clip()'))
 }
 
-async function write(file, png) {
+/**
+ * Whether a newly captured image matches the existing file on disk closely enough that rewriting it
+ * would only add Chrome rasterization / subpixel-hinting noise to git. Rejects any size change or
+ * real visual diff (more than 0.02% of pixels differing by >15 on any RGBA channel, or any pixel
+ * differing by >32). Pass `--force` to bypass.
+ */
+async function visuallySame(file, newBuf) {
+  let oldBuf
+  try {
+    oldBuf = await readFile(file)
+  } catch {
+    return false
+  }
+  const [a, b] = await Promise.all([
+    sharp(oldBuf).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+    sharp(newBuf).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  ])
+  if (a.info.width !== b.info.width || a.info.height !== b.info.height) return false
+  const total = a.info.width * a.info.height
+  const limit = Math.max(1, Math.floor(total * 0.0002))
+  let diffPx = 0
+  for (let i = 0; i < a.data.length; i += 4) {
+    const d = Math.max(
+      Math.abs(a.data[i] - b.data[i]),
+      Math.abs(a.data[i + 1] - b.data[i + 1]),
+      Math.abs(a.data[i + 2] - b.data[i + 2]),
+      Math.abs(a.data[i + 3] - b.data[i + 3])
+    )
+    if (d > 32) return false
+    if (d > 15 && ++diffPx > limit) return false
+  }
+  return true
+}
+
+async function write(file, png, { force = false } = {}) {
+  if (!force && (await visuallySame(file, png))) {
+    const { width, height } = await sharp(file).metadata()
+    return { width, height, bytes: (await readFile(file)).length, unchanged: true }
+  }
   const webp = await sharp(png).webp({ lossless: true, effort: 5 }).toBuffer()
   await writeFile(file, webp)
   const { width, height } = await sharp(webp).metadata()
-  return { width, height, bytes: webp.length }
+  return { width, height, bytes: webp.length, unchanged: false }
 }
 
 /** A tab set up as every shot expects: transparent ground, UTC, en-US, the fixed clock, and focus
@@ -288,7 +327,7 @@ export async function setupPage(browser) {
 }
 
 /** One shot in one theme, then its sizes for the docs; the encodes run while the tab moves on. */
-async function render(page, servers, shot, theme, used) {
+async function render(page, servers, shot, theme, used, { force = false } = {}) {
   const file = path.join(OUT, `${shot.id}-${theme}.webp`)
   const png = await shoot(page, servers, shot, theme)
   const natural = (await sharp(png).metadata()).width / SCALE
@@ -315,12 +354,29 @@ async function render(page, servers, shot, theme, used) {
       (f) => f.match(sizedName)?.[1] === `${shot.id}-${theme}` && !keep.has(f)
     ))
       await rm(path.join(OUT, old))
-    const [main, ...outs] = await Promise.all([
-      write(file, png),
-      ...sized.map(([name, shotPng]) => write(name, shotPng))
-    ])
-    const lines = [`✓ ${path.relative(root, file)}  ${main.width}×${main.height}  ${Math.round(main.bytes / 1024)} KB`]
-    sized.forEach(([name], i) => lines.push(`  ↳ ${path.basename(name)}  ${outs[i].width}×${outs[i].height}`))
+    const main = await write(file, png, { force })
+    // If the full-size shot is visually unchanged, skip rewriting existing sized copies too so
+    // Chrome subpixel jitter never dirties unchanged screenshots.
+    const outs = await Promise.all(
+      sized.map(async ([name, shotPng]) => {
+        if (!force && main.unchanged) {
+          try {
+            const existing = await readFile(name)
+            const { width, height } = await sharp(existing).metadata()
+            return { width, height, bytes: existing.length, unchanged: true }
+          } catch {
+            // New width requested by a page: write it.
+          }
+        }
+        return write(name, shotPng, { force })
+      })
+    )
+    const mark = main.unchanged && outs.every((o) => o.unchanged) ? '=' : '✓'
+    const lines = [
+      `${mark} ${path.relative(root, file)}  ${main.width}×${main.height}  ${Math.round(main.bytes / 1024)} KB${mark === '=' ? ' (unchanged)' : ''}`
+    ]
+    if (mark !== '=')
+      sized.forEach(([name], i) => lines.push(`  ↳ ${path.basename(name)}  ${outs[i].width}×${outs[i].height}`))
     console.log(lines.join('\n'))
   })()
   return { done }
@@ -377,17 +433,19 @@ async function main() {
               mobile: false
             })
             const out = path.join(root, shot.out)
-            await writeFile(
-              out,
-              await sharp(png)
-                .resize(1200, 630)
-                .flatten({ background: '#ffffff' })
-                .png({ compressionLevel: 9 })
-                .toBuffer()
-            )
-            console.log(`✓ ${path.relative(root, out)}  1200×630`)
+            const rendered = await sharp(png)
+              .resize(1200, 630)
+              .flatten({ background: '#ffffff' })
+              .png({ compressionLevel: 9 })
+              .toBuffer()
+            if (!opts.force && (await visuallySame(out, rendered))) {
+              console.log(`= ${path.relative(root, out)}  1200×630 (unchanged)`)
+            } else {
+              await writeFile(out, rendered)
+              console.log(`✓ ${path.relative(root, out)}  1200×630`)
+            }
           } else {
-            const { done } = await render(page, servers, shot, theme, used)
+            const { done } = await render(page, servers, shot, theme, used, { force: opts.force })
             writes.push(
               done.catch((error) => {
                 failed++
