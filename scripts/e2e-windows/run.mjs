@@ -1229,15 +1229,23 @@ const AGENT_SCRIPT = `// ==UserScript==
 // @exe      Desktop-x86.exe
 // ==/UserScript==
 let last = ''
+let rows = []
 const gdi = Process.getModuleByName('gdi32.dll')
 Interceptor.attach(gdi.getExportByName('TextOutW'), {
   onEnter(args) {
     const text = args[3].readUtf16String(args[4].toInt32())
-    if (text === last) return
-    last = text
-    trans.send(text)
+    if (rows.length === 0) setTimeout(send, 60)
+    if (!rows.includes(text)) rows.push(text)
   }
 })
+// The rows of one frame are one line, as the game shows it.
+function send() {
+  const line = rows.join('')
+  rows = []
+  if (line === last) return
+  last = line
+  trans.send(line)
+}
 `
 /**
  * Yomitan API lookups on a line an Agent script hooked (#487), against a stand-in for the API
@@ -1245,7 +1253,8 @@ Interceptor.attach(gdi.getExportByName('TextOutW'), {
  * transparent, on the next line, and on hover alone; then outside Hook mode, on the OCR'd text.
  */
 async function hookAgentScenario() {
-  const { roaming } = await verifyIsolation(overlay)
+  const main = await page('panel.html')
+  const { roaming } = await verifyIsolation(main).finally(() => main.close())
   const folder = path.join(roaming, 'agent-scripts')
   const file = path.join(folder, 'kimochi-e2e.js')
   const mock = spawn(
@@ -1321,8 +1330,8 @@ async function hookAgentScenario() {
     )
   const sayOnCard = async () => {
     await focusGame()
-    const line = freshLine()
-    await command('say ' + line)
+    await say()
+    const line = (await truth()).dialogue
     await cardShows(line)
     // Auto align places a new line within a second or so; it moves little after that.
     await sleep(2500)
