@@ -10,9 +10,6 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 - **Notebook** names and terms now show in the overlay: they're underlined, in your highlight colour, in the game's text and on the Text Hooker's card, and each one is looked up as a single word, even if no dictionary has it. Point at one with your lookup key, or step to it with a controller, and its Notebook card opens instead of the dictionary pop-up. It works with every dictionary, and in the full-screen dictionary too
 - Linux (Wayland): the mouse can now always reach the radial menu. In games that keep the mouse inside their window, the pointer used to stop at the edge of the menu if it was outside when the menu opened. Clicking outside the menu now closes it, and that click doesn't reach the game. Thanks to foob2483 for the report!
-
-## [1.5.4] - 2026-12-22
-
 - Windows: the mouse wheel over a dictionary pop-up now always scrolls the pop-up, with every dictionary, and the pop-up's scrollbar and its arrows work too. If your game still advances when you scroll or click in a pop-up, turn on the new **Stop pop-up scrolling from advancing the game** in Settings → Overlay. It's off by default because the pop-up takes focus while the pointer is on it, and some games pause, mute or minimize when that happens. Thanks to everyone who reported this!
 - **Pre-fetch lookups** (Settings → Dictionary → Yomitan API) now works in Hook mode too: the words of a hooked line start loading as soon as the Text Hooker's card shows it, so their pop-ups open faster. Before, only text read with OCR was pre-fetched.
 - Linux and Steam Deck: the **Steam Controller**'s back buttons (**L4**, **R4**, **L5**, **R5**) and trackpad clicks can now be used for shortcuts, over Bluetooth, USB or its Puck. Before, Kimochi only saw the A, B, X or Y that Steam's layout turned them into. The original Steam Controller's two grips work too, by cable or its wireless receiver
