@@ -1,21 +1,34 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { readFile, writeFile, mkdir, open } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, open, rm } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { root, page, invoke, click, desktop, sleep, closeAll, verifyIsolation } from './app.mjs'
 import { alignmentMetrics } from '../overlay-alignment-metrics.mjs'
 import { acquireDesktop } from './desktop-lock.mjs'
 const [scenario = 'scan', source = 'window', renderer = 'gdi', mode = 'windowed'] = process.argv.slice(2)
 assert(
-  ['scan', 'hover', 'auto', 'windows', 'quickshot', 'focus', 'keys', 'alt', 'selfocr', 'hook', 'cursor'].includes(
-    scenario
-  ),
+  [
+    'scan',
+    'hover',
+    'auto',
+    'windows',
+    'quickshot',
+    'focus',
+    'keys',
+    'alt',
+    'selfocr',
+    'hook',
+    'hook-agent',
+    'cursor'
+  ].includes(scenario),
   'known scenario'
 )
 assert(['window', 'display'].includes(source), 'source must be window or display')
 assert(scenario !== 'windows' || source === 'window', 'window lifecycle requires a window source')
 assert(scenario !== 'selfocr' || source === 'display', 'selfocr checks a display source')
-assert(scenario !== 'hook' || source === 'window', "the Text Hooker hooks a window's game")
+const hooks = scenario === 'hook' || scenario === 'hook-agent'
+assert(!hooks || source === 'window', "the Text Hooker hooks a window's game")
 // The hook scenario runs the game as a real x64 (default) or x86 process: KIMOCHI_E2E_HOOK_BITS.
 const hookBits = process.env.KIMOCHI_E2E_HOOK_BITS === '32' ? 'x86' : 'x64'
 // "magpie" and "magpie-windowed": the windowed game, scaled by Magpie full screen or in a window of
@@ -335,12 +348,8 @@ async function chooseThread(text) {
     p.close()
   }
 }
-/**
- * Text Hooker: choose the fake game's window in the real source menu and turn Text hooking on
- * under its card, let it hook, check the dialogue thread is chosen by matching the screen (not the nameplate, HUD or menu threads), that the
- * Log gets exactly the dialogue lines, and that choosing another thread by hand takes effect.
- */
-async function hookScenario() {
+/** The fake game's window chosen in the real source menu, and Hook in the Text menu under its card. */
+async function pickHook() {
   await check('hook-pick-in-real-ui', async () => {
     await activateMain()
     const p = await page('panel.html')
@@ -380,6 +389,14 @@ async function hookScenario() {
       p.close()
     }
   })
+}
+/**
+ * Text Hooker: choose the fake game's window in the real source menu and turn Text hooking on
+ * under its card, let it hook, check the dialogue thread is chosen by matching the screen (not the nameplate, HUD or menu threads), that the
+ * Log gets exactly the dialogue lines, and that choosing another thread by hand takes effect.
+ */
+async function hookScenario() {
+  await pickHook()
   const hooked = await check('hook-attached', async () => {
     const { pid } = await truth()
     // This game's session: an earlier one may still report "hooked" for a moment.
@@ -1205,6 +1222,203 @@ async function hookScenario() {
   await evidence('hook')
   return picked
 }
+/** The custom Agent script the hook-agent scenario installs: the fake game's own TextOutW calls. */
+const AGENT_SCRIPT = `// ==UserScript==
+// @name     Kimochi E2E fake game
+// @exe      Desktop-x64.exe
+// @exe      Desktop-x86.exe
+// ==/UserScript==
+let last = ''
+const gdi = Process.getModuleByName('gdi32.dll')
+Interceptor.attach(gdi.getExportByName('TextOutW'), {
+  onEnter(args) {
+    const text = args[3].readUtf16String(args[4].toInt32())
+    if (text === last) return
+    last = text
+    trans.send(text)
+  }
+})
+`
+/**
+ * Yomitan API lookups on a line an Agent script hooked (#487), against a stand-in for the API
+ * (scripts/e2e-kde/mock-yomitan.mjs): with the lookup key over a word of the card, with the card
+ * transparent, on the next line, and on hover alone; then outside Hook mode, on the OCR'd text.
+ */
+async function hookAgentScenario() {
+  const { roaming } = await verifyIsolation(overlay)
+  const folder = path.join(roaming, 'agent-scripts')
+  const file = path.join(folder, 'kimochi-e2e.js')
+  const mock = spawn(
+    process.execPath,
+    [fileURLToPath(new URL('../e2e-kde/mock-yomitan.mjs', import.meta.url)), '--port', '19733'],
+    { windowsHide: true, stdio: 'ignore' }
+  )
+  const keys = [
+    'yomitanSettings',
+    'textHookerCustomScripts',
+    'textHookerGames',
+    'overlayStyle',
+    'overlayLookupKey',
+    'overlayHoverLookup'
+  ]
+  const before = {}
+  for (const key of keys) before[key] = await invoke(overlay, 'settings_get', { key })
+  const set = async (key, value) => {
+    await invoke(overlay, 'settings_set', { key, value })
+    await sleep(400)
+  }
+  /** The API pop-up's window while it is up: its place, and the text it shows. */
+  const popup = async () => {
+    const w = JSON.parse(desktop('windows')).find((w) => w.pid === app && w.visible && w.title === 'Dictionary')
+    if (!w) return null
+    const p = await page('reader-popup.html')
+    try {
+      const text = await p.eval('document.body.innerText')
+      return text.trim() ? { title: w.title, rect: w.rect, text: text.slice(0, 200) } : null
+    } finally {
+      p.close()
+    }
+  }
+  /** The middle of the first glyph of `selector`'s text from character `at`, in physical pixels. */
+  const glyph = (selector, at) =>
+    overlay.eval(
+      `(()=>{const root=document.querySelector(${JSON.stringify(selector)});if(!root||root.closest('[hidden]'))return null;const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n,i=${at};while((n=w.nextNode())){if(i<n.data.length){const r=document.createRange();r.setStart(n,i);r.setEnd(n,i+1);const b=r.getBoundingClientRect();return {c:n.data[i],x:Math.round((screenX*${SCREEN_SCALE}+b.x+b.width/2)*devicePixelRatio),y:Math.round((screenY*${SCREEN_SCALE}+b.y+b.height/2)*devicePixelRatio)}}i-=n.data.length}return null})()`
+    )
+  const away = async () => {
+    const t = await truth()
+    desktop('key', 16, 'up')
+    desktop('mouse', t.client.x + 300, t.client.y + 220)
+    await sleep(200)
+    desktop('mouse', t.client.x + 300, t.client.y + 220, 'click')
+    await until(async () => !(await popup()), 5000)
+  }
+  /** Points at a glyph as a hand does (`shift`: with the lookup key), and waits for the pop-up. */
+  const lookUp = async (selector, { shift = true, at = 4 } = {}) => {
+    const g = await until(() => glyph(selector, at), 10000)
+    if (shift) desktop('key', 16, 'down')
+    try {
+      for (const dx of [-14, -8, -3, 0]) {
+        desktop('mouse', g.x + dx, g.y)
+        await sleep(80)
+      }
+      const shown = await until(popup, 6000)
+      const selected = await overlay.eval('String(getSelection())')
+      // Auto align goes on reading the screen under it: the pop-up stays while the word is read.
+      await sleep(3000)
+      assert(await popup(), 'the pop-up stays open over the word')
+      return { glyph: g, selected, ...shown }
+    } finally {
+      if (shift) desktop('key', 16, 'up')
+    }
+  }
+  const cardShows = async (line) =>
+    until(
+      () =>
+        overlay.eval(
+          `(()=>{const c=document.querySelector('.hook-card');return Boolean(c&&!c.hidden&&c.querySelector('.hook-card-text').textContent===${JSON.stringify(line)})})()`
+        ),
+      15000
+    )
+  const sayOnCard = async () => {
+    await focusGame()
+    const line = freshLine()
+    await command('say ' + line)
+    await cardShows(line)
+    // Auto align places a new line within a second or so; it moves little after that.
+    await sleep(2500)
+    return line
+  }
+  const word = '.hook-card-text'
+  try {
+    await mkdir(folder, { recursive: true })
+    await writeFile(file, AGENT_SCRIPT)
+    await set('textHookerCustomScripts', true)
+    await set('overlayLookupKey', 'shift')
+    await set('overlayHoverLookup', false)
+    const apiSettings = {
+      ...before.yomitanSettings,
+      popupType: 'custom-api',
+      customApiUrl: 'http://127.0.0.1:19733',
+      prefetchScreen: false
+    }
+    await set('yomitanSettings', apiSettings)
+    const look = (hookAppearance) => set('overlayStyle', { ...before.overlayStyle, hookAppearance })
+    await look('app')
+    // Another dictionary engine: the overlay's page loads again.
+    await until(
+      async () => (await state().catch(() => null)) && (await overlay.eval('document.readyState')) === 'complete'
+    )
+    await sleep(1500)
+    await pickHook()
+    await check('agent-script-hooks', async () => {
+      const { pid } = await truth()
+      const status = await until(async () => {
+        const s = await hookStatus()
+        if (!s.pids?.includes(pid)) return false
+        assert.notEqual(s.phase, 'failed', s.detail)
+        return s.phase === 'hooked' ? s : false
+      }, 120000)
+      assert.equal(status.engine?.id, 'agent', 'the custom Agent script hooked the game, not another engine')
+      return { engine: status.engine, agent: status.agent }
+    })
+    await check('agent-api-lookup-on-card', async () => {
+      const line = await sayOnCard()
+      const shown = await lookUp(word)
+      assert(line.includes(shown.selected) && shown.selected, 'the word looked up is on the hooked line')
+      await away()
+      return shown
+    })
+    await check('agent-api-lookup-on-next-line', async () => {
+      await sayOnCard()
+      const shown = await lookUp(word, { at: 8 })
+      await away()
+      return shown
+    })
+    await check('agent-api-lookup-on-transparent-card', async () => {
+      await look('transparent')
+      await sayOnCard()
+      const shown = await lookUp(word)
+      await away()
+      await look('app')
+      return shown
+    })
+    await check('agent-api-lookup-on-hover', async () => {
+      await set('overlayHoverLookup', true)
+      await sayOnCard()
+      const shown = await lookUp(word, { shift: false })
+      await set('overlayHoverLookup', false)
+      await away()
+      return shown
+    })
+    await check('agent-api-prefetch-on-card', async () => {
+      const api = (prefetchScreen) => set('yomitanSettings', { ...apiSettings, prefetchScreen })
+      await api(true)
+      try {
+        const line = await sayOnCard()
+        // The pointer is off the card: only Pre-fetch lookups parses the whole line.
+        return await until(async () => {
+          const asked = await (await fetch('http://127.0.0.1:19733/requests')).json()
+          return asked.find((request) => request.url === '/tokenize' && request.text === line)
+        }, 10000)
+      } finally {
+        await api(false)
+      }
+    })
+    await check('api-lookup-outside-hook-mode', async () => {
+      await chooseSource()
+      await scan()
+      await sleep(800)
+      const shown = await lookUp('.ocr-word .ocr-word-current', { at: 0 })
+      await away()
+      return shown
+    })
+  } finally {
+    await evidence('hook-agent').catch(() => {})
+    for (const key of keys) await invoke(overlay, 'settings_set', { key, value: before[key] ?? null }).catch(() => {})
+    await rm(file, { force: true })
+    mock.kill()
+  }
+}
 async function evidence(name) {
   const s = await state()
   await writeFile(path.join(out, name + '-state.json'), JSON.stringify(s, null, 2))
@@ -1287,7 +1501,7 @@ try {
     // The hook scenario needs the hookable game of the chosen bitness, drawing its dialogue as it
     // does at first (one left setting it in cells, `cells game`, has a text hooker see its glyph
     // paths too); any other copy goes.
-    if (g && scenario === 'hook') {
+    if (g && hooks) {
       const t = await truth().catch(() => null)
       if (!t?.hookable || t.bits !== (hookBits === 'x86' ? 32 : 64) || t.cells === 'game') {
         await command('close')
@@ -1296,7 +1510,7 @@ try {
       }
     }
     if (!g) {
-      const [exe, extra] = scenario === 'hook' ? [`Desktop-${hookBits}.exe`, ['', 'hookable']] : ['Desktop.exe', []]
+      const [exe, extra] = hooks ? [`Desktop-${hookBits}.exe`, ['', 'hookable']] : ['Desktop.exe', []]
       spawn(path.join(root, exe), ['game', path.join(root, 'game'), ...extra], {
         detached: true,
         windowsHide: true,
@@ -1332,6 +1546,7 @@ try {
       return true
     })
   if (scenario === 'hook') await hookScenario()
+  else if (scenario === 'hook-agent') await hookAgentScenario()
   else await check('pick-source-in-real-ui', chooseSource)
   if (magpie)
     await check('magpie-followed', async () => {

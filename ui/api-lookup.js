@@ -51,11 +51,17 @@ export function dismissApiLookup() {
 }
 
 const WORD_BOX = '[data-ocr-word-box]'
+const CARD_TEXT = '.hook-card-text'
 /**
  * Text the Yomitan API looks words up in: the overlay's OCR boxes, and the Text Hooker's card
  * (ui/hook-card.js), whose text is one block, the hooked line.
  */
-const LOOKUP_TEXT = `${WORD_BOX}, .hook-card-text`
+const LOOKUP_TEXT = `${WORD_BOX}, ${CARD_TEXT}`
+/** The text of one of those: the whole line on the card, a box's own text without its lookahead. */
+const textOf = (element) =>
+  element.matches(CARD_TEXT)
+    ? element.textContent
+    : (element.renderText ?? element.querySelector('.ocr-word-current')?.textContent ?? '')
 /** How long the overlay's boxes must stay unchanged before their words are warmed. */
 const WARM_SETTLE_MS = 300
 
@@ -189,10 +195,8 @@ export async function installApiLookup({
     block: LOOKUP_TEXT,
     sentenceOf: (node) => {
       const box = node.parentElement?.closest(LOOKUP_TEXT)
-      const card = box?.classList.contains('hook-card-text') ? box.textContent : null
-      const sentence = card ?? box?.renderText ?? box?.querySelector('.ocr-word-current')?.textContent ?? null
       // A word a line broke with a hyphen goes on the card whole.
-      return sentence === null ? null : joinBrokenWords(sentence, language)
+      return box ? joinBrokenWords(textOf(box), language) : null
     },
     tokenize: (text, scanLength) =>
       invoke('yomitan_tokenize', { baseUrl: baseUrl(), body: { text, scan_length: scanLength } }),
@@ -209,14 +213,16 @@ export async function installApiLookup({
   update()
   // New text on the overlay: its words' first entries are fetched while the reader isn't looking
   // anything up (`yomitan_warm`), so pointing at one opens from the cache. Boxes in document
-  // order; the same text twice (automatic OCR redraws) is warmed once.
+  // order, and the Text Hooker's card while it shows a line (not its example, `data-no-scan`); the
+  // same text twice (automatic OCR redraws) is warmed once.
   let warmed = ''
   let warmTimer = null
   const warmBoxes = () => {
     warmTimer = null
     if (!apiMode() || settings?.prefetchScreen !== true) return
-    const texts = [...document.querySelectorAll(WORD_BOX)]
-      .map((box) => (box.renderText ?? box.querySelector('.ocr-word-current')?.textContent ?? '').trim())
+    const texts = [...document.querySelectorAll(LOOKUP_TEXT)]
+      .filter((box) => !box.closest('.hook-card[hidden], [data-no-scan]'))
+      .map((box) => textOf(box).trim())
       .filter(Boolean)
     const key = texts.join('\n')
     if (!key || key === warmed) return
@@ -225,11 +231,15 @@ export async function installApiLookup({
   }
   // (Absent where tests run the overlay without a DOM.)
   if (globalThis.MutationObserver) {
-    const wordsRoot = document.getElementById('words') ?? document.body
-    new MutationObserver(() => {
+    // The card is not among the words, and is made when it is first needed: the page is watched,
+    // and what changes elsewhere on it (the controller, the hints) is passed over.
+    const words = document.getElementById('words')
+    const isText = ({ target }) => !words || words.contains(target) || Boolean(target.closest?.(CARD_TEXT))
+    new MutationObserver((changes) => {
+      if (!changes.some(isText)) return
       clearTimeout(warmTimer)
       warmTimer = setTimeout(warmBoxes, WARM_SETTLE_MS)
-    }).observe(wordsRoot, { childList: true, subtree: true })
+    }).observe(document.body, { childList: true, subtree: true })
   }
 
   await window.__TAURI__.event.listen('settings:changed', ({ payload }) => {

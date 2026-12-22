@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- **Pre-fetch lookups** (Settings → Dictionary → Yomitan API) now works in Hook mode too: the words of a hooked line start loading as soon as the Text Hooker's card shows it, so their pop-ups open faster. Before, only text read with OCR was pre-fetched.
+
 ## [1.5.3] - 2026-12-21
 
 - Linux (Hyprland 0.57 and later, niri, and other desktops with `xx-hotkey-v1`): setting or clearing a shortcut no longer brings up the desktop's "Global Shortcuts" dialog. Any key can now be a shortcut there, Pause, keypad and media keys included, with or without modifiers. If the desktop won't take a key, Settings shows its reason under that shortcut. Thanks to foob2483 for the report and the idea!
