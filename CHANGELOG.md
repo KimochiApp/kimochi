@@ -8,6 +8,10 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- Linux and Steam Deck: the **Steam Controller**'s back buttons (**L4**, **R4**, **L5**, **R5**) and trackpad clicks can now be used for shortcuts, over Bluetooth, USB or its Puck. Before, Kimochi only saw the A, B, X or Y that Steam's layout turned them into. The original Steam Controller's two grips work too, by cable or its wireless receiver
+- Linux: back buttons on the Xbox Elite, DualSense Edge and Switch 2 controllers can be used for shortcuts where your Linux version reports them
+- Steam Deck Gaming Mode: opening the radial menu from an external controller no longer pauses the Steam input that controller depends on
+
 ## [1.5.3] - 2026-12-21
 
 - Linux (Hyprland 0.57 and later, niri, and other desktops with `xx-hotkey-v1`): setting or clearing a shortcut no longer brings up the desktop's "Global Shortcuts" dialog. Any key can now be a shortcut there, Pause, keypad and media keys included, with or without modifiers. If the desktop won't take a key, Settings shows its reason under that shortcut. Thanks to foob2483 for the report and the idea!

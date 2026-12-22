@@ -55,7 +55,7 @@ fn expired(since_heartbeat: Duration, system_menu: bool) -> Option<&'static str>
 
 /// The guard session (`--gamescope-input-watchdog claim <xid>`).
 pub fn run_watchdog(xid: u32) {
-    let mut physical = super::deck_input::Reader::new();
+    let mut physical = super::steam_hid::Reader::new();
     let mut heartbeat = Instant::now();
     let reason = loop {
         physical.poll();

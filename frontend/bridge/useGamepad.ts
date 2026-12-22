@@ -22,7 +22,7 @@ import { activePadLayout, padButtonNames, padLayout, setPadLayout, type PadLayou
  * Delta: the names follow the active controller (ui/pad-layout.js): Xbox-style, as the Steam Deck
  * prints them, with View and Menu so "Back" only ever means the action (as the overlay's hints name
  * them, ui/controller-input.js), unless a PlayStation pad is in use (✕ ○ □ △, L1/R1, Options…).
- * The Deck's own back grips and trackpad clicks follow the standard 17 (deck_input.rs).
+ * Back buttons (L4, R4, L5, R5) and Valve's trackpad clicks follow the standard 17 (steam_hid.rs).
  */
 export const GAMEPAD_BUTTON_NAMES: string[] = padButtonNames('xbox')
 

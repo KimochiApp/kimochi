@@ -111,21 +111,21 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
         #[cfg(not(windows))]
         let mut gilrs = Some(gilrs);
         #[cfg(target_os = "linux")]
-        let mut deck = crate::platform::deck_input::Reader::with_desktop();
+        let mut direct = crate::platform::steam_hid::Reader::with_desktop();
         #[cfg(target_os = "linux")]
         let mut previous_system_menu = false;
-        // Gaming Mode: the Deck's own controller or another one (`DeckOrPad`).
+        // Gaming Mode: which controller is in use, one read directly or another (`InUse`).
         #[cfg(target_os = "linux")]
-        let mut follow = DeckOrPad::default();
-        // Whether the Deck's own controller was read while the controller menu was open: only
-        // then does losing it end the menu. Any other controller (a Steam Machine's, a desktop
-        // pad under Bazzite's Game Mode) never shows up in that reader at all.
+        let mut in_use = InUse::default();
+        // Whether a controller read directly drove the controller menu while it was open: only
+        // then does losing it end the menu. Any other controller (a desktop pad under Bazzite's
+        // Game Mode) never shows up in that reader at all.
         #[cfg(target_os = "linux")]
-        let mut deck_drove_nav = false;
-        // When the Deck's own controller was last read, so a moment without its reports is not
-        // taken for the controller going away (`ends_deck_navigation`).
+        let mut direct_drove_nav = false;
+        // When a controller was last read directly, so a moment without its reports is not
+        // taken for the controller going away (`ends_direct_navigation`).
         #[cfg(target_os = "linux")]
-        let mut deck_seen: Option<Instant> = None;
+        let mut direct_seen: Option<Instant> = None;
         let mut previous: Vec<bool> = vec![false; STANDARD.len()];
         // The stick positions last sent in a `controller-nav` event.
         let mut reported = [(0.0, 0.0); 2];
@@ -218,49 +218,57 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
                 None => Tick::empty(BACKEND),
             };
             let Tick { backend, devices, active, buttons, axes } = tick;
-            // The Deck's own buttons, active or not: the lookup button is read there too.
+            // The buttons of every controller read directly, active or not: the lookup button is
+            // read there too.
             #[allow(unused_mut)]
-            let mut physical: Option<Vec<bool>> = None;
+            let mut physical: Vec<Vec<bool>> = Vec::new();
             #[cfg(target_os = "linux")]
             let (devices, active, buttons, axes) = {
-                let sample = deck.poll();
+                direct.poll();
                 let mut devices = devices;
-                if let Some(sample) = sample {
-                    physical = Some(sample.buttons.clone());
-                    let index = devices.len();
-                    // The standard 17, then the back grips and trackpad clicks (deck_input.rs).
-                    devices.push(json!({"index": index, "id": "Steam Deck physical controller",
-                        "connected": true, "mapping": "standard", "buttons": sample.buttons.len(),
-                        "axes": 4, "timestamp": 0, "source": "steam-deck-hidraw"}));
-                    if !crate::platform::gamescope::active() {
-                        // Desktop Mode: Steam's layout already turns the standard buttons into
-                        // keys and the mouse for a desktop window, or into its virtual pad (read
-                        // above) for a game, so reading them here too would act on presses twice.
-                        // Only what the pad lacks is added after them: the back grips and the
-                        // trackpad clicks, which Steam's layouts leave unbound.
-                        let buttons = with_deck_extras(buttons, &sample.buttons);
-                        (devices, active, buttons, axes)
-                    } else if preferred == Some(index)
-                        || (preferred.is_none()
-                            && !follow.external(&sample.buttons, &sample.axes, &buttons, Instant::now()))
-                    {
-                        (devices, Some(index), sample.buttons, sample.axes)
-                    } else {
-                        (devices, active, buttons, axes)
-                    }
+                let mut pads = direct.pads();
+                let first = devices.len();
+                for pad in &pads {
+                    // The standard 17, then the back buttons and trackpad clicks (steam_hid.rs).
+                    devices.push(json!({"index": devices.len(), "id": pad.name, "connected": true,
+                        "mapping": "standard", "buttons": pad.sample.buttons.len(),
+                        "axes": 4, "timestamp": 0, "source": pad.source}));
+                    physical.push(pad.sample.buttons.clone());
+                }
+                let gaming = crate::platform::gamescope::active();
+                let chosen = if !gaming {
+                    None
+                } else if let Some(index) = preferred.filter(|index| *index < devices.len()) {
+                    index.checked_sub(first)
+                } else {
+                    let states: Vec<_> = pads
+                        .iter()
+                        .map(|pad| (pad.key.as_str(), pad.sample.buttons.as_slice(), pad.sample.axes.as_slice()))
+                        .collect();
+                    in_use.pick(&states, &buttons, Instant::now())
+                };
+                DIRECT_LIVE.store(chosen.is_some(), Ordering::SeqCst);
+                if let Some(chosen) = chosen {
+                    let sample = pads.swap_remove(chosen).sample;
+                    (devices, Some(first + chosen), sample.buttons, sample.axes)
+                } else if !gaming && !physical.is_empty() {
+                    // Desktop Mode: Steam's layout already turns the standard buttons into keys
+                    // and the mouse for a desktop window, or into its virtual pad (read above) for
+                    // a game, so reading them here too would act on presses twice. Only what the
+                    // pad lacks is added: the back buttons and the trackpad clicks.
+                    let buttons = physical.iter().fold(buttons, |buttons, pad| with_extras(buttons, pad));
+                    (devices, active, buttons, axes)
                 } else {
                     (devices, active, buttons, axes)
                 }
             };
             #[cfg(target_os = "linux")]
-            DECK_LIVE.store(deck.connected(), Ordering::SeqCst);
-            #[cfg(target_os = "linux")]
-            if deck.connected() {
-                deck_seen = Some(Instant::now());
+            if direct.connected() {
+                direct_seen = Some(Instant::now());
             }
             #[cfg(target_os = "linux")]
             if crate::platform::gamescope::active() {
-                let system_menu = deck.system_menu();
+                let system_menu = direct.system_menu();
                 if system_menu && !previous_system_menu {
                     crate::platform::gamescope::yield_to_steam(&app);
                     set_navigation(&app, false, false);
@@ -269,8 +277,7 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
             }
             BUTTONS_HELD.store(buttons.contains(&true), Ordering::SeqCst);
             let lookup: Option<usize> = service.settings.get_or("gamepadSettings.lookupButton", None);
-            LOOKUP_HELD
-                .store(!navigating() && lookup_button_held(lookup, &buttons, physical.as_deref()), Ordering::SeqCst);
+            LOOKUP_HELD.store(!navigating() && lookup_button_held(lookup, &buttons, &physical), Ordering::SeqCst);
             hand_back_when_released(&app);
             let active_name =
                 active.and_then(|index| devices.get(index)).and_then(|pad| pad["id"].as_str()).map(str::to_owned);
@@ -315,13 +322,13 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
             if navigating() {
                 #[cfg(target_os = "linux")]
                 {
-                    deck_drove_nav |= deck.connected();
-                    let unread = deck_seen.map_or(Duration::ZERO, |seen| seen.elapsed());
+                    direct_drove_nav |= direct_controller_live();
+                    let unread = direct_seen.map_or(Duration::ZERO, |seen| seen.elapsed());
                     let ended = crate::platform::gamescope::active()
-                        .then(|| ends_deck_navigation(deck_drove_nav, unread, deck.system_menu()))
+                        .then(|| ends_direct_navigation(direct_drove_nav, unread, direct.system_menu()))
                         .flatten();
                     if let Some(reason) = ended {
-                        deck_drove_nav = false;
+                        direct_drove_nav = false;
                         crate::platform::steam_input::handoff();
                         set_navigation(&app, false, false);
                         let _ = app.emit("controller-nav-cancel", json!({ "reason": reason }));
@@ -342,7 +349,7 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
             reported = [(0.0, 0.0); 2];
             #[cfg(target_os = "linux")]
             {
-                deck_drove_nav = false;
+                direct_drove_nav = false;
             }
             // Rising edge only: holding a button must not repeat the action. While Settings
             // records a binding the press is still emitted above, so it can be assigned, but
@@ -426,7 +433,7 @@ fn gilrs_device(index: usize, pad: &gilrs::Gamepad, raw: &RawEventLog) -> Value 
         // gilrs normalises to a standard layout, which is what the
         // stored button indices assume.
         "mapping": "standard",
-        "buttons": STANDARD.len(),
+        "buttons": if has_back_buttons(pad_ids(pad)) { BACK_BUTTONS.end } else { STANDARD.len() },
         "axes": 4,
         "timestamp": 0,
     });
@@ -438,6 +445,16 @@ fn gilrs_device(index: usize, pad: &gilrs::Gamepad, raw: &RawEventLog) -> Value 
 
 fn read_gilrs_state(tick: &mut Tick, pad: &gilrs::Gamepad) {
     tick.buttons = STANDARD.iter().map(|button| pad.is_pressed(*button)).collect();
+    let ids = pad_ids(pad);
+    if has_back_buttons(ids) {
+        tick.buttons.resize(BACK_BUTTONS.end, false);
+    }
+    for (code, _) in pad.state().buttons().filter(|(_, data)| data.is_pressed()) {
+        if let Some(index) = back_button(ids, code.into_u32()) {
+            tick.buttons.resize(BACK_BUTTONS.end, false);
+            tick.buttons[index] = true;
+        }
+    }
     tick.axes = vec![
         f64::from(pad.value(gilrs::Axis::LeftStickX)),
         f64::from(pad.value(gilrs::Axis::LeftStickY)),
@@ -493,8 +510,8 @@ fn raw_activity(
         .filter(|(_, data)| data.is_pressed())
         .map(|(code, _)| {
             let standard = match pad.axis_or_btn_name(code) {
-                Some(AxisOrBtn::Btn(button)) => STANDARD.iter().position(|b| *b == button),
-                _ => None,
+                Some(AxisOrBtn::Btn(button)) => button_index(pad, button, code),
+                _ => back_button(pad_ids(pad), code.into_u32()),
             };
             json!({ "code": code.to_string(), "standard": standard })
         })
@@ -542,8 +559,10 @@ const RAW_AXIS_EVENTS: u32 = 10;
 struct RawEventLog {
     buttons: u32,
     axes: u32,
-    /// The controller a standard button was last pressed on (`moves_active`).
+    /// The controller a button Kimochi knows (`button_index`) was last pressed on.
     last_pressed: Option<gilrs::GamepadId>,
+    /// When a controller with back buttons was last pressed (`echoes`).
+    back_buttons_used: Option<Instant>,
     /// Records waiting for the tick to pick the controller it reads, so `active` says whether the
     /// one pressed is that one: `(controller, record, always)`, verbose traces when not `always`.
     pending: Vec<(gilrs::GamepadId, Value, bool)>,
@@ -563,12 +582,11 @@ fn pressed_button(event: &gilrs::EventType) -> Option<(Button, gilrs::ev::Code)>
     }
 }
 
-/// Whether a press makes its controller the one read (while no primary is chosen): only a press
-/// of one of the standard buttons. A virtual pad and the real one behind it both see every press,
-/// in either order within a tick; if a press the standard layout cannot name counted, an
-/// unmapped twin could win and nothing would fire.
-fn moves_active(button: Button) -> bool {
-    STANDARD.contains(&button)
+/// Whether a press on this pad is Steam's virtual one repeating a controller with back buttons,
+/// used just now: the controller itself stays the one read, or its back buttons would only ever
+/// be what Steam's layout maps them to.
+fn echoes(ids: (Option<u16>, Option<u16>), back_buttons_used: Option<Instant>, now: Instant) -> bool {
+    is_steam_pad(ids) && back_buttons_used.is_some_and(|at| now.saturating_duration_since(at) < STEAM_ECHO)
 }
 
 /// Where an axis rests, from the first value seen for it: a centred stick near 0, a trigger or
@@ -606,11 +624,19 @@ impl RawEventLog {
     fn note(&mut self, gilrs: &Gilrs, event: &gilrs::Event) {
         use gilrs::EventType;
         if let Some((button, code)) = pressed_button(&event.event) {
-            if moves_active(button) {
+            let pad = gilrs.gamepad(event.id);
+            let ids = pad_ids(&pad);
+            let index = button_index(&pad, button, code);
+            let now = Instant::now();
+            if index.is_some() && has_back_buttons(ids) {
+                self.back_buttons_used = Some(now);
+            }
+            // Not a press the layout cannot name: a virtual pad and the real one behind it both
+            // see every press, and an unmapped twin could win and nothing would fire.
+            if index.is_some() && !echoes(ids, self.back_buttons_used, now) {
                 self.last_pressed = Some(event.id);
             }
-            let pad = gilrs.gamepad(event.id);
-            let unmapped = button == Button::Unknown;
+            let unmapped = index.is_none();
             let first = !self.first_press.contains(&event.id);
             let first_unmapped = unmapped && !self.first_unmapped.contains(&event.id);
             if first || first_unmapped {
@@ -631,7 +657,7 @@ impl RawEventLog {
                         "name": pad.name(),
                         "button": format!("{button:?}"),
                         "code": code.to_string(),
-                        "standardIndex": STANDARD.iter().position(|b| *b == button),
+                        "standardIndex": index,
                         "mapping": format!("{:?}", pad.mapping_source()),
                     }),
                     true,
@@ -784,76 +810,156 @@ const IDLE_TICK: Duration = Duration::from_millis(16);
 /// The shortest gap between ticks: input is picked up within this, at most 250 times a second.
 const MIN_TICK: Duration = Duration::from_millis(4);
 /// The gap between ticks without gilrs (XInput): a wired Xbox controller reports about this often.
-/// Whether the Steam Deck's own controller is being read right now (Linux).
+/// Whether the controller in use is one read directly, right now (Linux).
 #[cfg(target_os = "linux")]
-static DECK_LIVE: AtomicBool = AtomicBool::new(false);
+static DIRECT_LIVE: AtomicBool = AtomicBool::new(false);
 
-/// Whether Kimochi reads the Steam Deck's built-in controller itself, so pausing Steam's
-/// controller reader does not cut off its own input (platform/linux/gamescope.rs).
+/// Whether the controller in use is one Kimochi reads itself (a Steam Deck's or a Steam
+/// Controller), so pausing Steam's controller reader does not cut off its own input
+/// (platform/linux/gamescope.rs).
 #[cfg(target_os = "linux")]
-pub fn deck_controller_live() -> bool {
-    DECK_LIVE.load(Ordering::SeqCst)
+pub fn direct_controller_live() -> bool {
+    DIRECT_LIVE.load(Ordering::SeqCst)
 }
 
 /// How long the Deck's own controller can go unread before open navigation takes it as gone.
 /// Its reports pause for up to about a second when the game is brought forward from Kimochi's
 /// main window (Steam resuming and taking the controller back), which is exactly when the crop
 /// editor takes it: a shorter wait closed the editor before it was drawn.
-const DECK_GONE: Duration = Duration::from_secs(3);
+const DIRECT_GONE: Duration = Duration::from_secs(3);
 
 /// Why open controller navigation in Gaming Mode ends now, if it does: Steam's system button is
-/// held, or the Deck's own controller drove it and has not been read for `DECK_GONE`. A machine
-/// without one (Bazzite on a desktop, a Steam Machine) reads its controller elsewhere and must
+/// held, or a controller read directly drove it and none has been read for `DIRECT_GONE`. A machine
+/// without one (Bazzite on a desktop) reads its controller elsewhere and must
 /// keep the menu open.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn ends_deck_navigation(deck_drove: bool, deck_unread: Duration, system_menu: bool) -> Option<&'static str> {
+fn ends_direct_navigation(drove: bool, unread: Duration, system_menu: bool) -> Option<&'static str> {
     if system_menu {
         Some("Steam system button held")
-    } else if deck_drove && deck_unread >= DECK_GONE {
-        Some("Steam Deck controller stopped reporting")
+    } else if drove && unread >= DIRECT_GONE {
+        Some("controller stopped reporting")
     } else {
         None
     }
 }
 
-/// How soon after the Deck's own controller was last used a press on a pad gilrs reads is still
-/// taken for Steam's virtual pad echoing that use, not another controller being picked up.
-const DECK_ECHO: Duration = Duration::from_millis(250);
+/// How soon after a controller was last used a press on Steam's virtual pad, or on any pad gilrs
+/// reads, is still taken for Steam echoing that use, not another controller being picked up.
+const STEAM_ECHO: Duration = Duration::from_millis(250);
 
-/// Pushed this far, a Deck stick counts as the Deck being used (`DeckOrPad`).
-const DECK_STICK_USED: f64 = 0.5;
+/// Pushed this far, a stick counts as its controller being used (`InUse`).
+const STICK_USED: f64 = 0.5;
 
-/// Gaming Mode on a Steam Deck: whether the poll reads the Deck's own controller or the pad gilrs
-/// reads, an external controller (Bluetooth or USB, docked or not) through Steam's virtual pad or
-/// its own device. The Deck is read while it is used; a press on the other pad while the Deck is
-/// untouched hands the reading to that pad until the Deck is used again (#458). Without this the
-/// Deck, reporting all the time, was always the one read, so nothing pressed on another
-/// controller could be bound or fire a shortcut.
+/// Gaming Mode: which controller the poll reads. The ones read directly (`steam_hid.rs`: a Steam
+/// Deck's own, a Steam Controller) are followed as they are used; a press on the pad gilrs reads,
+/// any other controller through Steam's virtual pad or its own device, while they are untouched
+/// hands the reading to that pad until one of them is used again (#458). Without this the Deck,
+/// reporting all the time, was always the one read, so nothing pressed on another controller
+/// could be bound or fire a shortcut.
 ///
-/// Steam's virtual pad also mirrors the Deck's own presses, through whatever the game's layout
-/// maps them to, so a press on the pad within `DECK_ECHO` of the Deck being used stays the Deck's.
+/// Steam's virtual pad also mirrors the presses of the ones read directly, through whatever the
+/// game's layout maps them to, so a press on the pad within `STEAM_ECHO` of their use is theirs.
 #[derive(Default)]
-struct DeckOrPad {
+struct InUse {
+    /// The pad gilrs reads, rather than `current`.
     external: bool,
-    deck_used: Option<Instant>,
+    /// The one read directly that was used last.
+    current: Option<String>,
+    /// The ones in use at the last tick.
+    used: Vec<String>,
+    used_at: Option<Instant>,
     pad_previous: Vec<bool>,
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-impl DeckOrPad {
-    /// Whether this tick reads the other pad (`pad_buttons`) instead of the Deck.
-    fn external(&mut self, deck_buttons: &[bool], deck_axes: &[f64], pad_buttons: &[bool], now: Instant) -> bool {
-        let deck_used = deck_buttons.contains(&true) || deck_axes.iter().any(|value| value.abs() >= DECK_STICK_USED);
+impl InUse {
+    /// Which of `direct` (key, buttons, axes) this tick reads, or None for the other pad
+    /// (`pad_buttons`). The first one until something is pressed.
+    fn pick(&mut self, direct: &[(&str, &[bool], &[f64])], pad_buttons: &[bool], now: Instant) -> Option<usize> {
+        let used: Vec<&str> = direct
+            .iter()
+            .filter(|(_, buttons, axes)| buttons.contains(&true) || axes.iter().any(|v| v.abs() >= STICK_USED))
+            .map(|(key, ..)| *key)
+            .collect();
+        // One just picked up, else the one already read, else any in use.
+        let chosen = used
+            .iter()
+            .find(|key| !self.used.iter().any(|before| before == *key))
+            .or_else(|| used.iter().find(|key| self.current.as_deref() == Some(**key)))
+            .or(used.first());
         let pad_pressed = rising_edges(pad_buttons, &self.pad_previous).contains(&true);
         self.pad_previous = pad_buttons.to_vec();
-        if deck_used {
-            self.deck_used = Some(now);
+        if let Some(key) = chosen {
+            self.current = Some((*key).to_owned());
+            self.used_at = Some(now);
             self.external = false;
-        } else if pad_pressed && self.deck_used.is_none_or(|at| now.saturating_duration_since(at) >= DECK_ECHO) {
+        } else if pad_pressed && self.used_at.is_none_or(|at| now.saturating_duration_since(at) >= STEAM_ECHO) {
             self.external = true;
         }
-        self.external
+        self.used = used.into_iter().map(str::to_owned).collect();
+        if self.external || direct.is_empty() {
+            return None;
+        }
+        Some(direct.iter().position(|(key, ..)| self.current.as_deref() == Some(*key)).unwrap_or(0))
     }
+}
+
+/// Where a controller's back buttons go: L4, R4, L5, R5 after the standard 17, as the Steam
+/// Deck's do (`steam_hid.rs`, ui/pad-layout.js).
+const BACK_BUTTONS: std::ops::Range<usize> = 17..21;
+const VALVE: u16 = 0x28de;
+const MICROSOFT: u16 = 0x045e;
+const SONY: u16 = 0x054c;
+const NINTENDO: u16 = 0x057e;
+
+/// The pad Steam Input shows games in place of the real controller.
+fn is_steam_pad(ids: (Option<u16>, Option<u16>)) -> bool {
+    ids == (Some(VALVE), Some(0x11ff))
+}
+
+/// Whether this model has back buttons: Xbox Elite, DualSense Edge, Switch 2, and Valve's own as
+/// Linux's driver reads them while Steam is not running.
+fn has_back_buttons(ids: (Option<u16>, Option<u16>)) -> bool {
+    cfg!(target_os = "linux")
+        && matches!(
+            ids,
+            (Some(MICROSOFT), Some(0x02e3 | 0x0b00 | 0x0b05 | 0x0b22))
+                | (Some(SONY), Some(0x0df2))
+                | (Some(NINTENDO), Some(0x2066..=0x2069))
+                | (Some(VALVE), Some(0x1102 | 0x1142 | 0x1205 | 0x1302..=0x1305))
+        )
+}
+
+/// The index of a back button by the code Linux gives it. Drivers since 6.17 use the grip codes;
+/// before that xpad (Xbox Elite), and hid-playstation still (DualSense Edge), use their own
+/// choice of the "trigger happy" ones, which other pads use for anything.
+fn back_button(ids: (Option<u16>, Option<u16>), code: u32) -> Option<usize> {
+    if !cfg!(target_os = "linux") || code >> 16 != 1 {
+        return None;
+    }
+    match (ids, code & 0xffff) {
+        (_, 0x224) => Some(17),
+        (_, 0x225) => Some(18),
+        (_, 0x226) => Some(19),
+        (_, 0x227) => Some(20),
+        // Upper right, lower right, upper left, lower left.
+        ((Some(MICROSOFT), _), 0x2c4) => Some(18),
+        ((Some(MICROSOFT), _), 0x2c5) => Some(20),
+        ((Some(MICROSOFT), _), 0x2c6) => Some(17),
+        ((Some(MICROSOFT), _), 0x2c7) => Some(19),
+        ((Some(SONY), Some(0x0df2)), 0x2c2) => Some(17),
+        ((Some(SONY), Some(0x0df2)), 0x2c3) => Some(18),
+        _ => None,
+    }
+}
+
+fn pad_ids(pad: &gilrs::Gamepad) -> (Option<u16>, Option<u16>) {
+    (pad.vendor_id(), pad.product_id())
+}
+
+/// The index a press binds as: a standard button, else a back button.
+fn button_index(pad: &gilrs::Gamepad, button: Button, code: gilrs::ev::Code) -> Option<usize> {
+    STANDARD.iter().position(|b| *b == button).or_else(|| back_button(pad_ids(pad), code.into_u32()))
 }
 
 /// One opening of the controller menu, for the diagnostics log: a report of a menu that
@@ -926,21 +1032,23 @@ pub fn lookup_held() -> bool {
     LOOKUP_HELD.load(Ordering::Relaxed)
 }
 
-/// The active controller's standard buttons, then the Deck's own buttons after them (the back
-/// grips and trackpad clicks, `deck_input.rs`), so they can be bound in Desktop Mode too.
+/// The active controller's buttons with what only a controller read directly has (the back
+/// buttons and trackpad clicks, `steam_hid.rs`), so they can be bound in Desktop Mode too.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn with_deck_extras(mut buttons: Vec<bool>, deck: &[bool]) -> Vec<bool> {
-    buttons.resize(STANDARD.len(), false);
-    buttons.extend(deck.iter().skip(STANDARD.len()));
+fn with_extras(mut buttons: Vec<bool>, direct: &[bool]) -> Vec<bool> {
+    buttons.resize(buttons.len().max(direct.len()), false);
+    for (index, down) in direct.iter().enumerate().skip(STANDARD.len()) {
+        buttons[index] |= *down;
+    }
     buttons
 }
 
-/// The lookup button is down on the active controller or, on a Steam Deck, on the Deck's own
-/// controller (the back grips are only there).
-fn lookup_button_held(button: Option<usize>, active: &[bool], physical: Option<&[bool]>) -> bool {
+/// The lookup button is down on the active controller or on any read directly: a Steam Deck's
+/// and a Steam Controller's back buttons may be only there.
+fn lookup_button_held(button: Option<usize>, active: &[bool], direct: &[Vec<bool>]) -> bool {
     let Some(button) = button else { return false };
     let down = |states: &[bool]| states.get(button).copied().unwrap_or(false);
-    down(active) || physical.is_some_and(down)
+    down(active) || direct.iter().any(|states| down(states))
 }
 #[cfg(target_os = "windows")]
 pub fn buttons_held() -> bool {
@@ -1413,9 +1521,9 @@ mod tests {
     /// so the menu must stay open; on a Deck, losing its controller or Steam's button ends it.
     #[test]
     fn only_the_decks_own_controller_going_away_ends_gaming_mode_navigation() {
-        use super::{ends_deck_navigation as ends, DECK_GONE};
+        use super::{ends_direct_navigation as ends, DIRECT_GONE};
         use std::time::Duration;
-        let gone = DECK_GONE + Duration::from_millis(1);
+        let gone = DIRECT_GONE + Duration::from_millis(1);
         assert_eq!(ends(false, gone, false), None, "no Deck controller ever: keep the menu open");
         assert_eq!(ends(true, Duration::ZERO, false), None, "Deck controller still there");
         assert!(ends(true, gone, false).is_some(), "Deck controller drove the menu and went away");
@@ -1427,7 +1535,7 @@ mod tests {
     /// moment (Steam Deck, 1.0.0): the crop editor taking the controller then must stay open.
     #[test]
     fn a_pause_in_the_deck_controllers_reports_keeps_navigation_open() {
-        use super::ends_deck_navigation as ends;
+        use super::ends_direct_navigation as ends;
         use std::time::Duration;
         assert_eq!(ends(true, Duration::from_millis(300), false), None);
         assert_eq!(ends(true, Duration::from_millis(1200), false), None);
@@ -1438,37 +1546,94 @@ mod tests {
     /// used again; Steam's virtual pad echoing a Deck press never moves the reading.
     #[test]
     fn gaming_mode_reads_another_controller_pressed_while_the_deck_is_untouched() {
-        use super::{DeckOrPad, DECK_ECHO};
+        use super::{InUse, STEAM_ECHO};
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
-        let idle_deck = vec![false; 23];
+        let idle = vec![false; 23];
         let rest = [0.0; 4];
-        let mut follow = DeckOrPad::default();
-        assert!(!follow.external(&idle_deck, &rest, &states(&[]), at(0)), "nothing pressed: the Deck");
-        assert!(follow.external(&idle_deck, &rest, &states(&[0]), at(10)), "A on the other pad");
-        assert!(follow.external(&idle_deck, &rest, &states(&[0]), at(20)), "held");
-        assert!(follow.external(&idle_deck, &rest, &states(&[]), at(30)), "released: still that pad");
-        let mut deck_a = idle_deck.clone();
+        let mut in_use = InUse::default();
+        let mut external =
+            |deck: &[bool], axes: &[f64], pad: &[bool], now| in_use.pick(&[("deck", deck, axes)], pad, now).is_none();
+        assert!(!external(&idle, &rest, &states(&[]), at(0)), "nothing pressed: the Deck");
+        assert!(external(&idle, &rest, &states(&[0]), at(10)), "A on the other pad");
+        assert!(external(&idle, &rest, &states(&[0]), at(20)), "held");
+        assert!(external(&idle, &rest, &states(&[]), at(30)), "released: still that pad");
+        let mut deck_a = idle.clone();
         deck_a[0] = true;
-        assert!(!follow.external(&deck_a, &rest, &states(&[]), at(40)), "the Deck pressed again");
+        assert!(!external(&deck_a, &rest, &states(&[]), at(40)), "the Deck pressed again");
         // Steam's virtual pad repeating the Deck's press a moment after it was let go.
-        assert!(!follow.external(&idle_deck, &rest, &states(&[0]), at(60)));
-        assert!(!follow.external(&idle_deck, &rest, &states(&[]), at(80)));
-        let later = 40 + DECK_ECHO.as_millis() as u64;
-        assert!(follow.external(&idle_deck, &rest, &states(&[13]), at(later)), "the other pad after the echo");
+        assert!(!external(&idle, &rest, &states(&[0]), at(60)));
+        assert!(!external(&idle, &rest, &states(&[]), at(80)));
+        let later = 40 + STEAM_ECHO.as_millis() as u64;
+        assert!(external(&idle, &rest, &states(&[13]), at(later)), "the other pad after the echo");
         let pushed = [0.0, 0.0, 0.8, 0.0];
-        assert!(!follow.external(&idle_deck, &pushed, &states(&[]), at(later + 10)), "a Deck stick pushed");
+        assert!(!external(&idle, &pushed, &states(&[]), at(later + 10)), "a Deck stick pushed");
     }
 
     #[test]
     fn a_back_grip_or_trackpad_click_keeps_the_deck_read() {
-        use super::DeckOrPad;
-        let now = Instant::now();
-        let mut follow = DeckOrPad::default();
+        use super::InUse;
         let mut r4 = vec![false; 23];
         r4[18] = true;
         // A layout mapping R4 to A on Steam's virtual pad: the pad's A comes with the grip held.
-        assert!(!follow.external(&r4, &[0.0; 4], &states(&[0]), now));
+        assert_eq!(InUse::default().pick(&[("deck", &r4, &[0.0; 4])], &states(&[0]), Instant::now()), Some(0));
+    }
+
+    /// A Steam Controller beside the Deck: whichever is used is read, by its own report, and what
+    /// Steam's virtual pad makes of its back buttons is never taken for another controller.
+    #[test]
+    fn a_steam_controller_and_the_deck_are_each_read_when_used() {
+        use super::InUse;
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let (idle, rest) = (vec![false; 23], [0.0; 4]);
+        let pressed = |index: usize| {
+            let mut buttons = vec![false; 23];
+            buttons[index] = true;
+            buttons
+        };
+        let mut in_use = InUse::default();
+        let mut pick = |deck: &[bool], controller: &[bool], pad: &[bool], now| {
+            in_use.pick(&[("hidraw2", deck, &rest), ("hidraw5", controller, &rest)], pad, now)
+        };
+        assert_eq!(pick(&idle, &idle, &states(&[]), at(0)), Some(0));
+        assert_eq!(pick(&idle, &pressed(20), &states(&[]), at(10)), Some(1), "R5 on the Steam Controller");
+        assert_eq!(pick(&idle, &pressed(20), &states(&[0]), at(20)), Some(1), "Steam's A for it");
+        assert_eq!(pick(&idle, &idle, &states(&[]), at(30)), Some(1), "released: still that one");
+        assert_eq!(pick(&pressed(0), &idle, &states(&[]), at(40)), Some(0), "A on the Deck");
+        assert_eq!(pick(&pressed(0), &pressed(1), &states(&[]), at(50)), Some(1), "picked up while the Deck is held");
+        assert_eq!(pick(&pressed(0), &pressed(1), &states(&[]), at(60)), Some(1));
+        // The Steam Controller switched off: the Deck again.
+        assert_eq!(in_use.pick(&[("hidraw2", &idle, &rest)], &states(&[]), at(70)), Some(0));
+        assert_eq!(in_use.pick(&[], &states(&[]), at(80)), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_back_button_codes_are_named_by_side_and_height() {
+        use super::back_button;
+        let key = |code: u32| (1 << 16) | code;
+        let elite = (Some(0x045e), Some(0x0b00));
+        let edge = (Some(0x054c), Some(0x0df2));
+        let other = (Some(0x2dc8), Some(0x3106));
+        let read = |ids, codes: &[u32]| codes.iter().map(|code| back_button(ids, key(*code))).collect::<Vec<_>>();
+        assert_eq!(read(other, &[0x224, 0x225, 0x226, 0x227]), [Some(17), Some(18), Some(19), Some(20)]);
+        assert_eq!(read(elite, &[0x2c4, 0x2c5, 0x2c6, 0x2c7]), [Some(18), Some(20), Some(17), Some(19)]);
+        assert_eq!(read(edge, &[0x2c0, 0x2c1, 0x2c2, 0x2c3]), [None, None, Some(17), Some(18)]);
+        // Unknown pads use those codes for anything, and an axis (type 3) is never a button.
+        assert_eq!(read(other, &[0x2c4, 0x130]), [None, None]);
+        assert_eq!(back_button(other, (3 << 16) | 0x224), None);
+    }
+
+    #[test]
+    fn steams_pad_repeating_a_controller_with_back_buttons_is_not_followed() {
+        use super::{echoes, STEAM_ECHO};
+        let steam = (Some(0x28de), Some(0x11ff));
+        let now = Instant::now();
+        assert!(echoes(steam, Some(now), now));
+        assert!(!echoes(steam, Some(now), now + STEAM_ECHO));
+        assert!(!echoes(steam, None, now));
+        assert!(!echoes((Some(0x045e), Some(0x0b00)), Some(now), now), "a real controller always counts");
     }
 
     #[test]
@@ -1524,11 +1689,11 @@ mod tests {
     #[test]
     fn the_lookup_button_is_read_from_either_controller() {
         let grip = vec![false; 23].into_iter().enumerate().map(|(i, _)| i == 17).collect::<Vec<_>>();
-        assert!(lookup_button_held(Some(17), &states(&[]), Some(&grip)));
-        assert!(!lookup_button_held(Some(17), &states(&[]), None));
-        assert!(lookup_button_held(Some(5), &states(&[5]), None));
-        assert!(!lookup_button_held(None, &states(&[5]), Some(&grip)));
-        assert!(!lookup_button_held(Some(40), &states(&[5]), Some(&grip)));
+        assert!(lookup_button_held(Some(17), &states(&[]), std::slice::from_ref(&grip)));
+        assert!(!lookup_button_held(Some(17), &states(&[]), &[]));
+        assert!(lookup_button_held(Some(5), &states(&[5]), &[]));
+        assert!(!lookup_button_held(None, &states(&[5]), std::slice::from_ref(&grip)));
+        assert!(!lookup_button_held(Some(40), &states(&[5]), std::slice::from_ref(&grip)));
     }
 
     #[test]
@@ -1536,11 +1701,11 @@ mod tests {
         let mut deck = vec![false; 23];
         deck[0] = true; // A: Steam's layout reports it (or types a key); not read twice.
         deck[18] = true; // R4
-        let buttons = with_deck_extras(states(&[2]), &deck);
+        let buttons = with_extras(states(&[2]), &deck);
         assert_eq!(buttons.len(), 23);
         assert!(!buttons[0] && buttons[2] && buttons[18]);
         // No pad connected: the standard part is empty, the grips still read.
-        let buttons = with_deck_extras(Vec::new(), &deck);
+        let buttons = with_extras(Vec::new(), &deck);
         assert_eq!(buttons.iter().position(|b| *b), Some(18));
     }
 
@@ -1562,14 +1727,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_standard_button_press_makes_its_controller_the_one_read() {
-        assert!(moves_active(Button::South));
-        assert!(moves_active(Button::DPadUp));
-        assert!(moves_active(Button::Mode));
-        // An unmapped twin of the real pad must not take over.
-        assert!(!moves_active(Button::Unknown));
-        assert!(!moves_active(Button::C));
-        // Nor does anything that is not a press.
+    fn only_a_press_makes_its_controller_the_one_read() {
         use gilrs::EventType;
         assert!(pressed_button(&EventType::Connected).is_none());
         assert!(pressed_button(&EventType::Disconnected).is_none());
