@@ -78,7 +78,7 @@ export function closeAll() {
 }
 export async function page(match) {
   const all = await targets()
-  const t = all.find((t) => t.type === 'page' && (t.url.includes(match) || t.title.includes(match)))
+  const t = all.find((t) => t.type === 'page' && (t.id === match || t.url.includes(match) || t.title.includes(match)))
   if (!t) throw Error(`No target ${match}: ${all.map((t) => t.url)}`)
   const c = await connect(t.webSocketDebuggerUrl)
   connections.add(c)

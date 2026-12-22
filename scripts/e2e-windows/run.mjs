@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { readFile, writeFile, mkdir, open, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { root, page, invoke, click, desktop, sleep, closeAll, verifyIsolation } from './app.mjs'
+import { root, page, invoke, click, desktop, sleep, closeAll, targets, verifyIsolation } from './app.mjs'
 import { alignmentMetrics } from '../overlay-alignment-metrics.mjs'
 import { acquireDesktop } from './desktop-lock.mjs'
 const [scenario = 'scan', source = 'window', renderer = 'gdi', mode = 'windowed'] = process.argv.slice(2)
@@ -1276,17 +1276,29 @@ async function hookAgentScenario() {
     await invoke(overlay, 'settings_set', { key, value })
     await sleep(400)
   }
+  /** What Settings does after saving another dictionary engine: the overlay's page loads again with it. */
+  const applyEngine = async () => {
+    await overlay.eval(`void window.__TAURI__.core.invoke('dictionary_engine_apply', {}).catch(() => {})`)
+    await sleep(1500)
+  }
   /** The API pop-up's window while it is up: its place, and the text it shows. */
   const popup = async () => {
     const w = JSON.parse(desktop('windows')).find((w) => w.pid === app && w.visible && w.title === 'Dictionary')
     if (!w) return null
-    const p = await page('reader-popup.html')
-    try {
-      const text = await p.eval('document.body.innerText')
-      return text.trim() ? { title: w.title, rect: w.rect, text: text.slice(0, 200) } : null
-    } finally {
-      p.close()
+    // Each level of nested pop-ups is a page at the same address, a spare one idling on "Looking up".
+    for (const target of await targets()) {
+      if (!target.url.includes('reader-popup.html')) continue
+      const p = await page(target.id)
+      try {
+        const [label, text] = await p.eval(
+          '[window.__TAURI_INTERNALS__.metadata.currentWindow.label, document.body.innerText]'
+        )
+        if (label === 'reader-popup') return text.trim() ? { rect: w.rect, text: text.slice(0, 200) } : null
+      } finally {
+        p.close()
+      }
     }
+    return null
   }
   /** The middle of the first glyph of `selector`'s text from character `at`, in physical pixels. */
   const glyph = (selector, at) =>
@@ -1304,34 +1316,55 @@ async function hookAgentScenario() {
   /** Points at a glyph as a hand does (`shift`: with the lookup key), and waits for the pop-up. */
   const lookUp = async (selector, { shift = true, at = 4 } = {}) => {
     const g = await until(() => glyph(selector, at), 10000)
+    await overlay.eval(
+      `(()=>{if(!window.__e2eMoves)addEventListener('pointermove',e=>window.__e2eMoves.push({x:e.clientX,y:e.clientY,shift:e.shiftKey,real:e.isTrusted}),true);window.__e2eMoves=[]})()`
+    )
     if (shift) desktop('key', 16, 'down')
     try {
       for (const dx of [-14, -8, -3, 0]) {
         desktop('mouse', g.x + dx, g.y)
         await sleep(80)
       }
-      const shown = await until(popup, 6000)
+      const shown = await until(popup, 6000).catch(async () => {
+        // Whether the pointer, the text under it or the API is what was missing.
+        const seen = await overlay.eval(
+          `(()=>{const m=window.__e2eMoves??[];const l=m.at(-1);const c=l&&document.caretRangeFromPoint(l.x,l.y);return {moves:m.length,keyed:m.filter(e=>e.shift).length,last:l,under:l&&document.elementsFromPoint(l.x,l.y).slice(0,4).map(e=>e.className||e.id||e.tagName),caret:c&&{text:c.startContainer.data,offset:c.startOffset,in:c.startContainer.parentElement?.closest('.hook-card-text,[data-ocr-word-box]')?.className}}})()`
+        )
+        const asked = await (await fetch('http://127.0.0.1:19733/requests')).json().catch(String)
+        throw Error(`no pop-up over ${JSON.stringify(g)}: ${JSON.stringify({ seen, asked: asked.slice(-4) })}`)
+      })
       const selected = await overlay.eval('String(getSelection())')
       // Auto align goes on reading the screen under it: the pop-up stays while the word is read.
       await sleep(3000)
-      assert(await popup(), 'the pop-up stays open over the word')
-      return { glyph: g, selected, ...shown }
+      const read = await popup()
+      assert(read, 'the pop-up stays open over the word')
+      assert(!read.text.startsWith('Looking up'), 'the definition loaded: ' + read.text)
+      return { glyph: g, selected, ...shown, text: read.text }
     } finally {
       if (shift) desktop('key', 16, 'up')
     }
   }
-  const cardShows = async (line) =>
-    until(
-      () =>
-        overlay.eval(
-          `(()=>{const c=document.querySelector('.hook-card');return Boolean(c&&!c.hidden&&c.querySelector('.hook-card-text').textContent===${JSON.stringify(line)})})()`
-        ),
-      15000
-    )
+  const cardShows = async (line) => {
+    const now = () =>
+      overlay.eval(
+        `(()=>{const c=document.querySelector('.hook-card');return c&&{hidden:c.hidden,text:c.querySelector('.hook-card-text').textContent}})()`
+      )
+    await until(async () => {
+      const c = await now()
+      return c && !c.hidden && c.text === line
+    }, 15000).catch(async () => {
+      throw Error(`the card shows ${JSON.stringify(await now())}, not ${JSON.stringify(line)}`)
+    })
+  }
   const sayOnCard = async () => {
     await focusGame()
-    await say()
-    const line = (await truth()).dialogue
+    const first = freshLine()
+    await command('say ' + first)
+    // The game draws a second row of its own under it.
+    const line = await until(async () => {
+      const { dialogue } = await truth()
+      return dialogue?.startsWith(first) && dialogue
+    }, 5000)
     await cardShows(line)
     // Auto align places a new line within a second or so; it moves little after that.
     await sleep(2500)
@@ -1353,11 +1386,13 @@ async function hookAgentScenario() {
     await set('yomitanSettings', apiSettings)
     const look = (hookAppearance) => set('overlayStyle', { ...before.overlayStyle, hookAppearance })
     await look('app')
-    // Another dictionary engine: the overlay's page loads again.
-    await until(
-      async () => (await state().catch(() => null)) && (await overlay.eval('document.readyState')) === 'complete'
-    )
-    await sleep(1500)
+    const switched = Date.now()
+    await applyEngine()
+    await until(async () => {
+      const logs = (await state().catch(() => null))?.logs ?? []
+      return logs.some((l) => l.check === 'dictionary-api-ready' && l.at >= switched)
+    }, 20000)
+    await sleep(1000)
     await pickHook()
     await check('agent-script-hooks', async () => {
       const { pid } = await truth()
@@ -1424,6 +1459,7 @@ async function hookAgentScenario() {
   } finally {
     await evidence('hook-agent').catch(() => {})
     for (const key of keys) await invoke(overlay, 'settings_set', { key, value: before[key] ?? null }).catch(() => {})
+    await applyEngine().catch(() => {})
     await rm(file, { force: true })
     mock.kill()
   }

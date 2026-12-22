@@ -73,6 +73,7 @@ node scripts/e2e-windows/run.mjs keys window gdi windowed
 node scripts/e2e-windows/run.mjs alt window gdi windowed
 node scripts/e2e-windows/run.mjs selfocr display gdi windowed
 node scripts/e2e-windows/run.mjs hook window gdi windowed
+node scripts/e2e-windows/run.mjs hook-agent window gdi windowed
 node scripts/e2e-windows/run.mjs cursor window gdi windowed
 node scripts/e2e-windows/quit.mjs 22
 ```
@@ -150,6 +151,7 @@ afterwards, like the game is left open; Alt+Shift+A (or Q) with the game in fron
 | `alt` | A lone Alt on the main window starts no menu loop (`GetGUIThreadInfo`) and WebView2 still answers | #36 |
 | `selfocr` | A display scan draws no overlay text over Kimochi's own main window | #35 |
 | `hook` | Text Hooker: the fake game's window is chosen and its **Text hooking** switch turned on, LunaHook attaches, the dialogue thread is chosen by matching the screen over the nameplate, HUD and menu threads, the Log gets exactly the dialogue lines, and choosing another thread by hand takes effect; then the card over the game, typewriter bursts, furigana and an NVL page | #325, #331, #332 |
+| `hook-agent` | A custom Agent script hooks the fake game, and the Yomitan API (a stand-in, `scripts/e2e-kde/mock-yomitan.mjs`) looks words up on the card: with Shift, on the next line, on a Transparent card, on hover; Pre-fetch lookups warms the hooked line; then a lookup outside Hook mode. Puts the profile's settings back | #487 |
 | `quit.mjs N` | N launch/quit cycles; exit code, timing and leftover HWNDs per PID | #30 |
 
 The fake game's VN behaviour is driven over `command.txt`: `skip off|focused|active` (Ctrl held
