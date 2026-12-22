@@ -144,7 +144,7 @@ afterwards, like the game is left open; Alt+Shift+A (or Q) with the game in fron
 | --- | --- | --- |
 | `scan` | Source picked in the real UI, scan by the real shortcut, cell-centre alignment | — |
 | `hover` | Shift-hover opens 10ten's lookup near the word and on screen; entering keeps it; leaving closes it | #38 (pop-up closes on leave) |
-| `scroll` | With any dictionary engine: the wheel, and the scrollbar's arrows, track and thumb, scroll the pop-up without advancing the game, also with Windows sending the wheel to the focused window | #488 |
+| `scroll` | With any dictionary engine: the wheel, and the scrollbar's arrows, track and thumb, scroll the pop-up, also with Windows sending the wheel to the focused window. By default the game stays in front and only its raw input may hear them; with `KIMOCHI_E2E_POPUP_FOCUS=on` (the `popupTakesFocus` setting) nothing reaches it | #488 |
 | `auto`, `windows` | Auto OCR follows text; move/resize then fresh alignment; long minimise waits; restore resumes; closing stops it | #29 |
 | `quickshot` | Open, Esc with a game focused, second press, draw + Enter reads only the game | #32 |
 | `focus` | A hover leaves the game in front; Space after a lookup reaches the game; Ctrl/Space typed into a second window ("Kimochi E2E Chat") don't move a game that reads keys while it believes it is active | #38 (#27) |

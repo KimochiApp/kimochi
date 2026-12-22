@@ -5393,6 +5393,8 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                 }
                 mouse_buttons::set_lookup(&handle, lookup_button);
                 hover_lookup = service.settings.get_or("overlayHoverLookup", false);
+                #[cfg(target_os = "windows")]
+                platform::set_popup_takes_focus(service.settings.get_or("popupTakesFocus", false));
             }
             // Wayland layer-shell pointer feed (KDE Plasma / Hyprland): ask the compositor for
             // cursor positions without a held modifier only while `overlayHoverLookup` is on and

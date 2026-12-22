@@ -6,8 +6,9 @@
 //! The wheel over a dictionary pop-up is taken too: Windows can send it to the focused game instead
 //! of the pop-up ("Scroll inactive windows" off). It is posted to the pop-up's own web view
 //! (`pass_wheel`). No hook keeps the mouse from a game reading raw input or DirectInput, which
-//! Windows gives to the application in front whatever a hook answers: so while the pointer is on a
-//! pop-up, the pop-up's window is the one in front (`update_hover_focus`).
+//! Windows gives to the application in front whatever a hook answers: with `popupTakesFocus` on (off
+//! by default), the pop-up's window is the one in front while the pointer is on it
+//! (`update_hover_focus`).
 //!
 //! The same hook catches a mouse button bound as an action shortcut (`mouse_buttons`):
 //! middle, back and forward only, never left or right, and only while one is bound.
@@ -130,6 +131,8 @@ static HOVER_LEASE: AtomicBool = AtomicBool::new(false);
 /// The lease was taken for the pointer on a pop-up's card, not for the controller: it ends as the
 /// pointer leaves the card, whatever word is beside it.
 static CARD_LEASE: AtomicBool = AtomicBool::new(false);
+/// The `popupTakesFocus` setting. Off, no card takes a lease, and one held ends at the next poll.
+static CARDS_TAKE_FOCUS: AtomicBool = AtomicBool::new(false);
 static FOCUS_PENDING: AtomicBool = AtomicBool::new(false);
 static RETURN_WINDOW: Mutex<Option<(usize, usize)>> = Mutex::new(None);
 static LAST_HOVER: Mutex<Option<Instant>> = Mutex::new(None);
@@ -280,6 +283,11 @@ pub fn update_mouse_guard(app: &tauri::AppHandle, service: &Service) {
     update_hover_focus(app);
 }
 
+/// Follows the `popupTakesFocus` setting (the cursor poll reads it).
+pub fn set_popup_takes_focus(on: bool) {
+    CARDS_TAKE_FOCUS.store(on, Ordering::Relaxed);
+}
+
 /// Who has the foreground now and which of our windows takes it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Lease {
@@ -308,8 +316,8 @@ fn lease_of(card: &Card, foreground: usize, ours: bool, leased: bool) -> Option<
 // polling the controller under a hovered dictionary. Never activate the main
 // window, and never pull focus back after an intentional Alt-Tab elsewhere.
 //
-// Only while controller buttons are held or the pointer is on a dictionary pop-up
-// (`lease_wanted`): a mouse hovering words leaves the game in front (#27). On a pop-up the
+// Only while controller buttons are held or, with `popupTakesFocus` on, the pointer is on a
+// dictionary pop-up (`lease_wanted`): a mouse hovering words leaves the game in front (#27). On a pop-up the
 // reader scrolls and clicks, and a game reading raw input or DirectInput (KiriKiri's wheel)
 // hears both for as long as it is in front: the hook cannot keep them from it (#488). The keys
 // were already kept from the game there (`keyboard_proc`).
@@ -334,7 +342,8 @@ fn update_hover_focus(app: &tauri::AppHandle) {
         }
     }
     let on_screen = unsafe { GetCursorPos(&mut point) }.is_ok();
-    let card = if on_screen { card_at(point) } else { None }.and_then(|card| lease_of(&card, foreground, ours, leased));
+    let cards = on_screen && CARDS_TAKE_FOCUS.load(Ordering::Relaxed);
+    let card = if cards { card_at(point) } else { None }.and_then(|card| lease_of(&card, foreground, ours, leased));
     // A paused game reads nothing, and handing it the foreground back would resume it.
     let card = card.filter(|lease| leased || !crate::game_pause::app::holds_pid(super::window_pid(lease.source())));
     let on_card = card.is_some();

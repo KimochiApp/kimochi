@@ -41,6 +41,8 @@ pub const MACHINE_KEYS: &[&str] = &[
     "statsApi",
     // Keeping the cursor visible: what this computer's games need (game_cursor.rs).
     "showGameCursor",
+    // Pop-ups taking the game's focus: what this computer's games need, and put up with.
+    "popupTakesFocus",
     "nativeWindowBounds",
     "nativeWindowPinned",
     "capture",

@@ -8,7 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
-- Windows: scrolling a dictionary pop-up no longer advances the game behind it. The mouse wheel over a pop-up now always scrolls the pop-up, with every dictionary, and the pop-up's scrollbar and its arrows work too. Thanks to everyone who reported this!
+- Windows: the mouse wheel over a dictionary pop-up now always scrolls the pop-up, with every dictionary, and the pop-up's scrollbar and its arrows work too. If your game still advances when you scroll or click in a pop-up, turn on the new **Stop pop-up scrolling from advancing the game** in Settings → Overlay. It's off by default because the pop-up takes focus while the pointer is on it, and some games pause, mute or minimize when that happens. Thanks to everyone who reported this!
 - Linux and Steam Deck: the **Steam Controller**'s back buttons (**L4**, **R4**, **L5**, **R5**) and trackpad clicks can now be used for shortcuts, over Bluetooth, USB or its Puck. Before, Kimochi only saw the A, B, X or Y that Steam's layout turned them into. The original Steam Controller's two grips work too, by cable or its wireless receiver
 - Linux: back buttons on the Xbox Elite, DualSense Edge and Switch 2 controllers can be used for shortcuts where your Linux version reports them
 - Steam Deck Gaming Mode: opening the radial menu from an external controller no longer pauses the Steam input that controller depends on

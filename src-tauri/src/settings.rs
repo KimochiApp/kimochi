@@ -101,6 +101,11 @@ pub fn defaults() -> Value {
         // Keep the mouse cursor visible in the selected game (game_cursor.rs, Windows): loads a
         // small hook into the game. Opt-in. This computer's choice.
         "showGameCursor": false,
+        // The dictionary pop-up takes the foreground while the pointer is on it (Windows,
+        // platform/windows/mouseguard.rs), so a game reading raw input or DirectInput doesn't
+        // advance on its wheel and clicks. Opt-in: some games pause, mute or minimise when they
+        // lose focus. This computer's choice.
+        "popupTakesFocus": false,
         // Keep Kimochi pinned on top when the watched game goes full screen on Kimochi's display
         // (compact.rs). When off, Kimochi stays behind full-screen apps and never enters auto-mini.
         "pinOverFullscreen": true,

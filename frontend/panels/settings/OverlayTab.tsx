@@ -20,6 +20,7 @@ import { ReadAlongBarSection } from './ReadAlongBarSection'
 import { TextHookerCardSection } from './TextHookerCardSection'
 import { GamePauseRow } from './GamePauseRow'
 import { GameCursorRow } from './GameCursorRow'
+import { PopupFocusRow } from './PopupFocusRow'
 import { DictionaryOpacityRow } from './DictionaryOpacityRow'
 import { RadialMenuSection } from './RadialMenuSection'
 import { HoverLookupRow } from './HoverLookupRow'
@@ -114,6 +115,7 @@ export function OverlayTab(): ReactNode {
         </SettingsRow>
         <GamePauseRow />
         <GameCursorRow />
+        <PopupFocusRow />
         <JapaneseFilterRow />
       </SettingsSection>
 

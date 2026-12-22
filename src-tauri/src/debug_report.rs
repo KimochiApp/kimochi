@@ -59,6 +59,7 @@ const SETTINGS: &[&str] = &[
     // Whether the local stats API runs, where (its key is redacted with every secret).
     "statsApi",
     "showGameCursor",
+    "popupTakesFocus",
     "hasCompletedOnboarding",
     "gamepadSettings",
     "hotkeys",

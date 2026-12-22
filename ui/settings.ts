@@ -405,6 +405,8 @@ export interface Settings {
   pauseGameWhileReading: boolean
   /** Keep the mouse cursor visible in the selected game, which may hide it (native `game_cursor`, Windows). */
   showGameCursor: boolean
+  /** The dictionary pop-up takes focus from the game while the pointer is on it (Windows, native mouse guard). */
+  popupTakesFocus: boolean
   textOverlayGrouping: GroupingSettings
   /** How the overlay's highlights and cards look; see `OverlayStyleSettings`. */
   overlayStyle: OverlayStyleSettings
@@ -545,6 +547,7 @@ export const SETTINGS_DEFAULTS: Settings = {
   overlayHoverLookup: false,
   pauseGameWhileReading: false,
   showGameCursor: false,
+  popupTakesFocus: false,
   textOverlayGrouping: DEFAULT_GROUPING,
   overlayStyle: DEFAULT_OVERLAY_STYLE,
   dictionaryPopupOpacity: 100,

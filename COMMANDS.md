@@ -89,6 +89,10 @@ held; offered on macOS, Windows, Linux X11, and Linux Wayland where a Shift/poin
 — KDE Plasma, GNOME Shell with the extension, Hyprland; locked on where `overlay.lookupOnHover`
 is true, and hidden in Gaming Mode or on Wayland desktops without a pointer feed; a machine key,
 never synced; see `pointer` below),
+`popupTakesFocus` (false; Windows; a machine key, never synced: a dictionary pop-up's window takes the
+foreground while the pointer is on it and hands it back after, so a game reading raw input or
+DirectInput doesn't hear the pop-up's wheel and clicks; without it the wheel still scrolls the
+pop-up and never reaches a game as a window message),
 `scannedTextFontSize` (14),
 `scannedTextHistory[]`, `audioSettings.voiceId`,
 `autoScanSettings.{enabled,scanDelay,gamepadButton}` (a `triggerKeys` left by an older version is ignored),

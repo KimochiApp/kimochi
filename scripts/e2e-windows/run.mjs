@@ -318,6 +318,17 @@ async function rendered() {
  * closed shadow roots and frames, as DevTools sees them.
  */
 async function popupScrollScenario() {
+  // `popupTakesFocus`: on, nothing reaches the game; off (the default), the pop-up scrolls just the
+  // same and the game stays in front, so only its raw input still hears the mouse.
+  const takesFocus = process.env.KIMOCHI_E2E_POPUP_FOCUS === 'on'
+  await invoke(overlay, 'settings_set', { key: 'popupTakesFocus', value: takesFocus })
+  await sleep(400)
+  /** The Yomitan API's pop-up, which takes the foreground by itself, whatever the setting. */
+  let ownWindow = false
+  const gameInFront = async () => {
+    const { hwnd } = await truth()
+    return JSON.parse(desktop('windows')).find((w) => w.hwnd === hwnd).foreground
+  }
   const SCROLLERS = ['#content-scroll', '.gsm-hoshidicts-content-scroll', '.content', '.popover-scroll']
   const d = await rendered()
   /** Runs `body` with `this` the open pop-up's scroller; null with none open. */
@@ -336,7 +347,10 @@ async function popupScrollScenario() {
         const near = (w) => Math.abs(w.rect.x - x) < 3 && Math.abs(w.rect.y - y) < 3
         if (!JSON.parse(desktop('windows')).some((w) => w.title === 'Dictionary' && w.visible && near(w))) continue
         const value = await scrollerIn(popup, body)
-        if (value) return value
+        if (value) {
+          ownWindow = true
+          return value
+        }
       } finally {
         popup.close()
       }
@@ -440,7 +454,14 @@ async function popupScrollScenario() {
         .filter((e) => e.kind === 'advance')
         .map((e) => e.reason)
       const value = { before, after, advanced: (await advances()) - pages, reasons }
-      assert.equal(value.advanced, 0, `the game advanced: ${JSON.stringify(value)}`)
+      if (takesFocus || ownWindow) assert.equal(value.advanced, 0, `the game advanced: ${JSON.stringify(value)}`)
+      else {
+        assert(
+          reasons.every((reason) => reason.endsWith('-raw')),
+          `the game was sent the mouse: ${JSON.stringify(value)}`
+        )
+        assert(await gameInFront(), 'the game keeps the focus')
+      }
       assert(Math.sign(after - before) === direction, `the pop-up did not scroll: ${JSON.stringify(value)}`)
       return value
     }).catch((error) => failures.push(`${name}: ${error.message}`))
@@ -523,7 +544,7 @@ async function popupScrollScenario() {
     },
     1
   )
-  // On the pop-up its window is in front; off it the game is again, for real: it hears keys, and is
+  // With `popupTakesFocus` the pop-up's window is in front; off it the game is again, for real: it hears keys, and is
   // told when the reader moves on to another app (#27, the `focus` scenario's checks after a lease).
   await check('off-the-popup-the-game-gets-the-wheel', async () => {
     const t = await truth()
@@ -533,8 +554,7 @@ async function popupScrollScenario() {
     desktop('wheel', -1)
     await sleep(500)
     assert((await advances()) > before, 'the wheel is the game’s away from the pop-up')
-    const front = JSON.parse(desktop('windows')).find((w) => w.hwnd === t.hwnd).foreground
-    assert(front, 'the game is in front again')
+    if (takesFocus || !ownWindow) assert(await gameInFront(), 'the game is in front again')
     // With click-through the pop-up stays until a click away, and until then the whole overlay takes
     // the keys and that click: close it.
     desktop('mouse', t.client.x + 300, t.client.y + 220, 'click')
@@ -551,6 +571,7 @@ async function popupScrollScenario() {
     return true
   }).catch((error) => failures.push(error.message))
   await command('mouse off')
+  await invoke(overlay, 'settings_set', { key: 'popupTakesFocus', value: false })
   assert.equal(failures.length, 0, failures.join('\n'))
 }
 /** The Log's lines, oldest first, as the main window shows them (its newest 100). */
