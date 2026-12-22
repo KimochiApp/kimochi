@@ -345,7 +345,9 @@ fn a_tree_is_stopped_and_continued() {
 
 #[test]
 fn every_thread_of_a_threaded_process_stops() {
-    let script = "python3 -c 'import threading,time\nfor _ in range(4): threading.Thread(target=time.sleep,args=(60,),daemon=True).start()\ntime.sleep(60)'";
+    // In the background, so python is a child of `sh` whichever shell that is: bash replaces itself
+    // with a lone command, dash forks it.
+    let script = "python3 -c 'import threading,time\nfor _ in range(4): threading.Thread(target=time.sleep,args=(60,),daemon=True).start()\ntime.sleep(60)' & wait";
     let tree = Tree::spawn(script, 1);
     std::thread::sleep(Duration::from_millis(300));
     let backend = linux();
