@@ -303,7 +303,8 @@ export function createNotebookTerms(context) {
   /** Select the term, as every engine does its match: the box then shows it whole (render.js). */
   function select(term) {
     const node = term.range?.startContainer
-    if (!node?.isConnected) return
+    // Text drawn again under the open card leaves its range on the element that held it.
+    if (!node?.isConnected || node.nodeType !== Node.TEXT_NODE) return
     const block = node.parentElement?.closest(TEXT_BLOCK) ?? null
     const range = forwardRange(node, term.range.startOffset, term.text.length, block) ?? term.range
     const selection = window.getSelection()

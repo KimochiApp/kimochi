@@ -185,3 +185,27 @@ export function withExtent(rects: Edges[]): Edges[] {
   const real = rects.filter((r) => r.right - r.left > 0 && r.bottom - r.top > 0)
   return real.length > 0 ? real : rects
 }
+
+/** Room left between a pop-up and the card it goes beside. */
+const BESIDE_GAP = 8
+
+/**
+ * `popup` moved clear of `card`, another window it was looked up from, within `screen`: to the
+ * card's right, else its left, else below or above it. As it is where it does not touch the card
+ * or there is no room on any side (it then goes over the card).
+ */
+export function besideRect(popup: Rect, card: Rect, screen: Viewport | null): Rect {
+  if (!screen || overlap(popup, card) === 0) return popup
+  const between = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value))
+  const x = between(popup.x, screen.left, screen.right - popup.width)
+  const y = between(popup.y, screen.top, screen.bottom - popup.height)
+  const right = card.x + card.width + BESIDE_GAP
+  if (right + popup.width <= screen.right) return { ...popup, x: right, y }
+  const left = card.x - BESIDE_GAP - popup.width
+  if (left >= screen.left) return { ...popup, x: left, y }
+  const below = card.y + card.height + BESIDE_GAP
+  if (below + popup.height <= screen.bottom) return { ...popup, x, y: below }
+  const above = card.y - BESIDE_GAP - popup.height
+  if (above >= screen.top) return { ...popup, x, y: above }
+  return popup
+}

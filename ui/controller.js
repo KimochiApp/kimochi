@@ -1827,7 +1827,10 @@ export function createController(context) {
         showHud(opened ? null : `Couldn’t open ${word.text} from the Notebook`, { notice: !opened })
       return
     }
+    const card = context.popupFocusable?.()
     context.notebook?.leave()
+    // The hints were drawn with the Notebook card still up: its buttons are gone.
+    if (card && !context.popupFocusable?.()) showHud(null)
     try {
       if (context.popupType() === 'custom-api') {
         const rect = wordRect(range)

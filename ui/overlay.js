@@ -1268,6 +1268,8 @@ async function lookUpFromCard({ text, sentence, offset, anchor, card }) {
     offset: offset ?? 0,
     rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height, vertical: false }
   }
+  // GNOME: Yomitan's pop-up is another window there, which keeps clear of the card's itself.
+  if (gnomeOverlay?.shared && !extensionHosted) await window.__TAURI__.event.emit('gnome-popup-beside', { card })
   const host = extensionHosted ? extensionHost() : await import('/spike/frontend-mode.js')
   const result = (await host?.lookupText?.(request)) ?? null
   if (result === null) await host?.lookupRange?.(range)
@@ -7210,7 +7212,7 @@ let lastRealModifiers = null
 window.addEventListener(
   'pointermove',
   (event) => {
-    if (!isRealPointer(event)) return
+    if (!isRealPointer(event)) return void notebookTakesReplay(event)
     lastRealPointer = performance.now()
     // Where no native pointer feed runs (Niri), the only place 10ten learns it hovers by itself.
     syncTentenBareHover()
@@ -7242,7 +7244,7 @@ window.addEventListener(
 window.addEventListener(
   'mousemove',
   (event) => {
-    if (!isRealPointer(event)) return
+    if (!isRealPointer(event)) return void notebookTakesReplay(event)
     if (notebookTakes(event)) {
       // What else follows the mouse over the text still hears it.
       renderer.setPointer(event.clientX, event.clientY)
@@ -7277,6 +7279,7 @@ function notebookTakes(event) {
   const asking =
     (event.buttons & ~lookupButtonsBit(key)) === 0 &&
     (event[lookupKeyProperty(key)] ||
+      linuxHoldsKey(key) ||
       (event.buttons & lookupButtonsBit(key)) !== 0 ||
       (feedLookupButton && isLookupButton(key)) ||
       tentenBareHover() ||
@@ -7285,6 +7288,46 @@ function notebookTakes(event) {
   if (over || !notebook.scan(event.clientX, event.clientY, asking)) return false
   event.stopImmediatePropagation()
   return true
+}
+
+/**
+ * Linux: whether the desktop says the lookup key is held. A Wayland surface without the keyboard
+ * gets its real moves without it, and host/linux-scan-input.js puts Shift back only on the kind of
+ * move the engine listens for: the other kind (Yomitan's `mousemove`), taken as a move without the
+ * key, called off the card the native feed had just asked for.
+ */
+function linuxHoldsKey(key) {
+  if (window.__KIMOCHI_PLATFORM__?.os !== 'linux') return false
+  const property = lookupKeyProperty(key)
+  if (property === 'shiftKey') return window.__linuxDictionaryShiftHeld === true
+  return lastPointerSample?.[property.replace('Key', '')] === true
+}
+
+/**
+ * Linux: Shift pressed with the pointer at rest. host/linux-scan-input.js repeats the last move
+ * for the engine, which on a Notebook term is the Notebook's like any other. Not the moves made
+ * here for the engine: the native feed has asked the Notebook about those already.
+ */
+function notebookTakesReplay(event) {
+  if (window.__KIMOCHI_PLATFORM__?.os !== 'linux' || window.__kimochiScanForwarding) return
+  if (controller.drivesLookups) return
+  if (replayIsStale(event)) event.stopImmediatePropagation()
+  else notebookTakes(event)
+}
+
+/**
+ * GNOME: whether that repeated move is from where the pointer no longer is. WebKitGTK does not say
+ * the pointer left for a pop-up, and the moves the Notebook took were never noted, so Shift pressed
+ * over a Notebook card looked up the game's text last passed, closing the card. The Shell's own
+ * samples say where the pointer is, and look the word up there themselves.
+ */
+function replayIsStale(event) {
+  const sample = lastPointerSample
+  if (!gnomeOverlay?.shared || !state.origin || typeof sample?.x !== 'number') return false
+  if (sample.blocked) return true
+  const local = toOverlayLocal(sample, state.origin)
+  // A pixel aside is the plain move that comes first (`kimochiPrime`).
+  return !local || Math.abs(local.x - event.clientX) > 2 || Math.abs(local.y - event.clientY) > 2
 }
 
 /** Whether the native feed's last sample said the pointer rests (`hover`, `state::HoverIntent`). */
@@ -7738,6 +7781,25 @@ window.kimochiOverlay = {
   state
 }
 
+/**
+ * Read along in GNOME's controller host stopped on a Notebook term (gnome-notebook.js): its card
+ * opens beside it, with the term marked here, where the text is drawn. Rectangles in desktop points.
+ */
+async function openGnomeNotebookTerm({ entryId, text, sentence, rect, at }) {
+  const { origin } = state
+  if (!origin) return false
+  // The host's lookups are the pop-up host's own, which this window's engine cannot close.
+  await window.__TAURI__.event.emit('gnome-controller-popup-close')
+  const drawn = notebook.at(at.x - origin.x, at.y - origin.y)
+  return notebook.lookUp({
+    ...(drawn?.entryId === entryId ? drawn : {}),
+    entryId,
+    text,
+    sentence,
+    rect: { left: rect.x - origin.x, top: rect.y - origin.y, width: rect.width, height: rect.height }
+  })
+}
+
 // GNOME hosts the unchanged controller UI in a bounded own window. The OCR
 // coordinator still owns scanning, settings, and the one dictionary backend.
 if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
@@ -7759,7 +7821,8 @@ if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
               overlayStyle: setting('overlayStyle'),
               radialMenuColor: setting('radialMenuColor'),
               radialMenuBase: setting('radialMenuBase'),
-              appearance: setting('appearance')
+              appearance: setting('appearance'),
+              language: setting('language')
             }
           }
           break
@@ -7797,6 +7860,10 @@ if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
           if (p.apiAction !== 'parseText') throw new Error('Invalid dictionary action')
           if (!extensionApi) throw new Error('Word splitting needs Yomitan; using the segmenter')
           result = await extensionApi(p.apiAction, p.params)
+          break
+        case 'notebook':
+          if (p.op === 'leave') notebook.dismiss()
+          else result = await openGnomeNotebookTerm(p)
           break
         case 'text':
           await setOverlayText(Boolean(p.visible))

@@ -73,7 +73,9 @@ test('the overlay asks the rule live, and tells 10ten it hovers on real moves', 
   assert.match(overlay, /installLinuxScanInput\(window, \{ passive: true, hover: hoverHoldsShiftNow \}\)/)
   assert.match(overlay, /hoverHoldsShift\(\{ lookupOnHover, tentenBare: tentenBareHover\(\) \}\)/)
   // Niri has no native pointer feed, whose samples were the only other place 10ten was told.
-  const real = overlay.indexOf('if (!isRealPointer(event)) return\n    lastRealPointer = performance.now()')
+  const real = overlay.indexOf(
+    'if (!isRealPointer(event)) return void notebookTakesReplay(event)\n    lastRealPointer = performance.now()'
+  )
   assert.ok(real >= 0, 'the overlay listens for real moves')
   assert.match(overlay.slice(real, real + 400), /syncTentenBareHover\(\)/)
 })

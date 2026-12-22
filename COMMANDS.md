@@ -670,6 +670,18 @@ by event:
 `popover:control` `{scroll?, step?, focus?}` drives the first pop-up from the controller. `focus`
 is for a Notebook card: `enter`, `exit`, `press` (its Notebook button), `up` and `down` (scroll).
 
+On GNOME, Read along runs in the controller host, a window of its own, which finds the terms in the
+Shell's words itself (ui/gnome-notebook.js) and asks the overlay for the card:
+
+- `gnome-controller-command` `{action: 'notebook', op: 'lookup', entryId, text, sentence, rect, at}`
+  (`rect` the term and `at` a point on it, desktop points) resolves whether the card opened;
+  `op: 'leave'` closes it.
+- `gnome-controller-popup-close` closes the pop-up host's dictionary as the card opens.
+- `gnome-popup-beside` `{card}` (desktop points) comes before Yomitan looks up a word inside the
+  card: its pop-up is another window there, and opens clear of `card`.
+- The Shell's `Controller` operation `{operation: 'unmark', index}` takes its highlight off the last
+  word, and drops an answer still on its way, when a term is marked by the overlay instead.
+
 ### `snapshot()` and the `state` event
 
 Carries the POC fields (`revision`, `scan`, `status`, `logs`, `interactive`, `regions`,

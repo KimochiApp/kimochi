@@ -39,7 +39,16 @@
  */
 
 import './install-pointer-dedupe.js'
-import { anchorViewport, asEdges, boundsOf, chainWindow, fitsIn, insetIn, withExtent } from './popup-geometry.js'
+import {
+  anchorViewport,
+  asEdges,
+  besideRect,
+  boundsOf,
+  chainWindow,
+  fitsIn,
+  insetIn,
+  withExtent
+} from './popup-geometry.js'
 import { entryStepTarget, hotkeyKeydown, singleEntryHotkey } from './entry-step.js'
 import { popupInputNotes } from './popup-input-note.js'
 
@@ -139,6 +148,12 @@ Popup.prototype._getViewport = function () {
   return viewport
 }
 
+/**
+ * GNOME: the Notebook card a lookup is made from (ui/overlay.js `lookUpFromCard`), in desktop
+ * points; null once it closes. The card is a window of its own, so the pop-up goes beside it.
+ */
+let besideCard = null
+
 function frameOf(popup) {
   const frame = popup._frame
   if (!(frame instanceof HTMLIFrameElement)) {
@@ -164,6 +179,12 @@ function frameOf(popup) {
 const getPosition = Popup.prototype._getPosition
 Popup.prototype._getPosition = function (...args) {
   const chosen = getPosition.apply(this, args)
+  if (besideCard && !this.parent) {
+    const { left, top, width, height } = chosen
+    const moved = besideRect({ x: left, y: top, width, height }, besideCard, viewport)
+    chosen.left = moved.x
+    chosen.top = moved.y
+  }
   if (chosen.width > 0 && chosen.height > 0) {
     placed.set(this, { x: chosen.left, y: chosen.top, width: chosen.width, height: chosen.height })
   }
@@ -619,9 +640,18 @@ await Application.main(false, async (application) => {
         }
       ]
     ])
-    await window.__TAURI__.event.listen('gnome-popup-dismiss', () => {
+    const dismiss = () => {
       ++generation
       for (const [popup] of placed) popup.hide(false)
+    }
+    await window.__TAURI__.event.listen('gnome-popup-dismiss', dismiss)
+    // Read along went on to a Notebook term, whose card takes this pop-up's place (ui/overlay.js).
+    await window.__TAURI__.event.listen('gnome-controller-popup-close', dismiss)
+    await window.__TAURI__.event.listen('gnome-popup-beside', ({ payload }) => {
+      besideCard = payload?.card ?? null
+    })
+    await window.__TAURI__.event.listen('popover:hide', ({ payload }) => {
+      if (!payload?.level) besideCard = null
     })
     await window.__TAURI__.event.listen('gnome-overlay-lookup', async ({ payload }) => {
       const serial = ++generation

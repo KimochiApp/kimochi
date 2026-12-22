@@ -1,5 +1,7 @@
 /* eslint @typescript-eslint/explicit-function-return-type: "off" -- Linux GNOME runtime. */
 import { createController } from './controller.js'
+import { createGnomeNotebook } from './gnome-notebook.js'
+import { languageOf } from './languages.js'
 import * as base from './native.js'
 import { overlayStyleOf, radialBaseVars, radialMenuColorOf } from './settings.js'
 
@@ -54,14 +56,15 @@ if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
         text.className = 'ocr-word-current'
         text.textContent = actor.sentence
         unit.append(text)
-        unit.indices = []
+        unit.cells = []
         words.append(unit)
       }
       const previous = unit.lastActor
       if (previous && Math.abs(actor.y - previous.y) > Math.abs(actor.x - previous.x))
         unit.classList.add('ocr-vertical')
       unit.lastActor = actor
-      unit.indices.push({ offset: actor.offset, index })
+      const { offset, x, y, width, height } = actor
+      unit.cells.push({ index, offset, x, y, width, height })
       lastOffset = actor.offset
     })
   }
@@ -101,6 +104,13 @@ if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
       keep = setInterval(() => void request({ operation: 'keep' }).catch(() => void controller.close()), 1000)
     }
   }
+  const notebook = createGnomeNotebook({
+    listen: (name, handler) => event.listen(name, handler),
+    emit,
+    overlay: (args) => rpc('notebook', args),
+    unmark: (index) => request({ operation: 'unmark', index }),
+    words: () => ({ spaces: languageOf(settings.language).spaces })
+  })
   controller = createController({
     host: document.querySelector('#controller'),
     words,
@@ -132,7 +142,10 @@ if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
       await refresh()
       return result
     },
-    popupControl: (control) => void emit('gnome-controller-popup-control', control),
+    popupControl: (control) =>
+      notebook.open ? notebook.control(control) : void emit('gnome-controller-popup-control', control),
+    popupFocusable: () => notebook.open,
+    notebook,
     redraw: () => {},
     quietText: () => {},
     charRects: () => null,
@@ -147,7 +160,7 @@ if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
     highlightColor: () => overlayStyleOf(settings.overlayStyle).color,
     lookupRange: async (range) => {
       const unit = range.startContainer.parentElement.parentElement
-      const match = unit.indices.find((entry) => entry.offset >= range.startOffset)
+      const match = unit.cells.find((entry) => entry.offset >= range.startOffset)
       if (!match) return false
       await request({ operation: 'lookup', index: match.index })
       return true

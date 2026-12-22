@@ -365,6 +365,8 @@ export default class KimochiOverlay extends Extension {
     }
 
     _outsidePress(x, y, mods = 0) {
+        // On a Notebook card whose own word this pop-up is of: neither closes.
+        if (this._onReaderPopup(x, y)) return;
         // A pop-up drawn in the annotation surface itself (Hachidori's, 10ten's): a press anywhere
         // but on it (or on what the client keeps with it: the card's menu) closes it, on the game
         // or anywhere else, in one click. The surface's own click handling missed some (a press
@@ -866,6 +868,16 @@ export default class KimochiOverlay extends Extension {
                             })
                         ])
                     );
+                } else if (data.operation === 'unmark') {
+                    // The client looks this word up itself and marks it in its own surface (a
+                    // Notebook term). The last word's match goes, and so does one still on its
+                    // way: `Highlight` answers only the last lookup.
+                    if (!Number.isInteger(data.index) || !this._words[data.index])
+                        throw new Error('Word is no longer available');
+                    this._lastLookup = data.index;
+                    this._hoverIndex = -1;
+                    this._match = null;
+                    this._paintHighlight();
                 } else if (data.operation !== 'keep')
                     throw new Error('Unknown controller operation');
             }
@@ -975,7 +987,10 @@ export default class KimochiOverlay extends Extension {
         const popup =
             focused === this._nativePopup ||
             focused === this._controller?.window ||
-            Boolean(focused && focused === this._surface?.window);
+            Boolean(focused && focused === this._surface?.window) ||
+            // A pressed Notebook card is being read as well: Kimochi's main window, behind the
+            // game, counted as over the text then, which closed the card.
+            this._isReaderPopup(focused);
         const appActive =
             focused &&
             t.pid &&
@@ -2298,6 +2313,7 @@ export default class KimochiOverlay extends Extension {
                 const focused = global.display.focus_window;
                 if (focused && focused !== win) this._focusBeforePopup = focused;
                 this._placement = {pid, rect: r};
+                this._popupOverCard = true;
                 if (win) {
                     this._placePopup(win, r);
                     if (!this._suspended) win.get_compositor_private()?.show();
@@ -2414,6 +2430,11 @@ export default class KimochiOverlay extends Extension {
             !win.is_above()
         )
             win.make_above();
+        // Looked up inside a Notebook card, which is kept above too: over it, once per placement.
+        if (this._popupOverCard && win.get_compositor_private()?.get_paint_visibility()) {
+            this._popupOverCard = false;
+            if (!win.is_override_redirect() && this._shownReaderPopups().length) win.raise();
+        }
         const current = win.get_frame_rect();
         if (current.x !== Math.round(r.x) || current.y !== Math.round(r.y))
             win.move_frame(false, Math.round(r.x), Math.round(r.y));
@@ -2431,6 +2452,21 @@ export default class KimochiOverlay extends Extension {
             );
             if (win) this._placeReaderPopup(win, p.rect);
         }
+    }
+
+    _shownReaderPopups() {
+        if (!this._readerPlacements?.size) return [];
+        return global
+            .get_window_actors()
+            .filter(a => a.get_paint_visibility?.() && this._isReaderPopup(a.meta_window))
+            .map(a => a.meta_window);
+    }
+
+    _onReaderPopup(x, y) {
+        return this._shownReaderPopups().some(win => {
+            const r = win.get_frame_rect();
+            return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+        });
     }
 
     _isReaderPopup(win) {
