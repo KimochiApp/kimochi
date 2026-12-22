@@ -68,7 +68,7 @@ jobs:
   # draft; it writes nothing. `actions: read` downloads a CI run's bundles (input `run`).
   debs:
     name: Fetch the .debs
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     permissions:
       contents: write
@@ -108,10 +108,10 @@ jobs:
           ls -l debs
           matrix='[]'
           if compgen -G 'debs/*_amd64.deb' > /dev/null; then
-            matrix="$(jq -c '. + [{"arch":"x86_64","deb":"amd64","runner":"ubuntu-24.04"}]' <<< "$matrix")"
+            matrix="$(jq -c '. + [{"arch":"x86_64","deb":"amd64","runner":"blacksmith-4vcpu-ubuntu-2404"}]' <<< "$matrix")"
           fi
           if compgen -G 'debs/*_arm64.deb' > /dev/null; then
-            matrix="$(jq -c '. + [{"arch":"aarch64","deb":"arm64","runner":"ubuntu-24.04-arm"}]' <<< "$matrix")"
+            matrix="$(jq -c '. + [{"arch":"aarch64","deb":"arm64","runner":"blacksmith-4vcpu-ubuntu-2404-arm"}]' <<< "$matrix")"
           fi
           if [[ "$matrix" == '[]' || -z "$VERSION" ]]; then
             echo "::error::no Kimochi .deb to package"
@@ -183,7 +183,7 @@ jobs:
     name: Upload to the release
     needs: [debs, build]
     if: inputs.upload
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     permissions:
       contents: write

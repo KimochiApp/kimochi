@@ -29,7 +29,8 @@
 - **Changelog**: a user-visible change gets a `- ` line under `## [Unreleased]` in `CHANGELOG.md`,
   written for the app's users (it becomes the release notes and the in-app "What's new").
 - **Checks before merging**: `npm test`, `npm run typecheck`, `npm run lint`, `npm run format:check`,
-  `npm run check:rust`. Changes land through pull requests: CI (GitHub-hosted runners) must pass
+  `npm run check:rust`. Changes land through pull requests: CI (Blacksmith runners, plus GitHub's
+  `windows-11-arm`) must pass
   the required `CI` status, and `gh pr merge --auto --squash` merges once it does. The pre-commit
   hook (`.githooks/`, installed by `npm install`) formats and lints what is staged.
 - **Formatter is oxfmt, not Prettier.** Format with `npx oxfmt <files>` or `npm run format`; lint

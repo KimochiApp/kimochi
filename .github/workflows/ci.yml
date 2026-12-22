@@ -1,6 +1,6 @@
 name: CI
 
-# Everything runs on GitHub's own runners (free and unmetered for a public repository).
+# Runs on Blacksmith hosted runners (Windows ARM64 stays on GitHub's `windows-11-arm`).
 #
 # - A pull request runs `Lint` (formatting, oxlint, typecheck) and `Checks` (the tests and the
 #   Rust lints and tests) on macOS, Windows x64 and Linux x64. A pull request that changes only
@@ -78,7 +78,7 @@ jobs:
   # platforms check.
   plan:
     name: Plan
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 10
     permissions:
       contents: write
@@ -141,15 +141,16 @@ jobs:
 
             const bundle = `src-tauri/target/${profile}/bundle`
             const platforms = [
-              { id: 'macos', name: 'macOS', runner: 'macos-latest', target: 'aarch64-apple-darwin',
+              { id: 'macos', name: 'macOS', runner: 'blacksmith-6vcpu-macos-latest', target: 'aarch64-apple-darwin',
                 artifacts: `${bundle}/macos/Kimochi.app.zip`, pr: true },
-              { id: 'windows-x64', name: 'Windows x64', runner: 'windows-2025', target: 'x86_64-pc-windows-msvc',
+              { id: 'windows-x64', name: 'Windows x64', runner: 'blacksmith-4vcpu-windows-2025', target: 'x86_64-pc-windows-msvc',
                 artifacts: `${bundle}/nsis/*-setup.exe`, pr: true },
-              { id: 'linux-x64', name: 'Linux x64', runner: 'ubuntu-24.04', target: 'x86_64-unknown-linux-gnu',
+              { id: 'linux-x64', name: 'Linux x64', runner: 'blacksmith-4vcpu-ubuntu-2404', target: 'x86_64-unknown-linux-gnu',
                 artifacts: `${bundle}/deb/*.deb\n${bundle}/appimage/*.AppImage`, pr: true },
+              // Blacksmith does not offer Windows ARM64 runners, so this target stays on GitHub.
               { id: 'windows-arm64', name: 'Windows ARM64', runner: 'windows-11-arm', target: 'aarch64-pc-windows-msvc',
                 artifacts: `${bundle}/nsis/*-setup.exe` },
-              { id: 'linux-arm64', name: 'Linux ARM64', runner: 'ubuntu-24.04-arm', target: 'aarch64-unknown-linux-gnu',
+              { id: 'linux-arm64', name: 'Linux ARM64', runner: 'blacksmith-4vcpu-ubuntu-2404-arm', target: 'aarch64-unknown-linux-gnu',
                 artifacts: `${bundle}/deb/*.deb\n${bundle}/appimage/*.AppImage` },
             ]
             // A manual run may name one platform (never a release, which builds them all).
@@ -204,7 +205,7 @@ jobs:
     name: Lint
     needs: plan
     if: needs.plan.outputs.mode != 'skip'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -379,7 +380,7 @@ jobs:
     name: CI
     needs: [plan, lint, checks]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
       - name: Sum up
@@ -695,7 +696,7 @@ jobs:
     name: Update manifest and publish
     needs: [plan, bundle]
     if: needs.plan.outputs.mode == 'release'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 15
     permissions:
       contents: write
@@ -752,7 +753,7 @@ jobs:
     needs: [plan, manifest, flatpak]
     if: ${{ !cancelled() && needs.plan.outputs.mode == 'release' && needs.manifest.result == 'success' }}
     continue-on-error: true
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 30
     env:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
