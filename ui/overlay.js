@@ -996,11 +996,13 @@ controller = createController({
   },
   // Settings → Overlay → Read along bar (ui/read-along-bar.js).
   barSettings: () => setting('readAlongBar'),
-  // Whose popup buttons the controller can focus and press: Yomitan's and Hachidori's.
-  popupFocusable: () =>
-    Boolean(notebook.active) || extensionHosted
-      ? Boolean(extensionHost()?.popupFocusable?.())
-      : (setting('yomitanSettings')?.popupType ?? 'builtin') !== 'custom-api',
+  // Whose popup buttons the controller can focus and press: the Notebook card's, Yomitan's and
+  // Hachidori's.
+  popupFocusable: () => {
+    if (notebook.active && !notebook.active.nested) return true
+    if (extensionHosted) return Boolean(extensionHost()?.popupFocusable?.())
+    return (setting('yomitanSettings')?.popupType ?? 'builtin') !== 'custom-api'
+  },
   redraw: () => draw(),
   // The Text Hooker's card, for the game menu's Card panel (ui/controller-card.js).
   card: {

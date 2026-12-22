@@ -5,6 +5,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { load } from './load.mjs'
 
 const { findMatches, orderPatterns, standsAlone } = await load('notebook-match.ts')
@@ -259,4 +260,28 @@ test('the controller scrolls the card and presses its button; there are no entri
       { scroll: 40, focus: undefined }
     ]
   )
+})
+
+// --- the overlay's own wiring (ui/overlay.js) -----------------------------------------------------
+
+test('the controller can step into the card, whatever the dictionary', () => {
+  const overlay = readFileSync(new URL('../ui/overlay.js', import.meta.url), 'utf8')
+  const source = /\n {2}popupFocusable: (\(\) => \{[\s\S]*?\n {2}\}),\n/.exec(overlay)?.[1]
+  assert.ok(source, 'overlay.js says whose pop-up the controller can step into')
+  const focusable = ({ active = null, hosted = false, popupType = 'builtin', engine = null }) =>
+    new Function('notebook', 'extensionHosted', 'extensionHost', 'setting', `return (${source})()`)(
+      { active },
+      hosted,
+      () => engine,
+      () => ({ popupType })
+    )
+  for (const engine of [{}, { popupType: 'custom-api' }, { hosted: true }])
+    assert.equal(focusable({ ...engine, active: {} }), true)
+  // The dictionary's own pop-up, on its own or opened from inside the card: that engine's answer.
+  for (const active of [null, { nested: true }]) {
+    assert.equal(focusable({ active }), true)
+    assert.equal(focusable({ active, popupType: 'custom-api' }), false)
+    assert.equal(focusable({ active, hosted: true }), false)
+    assert.equal(focusable({ active, hosted: true, engine: { popupFocusable: () => true } }), true)
+  }
 })
