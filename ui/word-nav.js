@@ -417,7 +417,9 @@ export class WordCursor {
             end: last ? token.end : Math.min(token.end, lineEnd),
             text: token.text,
             line: this.lines.length,
-            column: token.start - lineStart
+            column: token.start - lineStart,
+            // A Notebook term (notebook-terms.js `applyTerms`): its entry.
+            ...(token.notebook ? { notebook: token.notebook } : {})
           })
         }
         this.lines.push(entry)
@@ -467,14 +469,26 @@ export class WordCursor {
     return true
   }
 
+  /** How many characters there are from the current stop to the next Notebook term, which is a word
+   * of its own whatever the dictionary matches from here. */
+  room() {
+    const word = this.current
+    const next = word && this.words.find((other, index) => index > this.index && other.notebook)
+    if (!next) return Infinity
+    let offset = 0
+    for (let unit = word.unit; unit < next.unit; unit++) offset += this.units[unit].text.length
+    return next.start + offset - word.start
+  }
+
   /**
-   * Make the current word `length` characters long: what the dictionary actually matched there,
+   * Make the current word `matched` characters long: what the dictionary actually matched there,
    * when that differs from the split (剣でも matched as 剣; 思い matched as 思い返せば). Words it now
    * covers stop being stops; what it gives up becomes one, so stepping on lands there. A word may
-   * run on into the following units, as a split one does.
+   * run on into the following units, as a split one does, but never over a Notebook term.
    */
-  fit(length) {
+  fit(matched) {
     const word = this.current
+    const length = Math.min(matched, this.room())
     if (!word || length <= 0 || word.start + length === word.end) return false
     const unitText = this.units[word.unit].text
     const end = word.start + length

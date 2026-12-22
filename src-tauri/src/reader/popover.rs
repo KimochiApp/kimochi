@@ -478,6 +478,9 @@ pub enum ShowPayload {
     Notebook {
         entry: Value,
         sentence: Option<String>,
+        /// What looks up a word inside the card (PopoverApp.tsx `NotebookLookup`); none from the Log.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lookup: Option<Value>,
     },
 }
 
@@ -553,6 +556,7 @@ pub async fn show_popover(
     anki_config: Option<Value>,
     kind: Option<String>,
     notebook_entry: Option<Value>,
+    notebook_lookup: Option<Value>,
     anchor: Option<Anchor>,
     level: Option<usize>,
 ) -> Result<(), String> {
@@ -752,7 +756,12 @@ pub async fn show_popover(
     // SHOW_WAIT opens on its entry; a slower one opens on a loading state.
     if is_notebook {
         let entry = notebook_entry.clone().ok_or_else(|| "notebook payload missing".to_string())?;
-        let _ = app.emit_to(label(level), "popover:show", ShowPayload::Notebook { entry, sentence: sentence.clone() });
+        // Dismissed while the window was being placed: the next show must not find it showing.
+        if LOOKUP_GEN[level].load(Ordering::Relaxed) != gen {
+            return Ok(());
+        }
+        let shown = ShowPayload::Notebook { entry, sentence: sentence.clone(), lookup: notebook_lookup.clone() };
+        let _ = app.emit_to(label(level), "popover:show", shown);
     } else if let Some(all_media_val) = cached_all_media {
         if LOOKUP_GEN[level].load(Ordering::Relaxed) != gen {
             return Ok(());
@@ -1200,6 +1209,7 @@ pub async fn smoke(app: AppHandle) -> Result<(), String> {
             None,
             Some("notebook".into()),
             Some(entry.clone()),
+            None,
             None,
             None,
         )

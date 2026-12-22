@@ -243,6 +243,11 @@
 .gd-word:hover {
   background-color: var(--gd-hover);
 }
+/* A Notebook term: underlined, its text left as it is (as over the game, overlay-text.css). */
+.gd-notebook {
+  text-decoration: underline 2px rgb(142, 162, 255);
+  text-underline-offset: 0.2em;
+}
 /* The lit word: Halo's outline (read-along's own, on the game's text), drawn without moving a
    character. */
 .gd-word.gd-lit {
@@ -642,4 +647,20 @@ button.gd-hint {
   .gd-root[data-os='macos']:not(.gd-leaving) .gd-backdrop {
     animation: gd-hold-blur 2s linear infinite alternate;
   }
+}
+
+/* A Notebook entry (notebookEntryHtml). */
+.gd-notebook-image {
+  align-self: center;
+  width: calc(var(--gd-expression-size) * 1.6);
+  height: calc(var(--gd-expression-size) * 1.6);
+  border-radius: var(--gd-radius-sm);
+  object-fit: cover;
+}
+.gd-notebook-text p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.gd-notebook-text ul {
+  margin-top: 0.8em;
 }

@@ -63,7 +63,7 @@ const body = (name) => {
 }
 
 test('draw syncs the card before the OCR text of a Wayland window can stop early', () => {
-  const draw = body('draw')
+  const draw = body('drawText')
   const portal = draw.indexOf('if (portalWindow &&')
   assert.ok(portal > 0, 'draw has the Wayland window early return')
   // GNOME's branch (it returns first) syncs on its own; past it, the card syncs before the return.

@@ -50,6 +50,12 @@ export function dismissApiLookup() {
   hideTerm?.()
 }
 
+/** Stops the scan under way, its pop-up left as it is: the pointer is on a Notebook term. */
+let pauseScan = null
+export function pauseApiLookup() {
+  pauseScan?.()
+}
+
 const WORD_BOX = '[data-ocr-word-box]'
 const CARD_TEXT = '.hook-card-text'
 /**
@@ -299,6 +305,7 @@ export async function installApiLookup({
     }
   }
   tokenizeText = (text) => invoke('yomitan_tokenize', { baseUrl: baseUrl(), body: { text, scan_length: 16 } })
+  pauseScan = () => scanner.stop()
   hideTerm = () => {
     if (!apiMode()) return
     scanner.stop()

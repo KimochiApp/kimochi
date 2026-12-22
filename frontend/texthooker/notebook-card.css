@@ -90,3 +90,9 @@
 .notebook-card-notes li + li {
   border-top: 1px solid var(--k-line);
 }
+
+/* The controller has stepped into the card (PopoverApp.tsx): what A presses. */
+.nb-hero-actions button[data-pad-focus] {
+  outline: 2px solid var(--k-focus);
+  outline-offset: 1px;
+}

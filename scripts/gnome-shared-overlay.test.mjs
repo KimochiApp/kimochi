@@ -996,8 +996,8 @@ test('with OCR not running, the Text Hooker card keeps its surface on the window
 test("on GNOME a redraw shows a change to the card at once, not with the game's next line", async () => {
   const overlay = await readFile(new URL('../ui/overlay.js', import.meta.url), 'utf8')
   const draw = overlay.slice(
-    overlay.indexOf('\nfunction draw() {'),
-    overlay.indexOf('\n}\n', overlay.indexOf('\nfunction draw() {'))
+    overlay.indexOf('\nfunction drawText() {'),
+    overlay.indexOf('\n}\n', overlay.indexOf('\nfunction drawText() {'))
   )
   const gnome = draw.slice(
     draw.indexOf('if (waylandDisabled) {'),

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { emit, listen } from '@tauri-apps/api/event'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { createScanner, type ScanPoint } from '@ui/scan-text'
 import { currentLanguageInfo, loadLanguage } from '@texthooker/core/language'
@@ -14,7 +14,11 @@ export const POPUP_LEVELS = 5
 const SCAN_REGION_SELECTOR = '.popover-scroll'
 
 /** Reading forward stops at the edge of one definition line, example or headword. */
-const SCAN_BLOCK_SELECTOR = 'li, p, td, th, .popover-headword-text, .popover-glossary'
+const SCAN_BLOCK_SELECTOR =
+  'li, p, td, th, .popover-headword-text, .popover-glossary, .nb-hero-name, .notebook-card-alias'
+
+/** How long the overlay's dictionary may take to say which word some text starts with. */
+const OVERLAY_ANSWER_MS = 1500
 
 /** How long a native pointer sample keeps this window's own mouse events out of the scan. */
 const NATIVE_GRACE_MS = 500
@@ -43,6 +47,30 @@ export interface PopupLookup {
   preferredHeight?: number
 }
 
+/** The dictionary the overlay hosts, for a Notebook card: this window has none of its own. */
+export interface OverlayLookup {
+  engine: 'overlay'
+}
+
+let overlayRequests = 0
+/** The word at the start of `text`, as the overlay's dictionary splits it (overlay.js
+ * `notebook:dictionary`), in the form of the Yomitan API's `/tokenize`; empty for none. */
+async function overlayTokenize(text: string): Promise<unknown[]> {
+  const id = `card-${Date.now()}-${++overlayRequests}`
+  return new Promise((resolve) => {
+    const finish = (word: string | null) => {
+      clearTimeout(timer)
+      void answer.then((stop) => stop())
+      resolve(word ? [{ content: [[{ text: word }]] }] : [])
+    }
+    const timer = setTimeout(() => finish(null), OVERLAY_ANSWER_MS)
+    const answer = listen<{ id: string; word: string | null }>('notebook:dictionary-answer', (e) => {
+      if (e.payload.id === id) finish(e.payload.word)
+    })
+    void answer.then(() => emit('notebook:dictionary', { op: 'word', id, text }))
+  })
+}
+
 interface NativePointer {
   x: number
   y: number
@@ -69,12 +97,14 @@ interface Capabilities {
  * `linux-dictionary-modifier` (GNOME Shell or the desktop's shortcut, as for Yomitan's own popups:
  * host/linux-scan-input.js).
  */
-export function usePopupScan(level: number, lookup: PopupLookup | null): void {
+export function usePopupScan(level: number, lookup: PopupLookup | OverlayLookup | null): void {
   const lookupRef = useRef(lookup)
   useEffect(() => {
     lookupRef.current = lookup
   }, [lookup])
-  const baseUrl = lookup?.baseUrl ?? null
+  const overlay = lookup !== null && 'engine' in lookup && lookup.engine === 'overlay'
+  // What the scanner is made for: another dictionary is another scanner.
+  const baseUrl = lookup === null ? null : overlay ? 'overlay' : (lookup as PopupLookup).baseUrl
   const canNest = level + 1 < POPUP_LEVELS
 
   useEffect(() => {
@@ -106,12 +136,29 @@ export function usePopupScan(level: number, lookup: PopupLookup | null): void {
       region: SCAN_REGION_SELECTOR,
       block: SCAN_BLOCK_SELECTOR,
       sentenceOf: (node) => node.parentElement?.closest(SCAN_BLOCK_SELECTOR)?.textContent?.trim() ?? null,
-      tokenize: (text, scanLength) => invoke('yomitan_tokenize', { baseUrl, body: { text, scan_length: scanLength } }),
-      prefetch: (term) => void invoke('yomitan_prefetch', { baseUrl, term }).catch(() => {}),
+      tokenize: (text, scanLength) =>
+        overlay
+          ? overlayTokenize(text)
+          : invoke('yomitan_tokenize', { baseUrl, body: { text, scan_length: scanLength } }),
+      prefetch: overlay ? undefined : (term) => void invoke('yomitan_prefetch', { baseUrl, term }).catch(() => {}),
       show: ({ term, sentence, sentenceWord, anchor, point }) => {
         const current = lookupRef.current
         if (!current) return
         const card = document.querySelector('.popover-card')?.getBoundingClientRect()
+        if (!('baseUrl' in current)) {
+          // The overlay's own dictionary opens beside this card (overlay.js `lookUpFromCard`).
+          const dx = point.screenX - point.x
+          const dy = point.screenY - point.y
+          void emit('notebook:dictionary', {
+            op: 'lookup',
+            text: term,
+            sentence,
+            offset: sentenceWord ?? 0,
+            anchor,
+            card: card && { x: card.left + dx, y: card.top + dy, width: card.width, height: card.height }
+          })
+          return
+        }
         const needsWaylandOrigin = wayland && activeFromDom
         void (async () => {
           let cursorX = point.screenX
@@ -213,5 +260,5 @@ export function usePopupScan(level: number, lookup: PopupLookup | null): void {
       window.removeEventListener('keyup', onKeyUp)
       scanner.stop()
     }
-  }, [baseUrl, canNest, level])
+  }, [baseUrl, overlay, canNest, level])
 }

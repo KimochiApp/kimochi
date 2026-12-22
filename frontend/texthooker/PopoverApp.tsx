@@ -14,7 +14,13 @@ import { PopoverAudio } from '@texthooker/components/PopoverAudio'
 import { PopoverAddToAnki, type AnkiConfig } from '@texthooker/components/PopoverAddToAnki'
 import { TermDefinitionView } from '@texthooker/components/TermDefinition'
 import { NotebookEntryCard } from '@texthooker/components/NotebookEntryCard'
-import { usePopupScan, popupLevel, POPUP_LEVELS } from '@texthooker/hooks/usePopupScan'
+import {
+  usePopupScan,
+  popupLevel,
+  POPUP_LEVELS,
+  type OverlayLookup,
+  type PopupLookup
+} from '@texthooker/hooks/usePopupScan'
 import { audioItemForEntry, stopAudio } from '@texthooker/lib/audio'
 import { indexDictionaryInfo, type DictionaryInfoEntry } from '@texthooker/lib/dictionaryInfo'
 import { hasGlossaryImages, type DictionaryMediaItem } from '@texthooker/lib/dictionaryMedia'
@@ -95,7 +101,15 @@ type ShowPayload =
       kind: 'notebook'
       entry: SerializedNotebookEntry
       sentence: string | null
+      lookup?: NotebookLookup
     }
+
+/** What looks up a word inside a Notebook card opened from the overlay (ui/notebook-terms.js): the
+ * Yomitan API, as for any pop-up, or the dictionary the overlay itself hosts. */
+type NotebookLookup = ({ engine: 'api' } & PopupLookup) | OverlayLookup
+
+/** How far up or down scrolls a Notebook card the controller has stepped into, in points. */
+const CARD_SCROLL_STEP = 80
 
 /** The last entry a step landed on, where it scrolled to, and when (ui/entry-step.js). */
 let lastStep: { scroller: HTMLElement; index: number; to: number; at: number } | null = null
@@ -226,10 +240,18 @@ function PopoverApp() {
 
     // The overlay's controller mode: the right stick scrolls, the shoulder buttons jump from
     // one definition to the next.
-    void register<{ scroll?: number; step?: number }>('popover:control', (e) => {
+    void register<{ scroll?: number; step?: number; focus?: string }>('popover:control', (e) => {
       if (level !== 0) return
       const scroller = document.querySelector<HTMLElement>('.popover-scroll')
       if (!scroller) return
+      // Stepped into (a Notebook card): its one button lit, the D-pad scrolling the text.
+      const { focus } = e.payload
+      const button = document.querySelector<HTMLElement>('.nb-hero-actions button')
+      if (focus === 'enter' || focus === 'refocus') button?.setAttribute('data-pad-focus', '')
+      if (focus === 'exit') button?.removeAttribute('data-pad-focus')
+      if (focus === 'press') button?.click()
+      if (focus === 'up' || focus === 'down')
+        scroller.scrollBy({ top: focus === 'up' ? -CARD_SCROLL_STEP : CARD_SCROLL_STEP, behavior: 'smooth' })
       if (e.payload.scroll) {
         scroller.scrollTop += e.payload.scroll
         lastStep = null
@@ -482,7 +504,9 @@ function PopoverApp() {
           preferredWidth: payload.preferredWidth,
           preferredHeight: payload.preferredHeight
         }
-      : null
+      : payload?.kind === 'notebook'
+        ? (payload.lookup ?? null)
+        : null
   )
 
   return (

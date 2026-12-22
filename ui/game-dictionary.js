@@ -64,7 +64,14 @@ export function sentenceTokens(units) {
     for (const token of unit.tokens ?? []) {
       const start = offsets[index] + token.start
       const end = Math.min(text.length, offsets[index] + token.end)
-      if (end > start) found.push({ start, end, word: Boolean(token.word), unit: index })
+      if (end > start)
+        found.push({
+          start,
+          end,
+          word: Boolean(token.word),
+          unit: index,
+          ...(token.notebook ? { notebook: token.notebook } : {})
+        })
     }
   })
   found.sort((a, b) => a.start - b.start)
@@ -130,7 +137,13 @@ export function sentenceLines(units) {
       const end = offsets[unit] + units[unit].text.length
       const from = Math.max(token.start, offsets[unit])
       const to = Math.min(token.end, end)
-      if (to > from) lines[unit].push({ text: text.slice(from, to), index, word: token.word })
+      if (to > from)
+        lines[unit].push({
+          text: text.slice(from, to),
+          index,
+          word: token.word,
+          ...(token.notebook ? { notebook: true } : {})
+        })
       if (end >= token.end) break
     }
   })
@@ -329,6 +342,29 @@ function hint(glyph, label, { tone = '', action = '' } = {}) {
     : `<span class="cm-hint gd-hint">${kbd}<span>${escapeHtml(label)}</span></span>`
 }
 
+const NOTEBOOK_KINDS = { person: 'Character', place: 'Place', thing: 'Thing' }
+
+/** A Notebook entry as this view shows it: what its card has (NotebookEntryCard.tsx). */
+export function notebookEntryHtml(entry) {
+  const lang = learnerLang()
+  const image = /^data:image\//.test(entry.imageDataUrl ?? '') ? entry.imageDataUrl : null
+  const notes = entry.notes ?? []
+  const aliases = entry.aliases ?? []
+  return `
+    <header class="gd-headword">
+      ${image ? `<img class="gd-notebook-image" src="${escapeHtml(image)}" alt="" />` : ''}
+      <span class="gd-expression" lang="${lang}">${escapeHtml(entry.displayName)}</span>
+      ${entry.reading ? `<span class="gd-reading" lang="${lang}">${escapeHtml(entry.reading)}</span>` : ''}
+    </header>
+    <p class="gd-badges"><span class="gd-badge gd-badge-dict">Notebook</span><span class="gd-badge">${NOTEBOOK_KINDS[entry.kind] ?? 'Thing'}</span>${aliases
+      .map((alias) => `<span class="gd-badge" lang="${lang}">${escapeHtml(alias)}</span>`)
+      .join('')}</p>
+    <div class="gd-glossary gd-notebook-text">
+      <p>${entry.description ? escapeHtml(entry.description) : 'No description yet.'}</p>
+      ${notes.length ? `<ul>${notes.map((note) => `<li>${escapeHtml(note)}</li>`).join('')}</ul>` : ''}
+    </div>`
+}
+
 /** What Add to Anki says in each state, and whether it can be pressed. */
 const ANKI_LABELS = {
   off: 'Add to Anki',
@@ -355,6 +391,8 @@ const ANKI_LABELS = {
  *   the `popup` source: look `range` (its `text`, at `offset` in `sentence`, the lit `word` drawn
  *   there) up in the engine and place its pop-up over `rect` (overlay points); resolves whether a
  *   pop-up is showing for it, or `{shown, length}` (length 0: no entry)
+ * @property {(entryId: string) => Promise<{entry: object}|null>} [notebookCard] a Notebook term's entry
+ * @property {() => void} [closePopup] the `popup` source: close the engine's pop-up (a Notebook term is lit)
  * @property {() => boolean} [popupFocusable] the `popup` source: whether A can move into the
  *   engine pop-up's buttons
  */
@@ -497,6 +535,7 @@ export class GameDictionary {
         const span = document.createElement('span')
         span.textContent = piece.text
         span.className = piece.word ? 'gd-word' : 'gd-gap'
+        if (piece.notebook) span.classList.add('gd-notebook')
         if (piece.word) {
           span.dataset.index = String(piece.index)
           span.addEventListener('click', () => this.select(piece.index))
@@ -531,7 +570,8 @@ export class GameDictionary {
   select(index, offset = 0) {
     if (!this.root || !this.tokens[index]?.word) return
     this.index = index
-    this.offset = this.source === 'popup' ? offset : 0
+    const { notebook } = this.tokens[index]
+    this.offset = this.source === 'popup' && !notebook ? offset : 0
     this.unfitLit()
     for (const span of this.root.querySelectorAll('.gd-word')) {
       const lit = Number(span.dataset.index) === index
@@ -543,11 +583,44 @@ export class GameDictionary {
     const position = this.tokens.slice(0, index + 1).filter((token) => token.word).length
     const total = this.tokens.filter((token) => token.word).length
     this.root.querySelector('.gd-count').textContent = `${position} / ${total}`
-    if (this.source === 'popup') {
+    if (notebook) void this.lookUpNotebook(notebook, this.tokens[index].text)
+    else if (this.source === 'popup') {
       // The character it starts from, outlined at once; the match fills in when it is known.
       if (this.offset) this.fitLit(index, 1, this.offset)
       void this.lookUpInPopup(index, this.offset)
     } else void this.lookUp(this.tokens[index].text)
+  }
+
+  /** Whether the lit word is a Notebook term: its card is drawn here, whatever the engine. */
+  get onNotebook() {
+    return Boolean(this.root && this.tokens[this.index]?.notebook)
+  }
+
+  /** A Notebook term's own card (ui/notebook-terms.js `card`), in place of the dictionary. */
+  async lookUpNotebook(entryId, term) {
+    const ticket = ++this.ticket
+    this.layer = 'text'
+    this.result = null
+    this.entry = 0
+    this.noteId = null
+    this.anki = 'off'
+    if (this.source === 'popup') this.context.closePopup?.()
+    this.renderEntry({ kind: 'loading', term })
+    this.renderBar()
+    const card = await this.context.notebookCard?.(entryId)
+    if (ticket !== this.ticket || !this.root) return
+    this.renderEntry(
+      card?.entry
+        ? { kind: 'notebook', entry: card.entry }
+        : { kind: 'empty', message: 'The Notebook did not answer. Try the word again.' }
+    )
+  }
+
+  /** How far a match from word `index` may be outlined: up to the next Notebook term. */
+  room(index, offset) {
+    const from = this.tokens[index].start + offset
+    const next = this.tokens.find((token) => token.notebook && token.start >= from)
+    return next ? next.start - from : Infinity
   }
 
   /** Scroll the text, inside its own area, so the lit word shows clear of the edge fades. */
@@ -619,10 +692,13 @@ export class GameDictionary {
             })
           : false
       shown = typeof answer === 'object' && answer !== null ? answer.shown && answer.length !== 0 : Boolean(answer)
-      if (shown && ticket === this.ticket && answer?.length) this.fitLit(index, answer.length, offset)
+      if (shown && ticket === this.ticket && answer?.length)
+        this.fitLit(index, Math.min(answer.length, this.room(index, offset)), offset)
     } catch (error) {
       this.context.log?.({ check: 'game-dictionary-popup-lookup-failed', error: String(error?.message ?? error) })
     }
+    // The engine answered after the reader moved on to a Notebook term: its pop-up isn't wanted.
+    if (ticket !== this.ticket && this.onNotebook) this.context.closePopup?.()
     if (ticket !== this.ticket || !this.root) return
     // In view when no dictionary had anything for the word; under the pop-up while it shows, with
     // nothing in it (a spinner there would keep the screen redrawing for nobody).
@@ -955,6 +1031,10 @@ export class GameDictionary {
         : `<p class="gd-status">${escapeHtml(state.message ?? '')}</p>`
       return
     }
+    if (state.kind === 'notebook') {
+      article.innerHTML = notebookEntryHtml(state.entry)
+      return
+    }
     const { entries } = this.result
     const fields = entries[this.entry]
     const expression = fields.expression || this.result.term
@@ -1026,9 +1106,19 @@ export class GameDictionary {
   renderBar() {
     const bar = this.root?.querySelector('.gd-bar')
     if (!bar) return
-    if (this.source === 'popup') return void (bar.innerHTML = this.popupHints())
+    if (this.source === 'popup' && !this.onNotebook) return void (bar.innerHTML = this.popupHints())
     const keys = this.context.input() === 'keys'
     const glyph = this.context.glyph
+    if (this.onNotebook)
+      return void (bar.innerHTML = `
+      <span class="gd-bar-group">
+        ${hint(keys ? '← →' : '◀ ▶', 'Word')}
+        ${keys ? '' : hint('LS', 'Point')}
+        ${hint(keys ? '↑ ↓' : 'RS', 'Scroll')}
+      </span>
+      <span class="gd-bar-group gd-bar-actions">
+        ${hint(keys ? 'esc' : glyph('back'), 'Back', { tone: 'cancel', action: 'close' })}
+      </span>`)
     const entries = this.result?.entries.length ?? 0
     const anki = this.context.anki() ? this.anki : 'off'
     const ankiTone = anki === 'sent' || anki === 'duplicate' ? 'ok' : anki === 'error' ? 'danger' : ''

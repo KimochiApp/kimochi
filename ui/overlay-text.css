@@ -464,3 +464,61 @@
     transition: none;
   }
 }
+
+/* --- the Notebook's terms (notebook-terms.js) -------------------------------------------- */
+/* An underline beside the text (a line down its side, for vertical text), never a change to the text:
+   its colour is the game's, or the look's. Drawn in the Notebook's indigo with a dark edge, so it
+   shows on any ground. A solid line rather than a dotted one: over a game's picture dots are lost. */
+.notebook-mark {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+  border-radius: 3px;
+  outline: 1.5px solid transparent;
+  outline-offset: 2px;
+  transition: outline-color 0.12s ease;
+}
+.notebook-mark::after {
+  content: '';
+  position: absolute;
+  inset: auto 1px -3px;
+  height: 2px;
+  border-radius: 1px;
+  background: rgb(142, 162, 255);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  transition: height 0.12s ease;
+}
+.notebook-mark[data-vertical]::after {
+  inset: 1px -3px 1px auto;
+  width: 2px;
+  height: auto;
+}
+/* Pointed at, or its card open: the whole term outlined, as one word. No fill: the mark is over the
+   text, and would tint it. */
+.notebook-mark[data-lit] {
+  outline-color: rgb(142, 162, 255);
+}
+.notebook-mark[data-lit]::after {
+  height: 3px;
+}
+.notebook-mark[data-vertical][data-lit]::after {
+  width: 3px;
+  height: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .notebook-mark,
+  .notebook-mark::after {
+    transition: none;
+  }
+}
+/* A word of a Notebook card being looked up in this window's dictionary (overlay.js
+   `lookUpFromCard`): there to be read, not seen. */
+.notebook-ghost {
+  position: absolute;
+  white-space: nowrap;
+  pointer-events: none;
+  color: rgb(0 0 0 / 0.01);
+}
+.notebook-ghost::selection {
+  background: transparent;
+}

@@ -19,6 +19,15 @@
     /* The recognised text itself (word boxes, grouped regions) is styled in overlay-text.css,
        which Settings' look previews share. */
 
+    /* The Notebook's terms, underlined over the text (notebook-terms.js, overlay-text.css). */
+    #notebook-marks {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      /* Over the Text Hooker's card (4), under the controller's outline (10). */
+      z-index: 5;
+    }
+
     /* --- hover markings ---------------------------------------------------
        Passive outlines showing what a scan will cover. Never interactive, so
        they are deliberately absent from the click-through hit regions. */
@@ -180,6 +189,7 @@
   <link rel="stylesheet" href="fonts/figtree.css" />
   <body>
     <div id="words"></div>
+    <div id="notebook-marks"></div>
     <div id="hover"></div>
     <div id="controller" data-cm-variant="halo"></div>
     <section class="pages" hidden>

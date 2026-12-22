@@ -37,6 +37,9 @@ test('D-pad can reach every expanded radial action and wrap both directions', ()
 // Exercise the real controller state machine and history DOM together. Geometry is
 // deterministic here; native input and dictionary rendering remain device gates.
 import { createController, MOUSE_IDLE_MS } from '../ui/controller.js'
+import { load } from './load.mjs'
+
+const { applyTerms } = await load('notebook-terms.js')
 
 class Element {
   constructor(tag, text = '') {
@@ -298,6 +301,41 @@ test('recent text reads archived words, B returns to its list, and B closes with
   assert.deepEqual(h.controller.hitRects(), [])
   assert.deepEqual(h.textVisible, [], 'closing archived text does not hide the live overlay')
   assert.deepEqual(h.effects(), { scans: 0, actions: 0 })
+})
+
+test('a Notebook term is one stop: its card opens instead of a lookup, and A steps into it', async (t) => {
+  const opened = []
+  const left = []
+  const controls = []
+  const terms = [{ unit: 0, start: 0, end: 3, text: 'マリエ', entryId: 'marie' }]
+  const h = controllerHarness(t, async () => [{ id: 'old', text: 'マリエ 犬', timestamp: 1 }], {
+    notebook: {
+      apply: (units) => (units[0]?.text.startsWith('マリエ') ? applyTerms(units, terms) : units),
+      lookUp: async (term) => {
+        opened.push([term.entryId, term.text])
+        return true
+      },
+      leave: () => left.push(true),
+      card: async () => null
+    },
+    popupFocusable: () => true,
+    popupControl: (control) => {
+      controls.push(control)
+      return true
+    }
+  })
+  await h.controller.recentText()
+  await h.press(0)
+  assert.deepEqual(opened, [['marie', 'マリエ']])
+  assert.deepEqual(h.lookups, [], 'the dictionary is not asked')
+  await h.press(0)
+  assert.deepEqual(controls.at(-1), { focus: 'enter' })
+  await h.press(1)
+  assert.deepEqual(controls.at(-1), { focus: 'exit' })
+  assert.equal(h.controller.mode, 'words', 'B leaves the card, not the text')
+  await h.press(15)
+  assert.equal(h.lookups.at(-1), '犬', 'one step on is past the whole term')
+  assert.ok(left.length, 'the card makes way for the dictionary')
 })
 
 test('history fetched after cancellation cannot reopen the reader or reclaim input', async (t) => {

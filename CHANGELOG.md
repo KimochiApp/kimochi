@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- **Notebook** names and terms now show in the overlay: they're underlined in the game's text and on the Text Hooker's card, and each one is looked up as a single word, even if no dictionary has it. Point at one with your lookup key, or step to it with a controller, and its Notebook card opens instead of the dictionary pop-up. It works with every dictionary, and in the full-screen dictionary too
+
 ## [1.5.4] - 2026-12-22
 
 - Windows: the mouse wheel over a dictionary pop-up now always scrolls the pop-up, with every dictionary, and the pop-up's scrollbar and its arrows work too. If your game still advances when you scroll or click in a pop-up, turn on the new **Stop pop-up scrolling from advancing the game** in Settings → Overlay. It's off by default because the pop-up takes focus while the pointer is on it, and some games pause, mute or minimize when that happens. Thanks to everyone who reported this!

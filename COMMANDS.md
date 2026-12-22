@@ -644,6 +644,32 @@ occurrence when `cardBoldWord` is on (default on).
   Log has the keyboard and keeps getting the pointer's moves over a pop-up; it does not scan
   the line under one.
 
+### Notebook terms on the overlay
+
+The overlay underlines the current session's Notebook names and terms and opens an entry's card in
+place of the dictionary's pop-up (ui/notebook-terms.js). The Log window owns the Notebook, so these
+events go between the two (frontend/texthooker/host.ts):
+
+- `notebook:terms-request` asks for `notebook:terms` `{patterns: [{entryId, text, priority}]}`,
+  longest first, which the Log also sends on every change to the Notebook and every session switch.
+- `notebook:card-request` `{id, entryId}` is answered with `notebook:card` `{id, card}`: the
+  entry as the card shows it and the card's measured size, `{entry, width, height}`, or null for an
+  entry that is gone.
+
+The overlay opens the card itself: `show_popover` with `kind: 'notebook'`, `notebookEntry`, and
+`notebookLookup`, what a word Shift-scanned inside the card is looked up in (null: nothing).
+`{engine: 'api', baseUrl, …}` is the Yomitan API, which opens the next pop-up of the stack;
+`{engine: 'overlay'}` is the dictionary the overlay hosts, which the card has none of and asks for
+by event:
+
+- `notebook:dictionary` `{op: 'word', id, text}` is answered with `notebook:dictionary-answer`
+  `{id, word}`, the word `text` starts with, or null.
+- `notebook:dictionary` `{op: 'lookup', text, sentence, offset, anchor, card}` (rectangles in
+  desktop points) opens that dictionary's pop-up beside the card.
+
+`popover:control` `{scroll?, step?, focus?}` drives the first pop-up from the controller. `focus`
+is for a Notebook card: `enter`, `exit`, `press` (its Notebook button), `up` and `down` (scroll).
+
 ### `snapshot()` and the `state` event
 
 Carries the POC fields (`revision`, `scan`, `status`, `logs`, `interactive`, `regions`,

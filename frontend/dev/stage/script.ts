@@ -53,6 +53,25 @@ export const DEFAULT_SCRIPT: StageScript = {
   }
 }
 
+/** ?notebook=1: a game that says a name no dictionary has, and the Notebook entry for it. */
+export const NOTEBOOK_SCRIPT: Pick<StageScript, 'speaker' | 'lines'> = {
+  speaker: 'レン',
+  lines: [
+    '今日《きょう》はマリエルと海《うみ》へ行《い》くんだ。',
+    '君《きみ》も一緒《いっしょ》に散歩《さんぽ》しない？'
+  ]
+}
+export const NOTEBOOK_ENTRY = {
+  id: 'mariel',
+  kind: 'person',
+  displayName: 'マリエル',
+  reading: 'まりえる',
+  description: 'The lighthouse keeper’s granddaughter. Grew up by the sea and knows every cove on the island.',
+  aliases: ['マリ'],
+  notes: ['Met on the first day, at the harbour.', 'Speaks politely to everyone but Ren.'],
+  imageDataUrl: null
+}
+
 const minutesAgo = (minutes: number): number => Date.now() - minutes * 60_000
 
 export const DEFAULT_HISTORY: StageHistoryEntry[] = [

@@ -1,18 +1,9 @@
+import { findMatches, orderPatterns, type NotebookMatch, type NotebookPattern } from '../../../ui/notebook-match'
 import type { Line, NotebookEntry, NotebookFile } from './types'
 
-export interface Pattern {
-  entryId: string
-  text: string
-  /** Higher = preferred when multiple equal-length patterns match. */
-  priority: number
-}
-
-export interface Match {
-  entryId: string
-  /** UTF-16 code-unit offsets into line.text. */
-  start: number
-  end: number
-}
+export type Pattern = NotebookPattern
+/** Offsets are into `line.text`. */
+export type Match = NotebookMatch
 
 export interface Matcher {
   version: number
@@ -55,54 +46,15 @@ export function buildPatternsFor(entry: NotebookEntry): Pattern[] {
   return out
 }
 
-function dedupePatterns(patterns: Pattern[]): Pattern[] {
-  // If two entries register the same pattern text, the higher-priority (then earlier) wins.
-  const byText = new Map<string, Pattern>()
-  for (const p of patterns) {
-    const existing = byText.get(p.text)
-    if (!existing || p.priority > existing.priority) {
-      byText.set(p.text, p)
-    }
-  }
-  return Array.from(byText.values())
+/** Every text that stands for an entry, deduplicated and longest first. */
+export function notebookPatterns(nb: NotebookFile): Pattern[] {
+  return orderPatterns(nb.entries.flatMap(buildPatternsFor))
 }
 
 export function buildMatcher(nb: NotebookFile): Matcher {
-  const all: Pattern[] = []
-  for (const entry of nb.entries) {
-    for (const p of buildPatternsFor(entry)) all.push(p)
-  }
-  const patterns = dedupePatterns(all).sort((a, b) => b.text.length - a.text.length || b.priority - a.priority)
-
-  if (patterns.length === 0) {
-    return { ...EMPTY_MATCHER, version: nb.cacheVersion }
-  }
-
-  return {
-    version: nb.cacheVersion,
-    patterns,
-    find(text: string): Match[] {
-      const out: Match[] = []
-      let i = 0
-      while (i < text.length) {
-        let hit: { p: Pattern; end: number } | null = null
-        for (const p of patterns) {
-          if (i + p.text.length > text.length) continue
-          if (text.startsWith(p.text, i)) {
-            hit = { p, end: i + p.text.length }
-            break // already longest by sort
-          }
-        }
-        if (hit) {
-          out.push({ entryId: hit.p.entryId, start: i, end: hit.end })
-          i = hit.end
-        } else {
-          i++
-        }
-      }
-      return out
-    }
-  }
+  const patterns = notebookPatterns(nb)
+  if (patterns.length === 0) return { ...EMPTY_MATCHER, version: nb.cacheVersion }
+  return { version: nb.cacheVersion, patterns, find: (text) => findMatches(patterns, text) }
 }
 
 /* ── Memoization ───────────────────────────────────────────────────────── */

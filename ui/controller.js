@@ -39,13 +39,11 @@ import {
   dominantVertical,
   readingUnits,
   segmentAcross,
-  runsOnInto,
-  nodePosition,
-  lineRects,
   offsetInNodes,
   segmentText,
   SCAN_LENGTH
 } from './word-nav.js'
+import { boxUnits, nodesOf, spanRange, union, wordRect, wordSegments as segmentsOf } from './text-units.js'
 import { ControllerHistory } from './controller-history.js'
 import { ControllerCard, nextLook, stepValue, CARD_LOOKS, hookSummary, threadChoices } from './controller-card.js'
 import { stickTravel } from './region-select.js'
@@ -185,6 +183,8 @@ export function scrollSpeed(y) {
  *   where the engine's pop-up must go (overlay points) instead of beside the word it looks up, for
  *   the full-screen dictionary with an engine pop-up; null puts it back to the engine's own placing
  * @param {() => boolean} [context.popupShowing] whether the engine's pop-up is showing now
+ * @param {{apply: (units: object[]) => object[], lookUp: (term: object) => Promise<boolean>, leave: () => void, card: (entryId: string) => Promise<object|null>}} [context.notebook]
+ *   the Notebook's terms (ui/notebook-terms.js): each one stop, opening its own card
  * @param {() => (string[]|null)} [context.sections] the drawn scan's sections as the Log shows them
  *   (ui/log-sections.js `logSections`), for the full-screen dictionary; null when there are none
  */
@@ -315,12 +315,17 @@ export function createController(context) {
         onClose: () => void (historical ? backToHistory() : close()),
         log: (record) => context.log(record),
         lookupInPopup: (range, rect, request) => popupLookup(range, rect, request),
-        popupFocusable: () => Boolean(context.popupFocusable?.())
+        popupFocusable: () => Boolean(context.popupFocusable?.()),
+        notebookCard: (entryId) => context.notebook?.card(entryId) ?? null,
+        closePopup: () => {
+          context.popupControl({ focus: 'exit' })
+          context.dismiss()
+        }
       })
     : null
 
   /** The full-screen dictionary is showing the engine's own pop-up, not the Yomitan API's entries. */
-  const enginePopup = () => mode === 'dictionary' && fullView?.source === 'popup'
+  const enginePopup = () => mode === 'dictionary' && fullView?.source === 'popup' && !fullView.onNotebook
 
   const menu = new RadialMenu(host, {
     onChoose: (id) => void choose(id),
@@ -1216,61 +1221,15 @@ export function createController(context) {
   // --- word mode -------------------------------------------------------------
 
   /**
-   * The scan's text in reading order, one unit per run of text a lookup ranges over: the box's text
-   * in word mode (each of its lines, for a block drawn line by line), and each laid-out line or
-   * word of a group in grouped mode. A run is drawn as one text node, or as several when its glyphs
-   * were placed one by one (ui/render.js `appendRunText`: plain text between `.ocr-glyph` spans);
-   * the unit is all of them (`nodes`), its text theirs joined, which is the box's own text.
+   * The scan's text in reading order, one unit per run of text a lookup ranges over
+   * (text-units.js `boxUnits`), with the Text Hooker card's lines.
    */
   function readUnits() {
     if (historical) return history.units()
-    const units = []
-    for (const element of context.words.children) {
-      if (!element.dataset?.ocrWordBox) continue
-      const vertical = element.classList.contains('ocr-vertical')
-      const current = element.querySelector('.ocr-word-current')
-      const runs = [...element.querySelectorAll('.ocr-run')]
-      const holders = runs.length ? runs : current ? [current] : []
-      for (const holder of holders) {
-        const nodes = runTextNodes(holder)
-        if (!nodes.length) continue
-        const range = document.createRange()
-        range.setStart(nodes[0], 0)
-        range.setEnd(nodes[nodes.length - 1], nodes[nodes.length - 1].length)
-        const { left, top, width, height } = range.getBoundingClientRect()
-        units.push({
-          element,
-          node: nodes[0],
-          nodes,
-          text: nodes.map((node) => node.textContent).join(''),
-          vertical,
-          // Ends in a word the line broke, which runs straight on into the next (render.js).
-          joinsNext: holder.classList.contains('ocr-joins-next'),
-          box: { x: left, y: top, width, height }
-        })
-      }
-    }
+    const units = boxUnits(context.words)
     // Text drawn outside the scan's boxes: the Text Hooker's card.
     for (const extra of context.extraUnits?.() ?? []) units.push(extra)
     return readingUnits(units, dominantVertical(units), words())
-  }
-
-  /**
-   * The text nodes a run's text is drawn with, in order: its own, and those of the glyphs placed
-   * one by one (`.ocr-glyph`). Not the joiner that follows a run, which is no part of its text.
-   */
-  function runTextNodes(holder) {
-    const text = (parent) => [...parent.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE)
-    return [...holder.childNodes]
-      .flatMap((child) =>
-        child.nodeType === Node.TEXT_NODE ? [child] : child.classList?.contains('ocr-glyph') ? text(child) : []
-      )
-      .filter((node) => node.length)
-  }
-
-  /** A unit's text nodes: one, except a box whose glyphs were placed one by one (`readUnits`). */
-  function nodesOf(unit) {
-    return unit.nodes ?? [unit.node]
   }
 
   /** Lean the right stick: scroll the popup until it is back at rest. */
@@ -1315,8 +1274,9 @@ export function createController(context) {
     hidePointer()
     leavePopup()
     pointer.targets = null
-    wordCursor = new WordCursor(segmented)
-    charCursor = new WordCursor(characterUnits(segmented))
+    // A Notebook term is one stop either way, however the dictionary split it.
+    wordCursor = new WordCursor(notebookStops(segmented))
+    charCursor = new WordCursor(notebookStops(characterUnits(segmented)))
     // Text the dictionary matched nothing in still has characters to step through.
     if (unit === 'word' && !wordCursor.words.length && charCursor.words.length) unit = 'char'
     cursor = unit === 'word' ? wordCursor : charCursor
@@ -1333,6 +1293,11 @@ export function createController(context) {
     }
     render()
     if (driver === 'controller') void lookup()
+  }
+
+  /** `units` with the Notebook's terms as their own stops (`context.notebook`). */
+  function notebookStops(units) {
+    return context.notebook?.apply(units) ?? units
   }
 
   /**
@@ -1388,8 +1353,10 @@ export function createController(context) {
     // finely the engine boxed it. Without sections (no grouped scan), the drawn boxes as they are.
     const sections = (historical ? history.sections() : (context.sections?.() ?? [])).map(sectionText).filter(Boolean)
     const segmented = sections.length
-      ? await Promise.all(sections.map(async (text) => ({ text, tokens: await segmentText(text, parse, words()) })))
-      : await segmentAcross(readUnits(), (text) => segmentText(text, parse, words()), words())
+      ? await Promise.all(
+          sections.map(async (text) => notebookStops([{ text, tokens: await segmentText(text, parse, words()) }])[0])
+        )
+      : notebookStops(await segmentAcross(readUnits(), (text) => segmentText(text, parse, words()), words()))
     if (ticket !== generation || mode !== 'dictionary') return
     context.log({
       check: 'controller-dictionary',
@@ -1562,126 +1529,12 @@ export function createController(context) {
   }
 
   function rangeFor(word) {
-    return spanRange(word.unit, word.start, word.end - word.start)
+    return spanRange(cursor.units, word.unit, word.start, word.end - word.start)
   }
 
-  /**
-   * `length` characters from (unit, start), running on through the next units in reading order
-   * where they reach past the unit's end (a word OCR split across boxes, or a lookup reading on),
-   * as far as the text goes.
-   */
-  function spanRange(unitIndex, start, length) {
-    const unit = cursor.units[unitIndex]
-    if (!unit.node.isConnected) return null
-    const range = document.createRange()
-    const first = nodePosition(nodesOf(unit), start)
-    range.setStart(first.node, first.offset)
-    let remaining = length
-    for (let index = unitIndex; index < cursor.units.length; index++) {
-      const next = cursor.units[index]
-      if (!next.node.isConnected) break
-      if (index > unitIndex && !runsOnInto(cursor.units[index - 1], next)) break
-      const from = index === unitIndex ? start : 0
-      const take = Math.min(next.text.length - from, remaining)
-      const last = nodePosition(nodesOf(next), from + take, true)
-      range.setEnd(last.node, last.offset)
-      remaining -= take
-      if (remaining <= 0) break
-    }
-    return range
-  }
-
-  function wordRect(range) {
-    const rects = [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0)
-    if (!rects.length) return range.getBoundingClientRect()
-    return union(
-      rects.map((rect) => ({
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height
-      }))
-    )
-  }
-
-  function union(rects) {
-    const left = Math.min(...rects.map((rect) => rect.x))
-    const top = Math.min(...rects.map((rect) => rect.y))
-    const right = Math.max(...rects.map((rect) => rect.x + rect.width))
-    const bottom = Math.max(...rects.map((rect) => rect.y + rect.height))
-    return { left, top, width: right - left, height: bottom - top }
-  }
-
-  /**
-   * Where the word is on the source, one rectangle per line it spans.
-   *
-   * A word-mode box's characters come from the runs its text is fitted with (`charRects`), which
-   * hold even while the box's text is hidden and its lookahead carries the next boxes' words.
-   * Grouped text, and a block's lines, are laid over the source as drawn, so there the drawn text
-   * is where the word is.
-   */
+  /** Where a word is on the source, one rectangle per line it spans (text-units.js). */
   function wordSegments(word, range) {
-    const lines = new Map()
-    // The word's characters in its own box, then any it runs on into the next boxes.
-    let start = word.start
-    let remaining = word.end - word.start
-    for (let index = word.unit; index < cursor.units.length && remaining > 0; index++) {
-      const unit = cursor.units[index]
-      const cells = unit.history ? null : context.charRects?.(unit.element)
-      if (!cells) return domSegments(word, range)
-      const end = Math.min(unit.text.length, start + remaining)
-      for (let at = start; at < end; at++) {
-        const cell = cells[at]
-        if (!cell) continue
-        const key = `${index}:${cell.line}`
-        if (!lines.has(key)) lines.set(key, [])
-        lines.get(key).push(cell)
-      }
-      remaining -= end - start
-      start = 0
-    }
-    return lines.size ? [...lines.values()].map(union) : [wordRect(range)]
-  }
-
-  /**
-   * `wordSegments` for text laid out by the page rather than fitted to a scan's runs (the Text
-   * Hooker's card, the recent text): each character's own rectangle, a piece per line it is on.
-   * Not the range's rectangles joined: a word the card wraps would cover both rows end to end (the
-   * whole card), and a word starting a row can bring a sliver from the end of the row before.
-   */
-  function domSegments(word, range) {
-    const cells = []
-    let start = word.start
-    let remaining = word.end - word.start
-    for (let index = word.unit; index < cursor.units.length && remaining > 0; index++) {
-      const unit = cursor.units[index]
-      if (index > word.unit && !runsOnInto(cursor.units[index - 1], unit)) break
-      if (!unit.node.isConnected) break
-      const nodes = nodesOf(unit)
-      const end = Math.min(unit.text.length, start + remaining)
-      for (let at = start; at < end; at++) cells.push(characterRect(nodes, at))
-      remaining -= end - start
-      start = 0
-    }
-    const lines = lineRects(cells, Boolean(cursor.units[word.unit]?.vertical))
-    return lines.length ? lines : [wordRect(range)]
-  }
-
-  /** Where one character of a unit is drawn: the widest of its range's rectangles (a character
-   * at a wrap can also report an empty one where the line before ends), or null. */
-  function characterRect(nodes, at) {
-    const from = nodePosition(nodes, at)
-    const to = nodePosition(nodes, at + 1, true)
-    if (!from || !to) return null
-    const range = document.createRange()
-    range.setStart(from.node, from.offset)
-    range.setEnd(to.node, to.offset)
-    let best = null
-    for (const rect of range.getClientRects()) {
-      if (rect.width > 0 && rect.height > 0 && (!best || rect.width * rect.height > best.width * best.height))
-        best = rect
-    }
-    return best && { left: best.left, top: best.top, width: best.width, height: best.height }
+    return segmentsOf(cursor.units, word, range, context.charRects)
   }
 
   /** The outline pieces, one per line, reusing what is there so a one-line move glides. */
@@ -1812,7 +1665,7 @@ export function createController(context) {
     const line = cursor.lines[word.line]
     const rects = segments.map((segment) => segment.getBoundingClientRect())
     if (line && line.end > line.start) {
-      const range = spanRange(line.unit, line.start, line.end - line.start)
+      const range = spanRange(cursor.units, line.unit, line.start, line.end - line.start)
       if (range) rects.push(...wordSegments({ unit: line.unit, start: line.start, end: line.end }, range))
     }
     return rects.filter((rect) => rect && rect.width > 0 && rect.height > 0)
@@ -1844,7 +1697,13 @@ export function createController(context) {
     const basic = (glyph, label, tone) => ({ html: hint(glyph, label, tone), basic: true })
     const extra = (glyph, label, tone) => ({ html: hint(glyph, label, tone), basic: false })
     let hints
-    if (layer === 'popup') {
+    if (layer === 'popup' && cursor?.current?.notebook) {
+      hints = [
+        basic(keys ? '↑ ↓' : '▲ ▼', 'Scroll'),
+        basic(keys ? 'return' : glyphOf('confirm'), 'Open in Notebook', 'confirm'),
+        basic(keys ? 'esc' : glyphOf('back'), 'Back to text', 'cancel')
+      ]
+    } else if (layer === 'popup') {
       hints = keys
         ? [basic(dirs.all, 'Choose'), basic('return', 'Press', 'confirm'), basic('esc', 'Back to text', 'cancel')]
         : [
@@ -1952,10 +1811,23 @@ export function createController(context) {
     const unit = cursor.units[word.unit]
     // From the word on, past the end of its box when the text runs on, as a mouse lookup reads:
     // every dictionary finds the longest match from there itself (作った, not 作).
-    const ahead = spanRange(word.unit, word.start, SCAN_LENGTH)
+    const ahead = spanRange(cursor.units, word.unit, word.start, SCAN_LENGTH)
     // A new lookup replaces the popup's entries, and the focus on its buttons with them.
     leavePopup()
     const ticket = ++lookups
+    if (word.notebook) {
+      const opened = await context.notebook.lookUp({
+        entryId: word.notebook,
+        text: word.text,
+        rect: outlineRect(word, range),
+        range,
+        sentence: unit.sentence ?? unit.text
+      })
+      if (ticket === lookups && cursor?.current === word)
+        showHud(opened ? null : `Couldn’t open ${word.text} from the Notebook`, { notice: !opened })
+      return
+    }
+    context.notebook?.leave()
     try {
       if (context.popupType() === 'custom-api') {
         const rect = wordRect(range)
@@ -2055,8 +1927,8 @@ export function createController(context) {
       if (!cursor.fit(length)) return
       context.log({ check: 'controller-fit-match', length })
       render()
-    } else if (cursor === charCursor && length > 1) {
-      charMatch = { word, length }
+    } else if (cursor === charCursor && Math.min(length, cursor.room()) > 1) {
+      charMatch = { word, length: Math.min(length, cursor.room()) }
       context.log({ check: 'controller-fit-match', length, character: true })
       render()
     }

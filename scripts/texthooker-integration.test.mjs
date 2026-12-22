@@ -28,6 +28,14 @@ function bundle() {
             path: args.path,
             namespace: 'mock'
           }))
+          // Measuring a card needs a page to draw it in.
+          builder.onResolve({ filter: /lib\/notebookCardSize$/ }, (args) => ({
+            path: args.path,
+            namespace: 'card-size'
+          }))
+          builder.onLoad({ filter: /.*/, namespace: 'card-size' }, () => ({
+            contents: 'export const notebookCardSize = () => ({ width: 320, height: 200 })'
+          }))
           builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({
             contents: `const env=globalThis[${JSON.stringify(ENV_KEY)}]; export const {listen,emit,invoke,writeText,getSetting,setSetting,onSettingsChange,BaseDirectory,exists,mkdir,readTextFile,writeTextFile,readFile,writeFile,remove,rename,open,save,getCurrentWindow}=env;`
           }))
@@ -260,6 +268,30 @@ test('notebook edits and images use the owner and survive a session round trip',
   await h.call('sessions', 'switchSession', [original])
   assert.equal(h.snapshot().notebook.entries[0].notes[0].text, '幼なじみ')
   assert.equal(h.snapshot().notebook.entries[0].images.length, 1)
+})
+
+test("the overlay is told what the session's Notebook has, and gets an entry's card (#496)", async () => {
+  const h = await harness()
+  const told = []
+  const cards = []
+  await h.env.listen('notebook:terms', (event) => told.push(event.payload.patterns.map((p) => p.text)))
+  await h.env.listen('notebook:card', (event) => cards.push(event.payload))
+  const original = h.snapshot().sessions.activeId
+  const person = await h.call('notebook', 'createPerson', [{ family: '田中', given: '花子' }])
+  assert.ok(told.at(-1).includes('田中花子'))
+  await h.emit('notebook:card-request', { id: 'a', entryId: person.id })
+  await h.emit('notebook:card-request', { id: 'b', entryId: 'gone' })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(cards.find((card) => card.id === 'a').card.entry.displayName, '田中 花子')
+  assert.equal(cards.find((card) => card.id === 'a').card.height, 200)
+  assert.equal(cards.find((card) => card.id === 'b').card, null)
+  // Another session's Notebook is another list, and an overlay that starts late asks for it.
+  await h.call('sessions', 'createSession', ['Other'])
+  assert.deepEqual(told.at(-1), [])
+  await h.call('sessions', 'switchSession', [original])
+  told.length = 0
+  await h.emit('notebook:terms-request')
+  assert.ok(told.at(-1).includes('田中花子'))
 })
 
 test('matching normalizes case and spacing, avoids ambiguous app matches, and does not associate displays', async () => {

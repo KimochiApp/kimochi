@@ -12,6 +12,7 @@ import * as replacements from './core/replacements'
 import { ingestText, preparedText } from './core/ingest'
 import { flushHistory, setHistorySource } from './core/history'
 import { loadSettings, getSettings } from './lib/settings'
+import { notebookPatterns } from './lib/nameMatch'
 import { loadLanguage } from './core/language'
 import { acceptSnapshot, setLocalHost, type ReaderSnapshot } from './bridge'
 import { matchedSession, sourceKey, type SourceName } from './source-sessions'
@@ -390,6 +391,19 @@ export function startHostForLog(): Promise<void> {
   void startHost().catch(() => undefined)
   return coreStartup!
 }
+/** What the current session's Notebook entries are written as, for the overlay to find in the
+ * text (ui/notebook-terms.js). */
+function tellTerms(): void {
+  void emit('notebook:terms', { patterns: notebookPatterns(notebook.getNotebook()) })
+}
+/** One entry as its pop-up card shows it, and the card's size, measured here; null once it is gone. */
+async function notebookCard(entryId: string): Promise<unknown> {
+  const entry = notebook.getEntry(entryId)
+  if (!entry) return null
+  const serialized = await notebook.serializeEntryForPopover(entry)
+  const { notebookCardSize } = await import('./lib/notebookCardSize')
+  return { entry: serialized, ...notebookCardSize(serialized) }
+}
 export function startHost(): Promise<void> {
   if (!startup) {
     // Register all event listeners in parallel with disk reads instead of serially after them.
@@ -446,6 +460,13 @@ export function startHost(): Promise<void> {
           (error) => emit('reader:response', { id, error: String(error) })
         )
       }),
+      listen('notebook:terms-request', () => tellTerms()),
+      listen<{ id: string; entryId: string }>('notebook:card-request', (e) => {
+        const { id, entryId } = e.payload
+        void notebookCard(entryId)
+          .catch(() => null)
+          .then((card) => emit('notebook:card', { id, card }))
+      }),
       listen<{ source?: SourceName; sessionSource?: SourceName | null }>('state', (e) => {
         // Gaming Mode with the screen chosen: the game being played names the session.
         const source = e.payload.sessionSource ?? e.payload.source
@@ -472,6 +493,7 @@ export function startHost(): Promise<void> {
       })
     ])
 
+    notebook.subscribeNotebook(tellTerms)
     const manifestReady = Promise.all([
       invoke<ArrayBuffer | number[]>('boot_log_bundle')
         .then(decodeBootBundle)

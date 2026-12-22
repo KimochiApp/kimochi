@@ -1201,6 +1201,8 @@ const note = (what: string, detail: unknown): null => {
 function listenForPopover(): void {
   window.addEventListener('message', (event: MessageEvent) => {
     const data = event.data as { type?: string; theme?: string; payload?: unknown } | null
+    // The controller driving the card (the overlay stage).
+    if (data?.type === 'kimochi-preview-popover-control') return void emit('popover:control', data.payload)
     if (data?.type !== 'kimochi-preview-popover') return
     void emit('popover:theme', data.theme === 'dark' ? 'dark' : 'light').then(() => emit('popover:show', data.payload))
   })

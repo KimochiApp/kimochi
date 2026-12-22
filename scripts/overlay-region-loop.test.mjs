@@ -98,6 +98,7 @@ function fixture() {
     document: { querySelectorAll: () => [] },
     popupRects: () => [],
     popupShown: () => false,
+    notebook: { active: null, tick() {} },
     cleared: 0,
     window: { getSelection: () => ({ removeAllRanges: () => context.cleared++ }) },
     innerWidth: 800,

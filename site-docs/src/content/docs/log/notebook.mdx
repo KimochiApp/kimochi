@@ -1,6 +1,6 @@
 ---
 title: Notebook
-description: Keep the characters, places and things of a story, recognise their names in the Log, and import a cast from VNDB.
+description: Keep the characters, places and things of a story, recognise their names in the Log and the overlay, and import a cast from VNDB.
 ---
 
 import Screenshot from '../../../components/Screenshot.astro'
@@ -34,7 +34,7 @@ Click an entry to open its editor beside the list:
   The **Reading** fields are for Japanese only, and hidden in other languages.
 - **Description**, **Aliases** (press <kbd>Return</kbd> or a comma to add one), **Notes** and
   **Images** (paste or drop them in).
-- **Match this entry** recognises its name and aliases in the Log; for characters, **Match given name
+- **Match this entry** recognises its name and aliases in the Log and the overlay; for characters, **Match given name
   alone** also matches the given name by itself.
 
 <Screenshot id="notebook-editor" alt="The Notebook editor for 岡部 倫太郎: names and readings, aliases, matching switches and a description." width={900} />
@@ -45,6 +45,16 @@ Matched names show as chips in the Log. Click one for a card with its kind, nick
 **Open in Notebook**.
 
 <Screenshot id="notebook-chips" alt="The Log, with names such as 助手 and オカリン shown as notebook chips." width={720} />
+
+## In the overlay
+
+Names and terms from the current session's Notebook are underlined in the game's text and on the Text
+Hooker's card. Each one counts as a single word, even when your dictionary would split it or doesn't
+have it. Look it up as you would any word, with your lookup key or with a controller in Read along,
+and its Notebook card opens instead of the dictionary pop-up.
+
+An entry shows only while **Match this entry** is on. To keep ordinary words working, the overlay
+leaves out a name that is only part of a longer word: 光 isn't marked in 観光, or レナ in レナード.
 
 ## Import from VNDB
 

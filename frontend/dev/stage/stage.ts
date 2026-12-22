@@ -59,6 +59,9 @@
  *   ?entry=<n>       dictionary=full: step on n entries (RB) for the lit word
  *   ?anki=idle (default) | duplicate | off   dictionary=full: Add to Anki ready, the card already
  *                    in Anki, or Anki not set up
+ *   ?notebook=1      the game says マリエル, who is in the Notebook: marked in the text, her card in
+ *                    place of the pop-up (ui/notebook-terms.js), with Shift held over the name,
+ *                    in the controller scenes and in hook-card
  *   ?read=1          controller-history: open the chosen entry's words
  *   ?crop=1          overlay-hover: the saved crop's outline too (default: the window outline only)
  *   ?initial=1       region-select: open with a box drawn, ready to adjust
@@ -104,7 +107,17 @@ import type { Annotation } from '@ui/annotations'
 import { logSections } from '@ui/log-sections.js'
 import { studioJson } from '../studio/bridge'
 import { drawGame, gamePicture, type Game, type GameKind } from './game'
-import { DEFAULT_HISTORY, DEFAULT_SCRIPT, lookupWord, plainText, type StageScript } from './script'
+import {
+  DEFAULT_HISTORY,
+  DEFAULT_SCRIPT,
+  NOTEBOOK_ENTRY,
+  NOTEBOOK_SCRIPT,
+  lookupWord,
+  plainText,
+  type StageScript
+} from './script'
+import { createNotebookTerms } from '@ui/notebook-terms.js'
+import { boxUnits } from '@ui/text-units.js'
 import { sampleFor } from '@ui/language-samples'
 import { createReadingPause } from '@ui/reading-pause'
 import '@ui/game-dictionary.css'
@@ -146,6 +159,7 @@ const language = params.get('language') ?? 'ja'
 const languageSample = language === 'ja' ? null : sampleFor(language)
 const script: StageScript = {
   ...DEFAULT_SCRIPT,
+  ...(flag('notebook') ? NOTEBOOK_SCRIPT : {}),
   ...(languageSample ? { speaker: '', lines: [languageSample.sentence], words: {} } : {}),
   ...(studioJson<Partial<StageScript>>('script') ?? {})
 }
@@ -198,6 +212,8 @@ function toast(message: string): void {
 
 // --------------------------------------------------------------- the game and its text
 
+/** The Notebook's terms (?notebook=1), once the pop-up they open in is set up below. */
+let notebook: ReturnType<typeof createNotebookTerms> | null = null
 let game: Game = { area: { x: 0, y: 0, width: innerWidth, height: innerHeight }, annotations: [] }
 // The Text Hooker shows its line in a card (hook-card scene), and draws nothing from OCR.
 let textVisible = scene !== 'hook-card'
@@ -232,6 +248,10 @@ function grouping(): Record<string, unknown> {
 }
 
 function draw(): void {
+  drawText()
+  notebook?.refresh(true)
+}
+function drawText(): void {
   if (!textVisible) return renderer.clear()
   const { area } = game
   const typeface = params.get('typeface') === 'manga' ? { typeface: 'manga' } : {}
@@ -356,6 +376,84 @@ async function showPopup(
   )
 }
 
+/** A Notebook card, as native places and shows it (`show_popover`, kind `notebook`). */
+async function showNotebookCard(args: {
+  anchor: { x: number; y: number; height: number }
+  width: number
+  height: number
+  notebookEntry: unknown
+}): Promise<void> {
+  const { anchor } = args
+  // reader-popup.html insets the card for its shadow.
+  const inset = 16
+  const width = args.width + inset * 2
+  const height = args.height + inset * 2
+  const below = anchor.y + anchor.height + height <= innerHeight
+  Object.assign(popup.style, {
+    left: `${Math.max(0, Math.min(innerWidth - width, anchor.x - inset))}px`,
+    top: `${below ? anchor.y + anchor.height - inset + 8 : Math.max(0, anchor.y - height + inset - 6)}px`,
+    width: `${width}px`,
+    height: `${height}px`,
+    // The page's own scheme, or the browser backs the frame with a solid ground.
+    colorScheme: theme
+  })
+  await popupFrame()
+  // Put away while the frame loaded (native's lookup generation).
+  if (!notebook?.active) return
+  popup.hidden = false
+  shown = null
+  const payload = { kind: 'notebook', entry: args.notebookEntry, sentence: null }
+  popup.contentWindow?.postMessage({ type: 'kimochi-preview-popover', theme, payload }, location.origin)
+}
+
+if (flag('notebook')) {
+  const on = new Map<string, (event: { payload: unknown }) => void>()
+  const answers: Record<string, (payload: { id?: string }) => void> = {
+    'notebook:terms-request': () =>
+      on.get('notebook:terms')?.({
+        payload: { patterns: [{ entryId: NOTEBOOK_ENTRY.id, text: NOTEBOOK_ENTRY.displayName, priority: 1 }] }
+      }),
+    'notebook:card-request': ({ id }) =>
+      on.get('notebook:card')?.({ payload: { id, card: { entry: NOTEBOOK_ENTRY, width: 320, height: 326 } } }),
+    'popover:control': (payload) =>
+      popup.contentWindow?.postMessage({ type: 'kimochi-preview-popover-control', payload }, location.origin)
+  }
+  notebook = createNotebookTerms({
+    layer: document.querySelector<HTMLElement>('#notebook-marks')!,
+    units: () => [...boxUnits(words), ...cardUnits()],
+    stamp: () => [game],
+    charRects: (element: HTMLElement) =>
+      renderer.mode === 'words' && words.contains(element) ? renderer.charRects(element) : null,
+    covered: () => false,
+    words: () => undefined,
+    origin: () => ({ x: 0, y: 0 }),
+    lookup: () => null,
+    shown: () => undefined,
+    quietEngine: () => hidePopup(),
+    replaces: () => false,
+    invoke: async (command: string, args: object) =>
+      command === 'show_popover'
+        ? showNotebookCard(args as Parameters<typeof showNotebookCard>[0])
+        : (hidePopup(), undefined),
+    emit: async (event: string, payload?: unknown) => answers[event]?.((payload ?? {}) as { id?: string }),
+    listen: async (event: string, handler: (event: { payload: unknown }) => void) => void on.set(event, handler),
+    log: (record: object) => void log.push(record)
+  })
+}
+
+/** The Text Hooker card's rows (hook-card scene), as overlay.js `hookCardUnits` reads them. */
+function cardUnits(): object[] {
+  const text = document.querySelector<HTMLElement>('.hook-card .hook-card-text')
+  if (!text) return []
+  return [...text.querySelectorAll('.hook-card-row')].flatMap((row) => {
+    const node = row.firstChild
+    if (node?.nodeType !== Node.TEXT_NODE) return []
+    const { x, y, width, height } = row.getBoundingClientRect()
+    const own = { sentence: text.textContent, vertical: false, box: { x, y, width, height } }
+    return [{ element: text.closest('.hook-card'), node, text: node.textContent ?? '', ...own }]
+  })
+}
+
 function hidePopup(): void {
   popup.hidden = true
   delete popup.dataset.focused
@@ -444,6 +542,7 @@ const controller = createController({
     return true
   },
   popupControl: (control: { focus?: string; step?: number; scroll?: number }) => {
+    if (notebook?.active) return notebook.control(control as Parameters<typeof notebook.control>[0])
     if (control.focus === 'enter') {
       if (popup.hidden) return false
       popup.dataset.focused = ''
@@ -457,7 +556,9 @@ const controller = createController({
     if (control.focus === 'audio') toast('Plays the word’s audio')
     return !popup.hidden
   },
-  popupFocusable: () => popupType === 'yomitan' || popupType === 'owotan' || popupType === 'hachidori',
+  notebook: notebook ?? undefined,
+  popupFocusable: () =>
+    Boolean(notebook?.active) || popupType === 'yomitan' || popupType === 'owotan' || popupType === 'hachidori',
   redraw: () => draw(),
   dictionary: () => null,
   popupType: () => (popupType === 'yomitan' ? 'builtin' : popupType),
@@ -503,7 +604,10 @@ const controller = createController({
       const r = element.getBoundingClientRect()
       return x >= r.left - 32 && x <= r.right + 32 && y >= r.top - 32 && y <= r.bottom + 32
     }),
-  dismiss: () => hidePopup(),
+  dismiss: () => {
+    notebook?.dismiss()
+    hidePopup()
+  },
   placePopup: (rect: typeof popupTarget) => {
     popupTarget = rect
     log.push({ check: 'stage-place-popup', rect })
@@ -522,6 +626,9 @@ const controller = createController({
 window.addEventListener('mousemove', (event) => {
   renderer.setPointer(event.clientX, event.clientY)
   controller.pointer(event.clientX, event.clientY)
+  if (controller.drivesLookups) return
+  notebook?.hover({ x: event.clientX, y: event.clientY })
+  notebook?.scan(event.clientX, event.clientY, event.shiftKey)
 })
 words.addEventListener('mousemove', () => controller.mouseActivity())
 words.addEventListener('click', () => controller.mouseUsed())
@@ -859,6 +966,7 @@ async function hookCard(): Promise<void> {
     surface: look === 'blend' ? stageSurface.surface : undefined,
     opacity: 1
   })
+  notebook?.refresh(true)
   if (flag('armed')) card.pointer(left + 4, top + 4, false, true)
   if (flag('lookup')) {
     const word = params.get('word') ?? '天気'
