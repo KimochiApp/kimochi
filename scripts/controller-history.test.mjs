@@ -936,3 +936,38 @@ test('Gaming Mode: once Gamescope hides the resting system cursor, ours is drawn
   assert.ok(!cursor.classList.contains('cm-free-cursor-mouse'))
   assert.equal(cursor.style.transform, 'translate(45px, 35px)')
 })
+
+/** Open the radial menu and answer its root element, as the overlay would show it. */
+async function openRadialMenu(t, overrides) {
+  const h = controllerHarness(t, async () => [], overrides)
+  await h.controller.toggle('keys')
+  assert.equal(h.controller.mode, 'menu')
+  return { ...h, root: h.host.querySelector('.cm-root') }
+}
+
+test('the radial menu takes the mouse over its ring alone unless the overlay asks for the whole screen', async (t) => {
+  const h = await openRadialMenu(t)
+  assert.deepEqual(h.controller.hitRects(), [{ x: 10, y: 20, width: 240, height: 30 }])
+  assert.equal(h.root.classList.contains('cm-whole-screen'), false)
+  assert.equal(h.root.listeners.has('click'), false)
+})
+
+test('on Wayland the open radial menu takes the mouse everywhere, so a confined pointer can reach it', async (t) => {
+  const h = await openRadialMenu(t, { menuTakesScreen: () => true })
+  assert.deepEqual(h.controller.hitRects(), [{ x: 0, y: 0, width: 1280, height: 800 }])
+  assert.equal(h.root.classList.contains('cm-whole-screen'), true)
+  const click = h.root.listeners.get('click')
+  // Centred on 640, 400: the hub, a segment and the rim are the ring's own.
+  for (const [clientX, clientY] of [
+    [640, 400],
+    [640, 250],
+    [880, 400]
+  ])
+    click({ clientX, clientY })
+  assert.equal(h.controller.mode, 'menu', 'a click on the ring is not a click away')
+  click({ clientX: 60, clientY: 700 })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(h.controller.mode, 'idle', 'a click outside the ring closes the menu')
+  assert.deepEqual(h.controller.hitRects(), [], 'the mouse goes straight back to the game')
+  assert.deepEqual(h.nav, [true, false])
+})

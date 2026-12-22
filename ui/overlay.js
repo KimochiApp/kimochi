@@ -991,6 +991,11 @@ controller = createController({
       ? Boolean(extensionHost()?.popupFocusable?.())
       : (setting('yomitanSettings')?.popupType ?? 'builtin') !== 'custom-api',
   redraw: () => draw(),
+  // Wayland: a game can confine the pointer to its surface, and the compositor then stops it at the
+  // edge of any other surface's input region. With only the ring taking the mouse, the pointer could
+  // not get onto the menu from outside it (seen on niri). With the overlay under the pointer from the
+  // moment the menu opens, the game's confinement ends until it closes. Gaming Mode routes input itself.
+  menuTakesScreen: () => waylandSession && !nativeGamescope,
   // The Text Hooker's card, for the game menu's Card panel (ui/controller-card.js).
   card: {
     opacities: HOOK_CARD_OPACITIES,
@@ -7066,7 +7071,8 @@ window.addEventListener(
     // The box under a real pointer is lit before the engine sees the event (`flushPointer`):
     // this listener is registered before any content script. It may come before or after
     // host/linux-scan-input.js, whose corrected copy counts as real too (`isRealPointer`).
-    if (extensionHosted && !controller.drivesLookups) {
+    // Not under the radial menu, which can have the mouse everywhere (`menuTakesScreen`).
+    if (extensionHosted && !controller.drivesLookups && controller.mode !== 'menu') {
       renderer.setPointer(event.clientX, event.clientY)
       renderer.flushPointer()
     }

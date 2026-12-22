@@ -185,6 +185,8 @@ export function scrollSpeed(y) {
  *   where the engine's pop-up must go (overlay points) instead of beside the word it looks up, for
  *   the full-screen dictionary with an engine pop-up; null puts it back to the engine's own placing
  * @param {() => boolean} [context.popupShowing] whether the engine's pop-up is showing now
+ * @param {() => boolean} [context.menuTakesScreen] whether the radial menu takes the mouse over the
+ *   whole overlay while it is open, rather than only over its ring
  * @param {() => (string[]|null)} [context.sections] the drawn scan's sections as the Log shows them
  *   (ui/log-sections.js `logSections`), for the full-screen dictionary; null when there are none
  */
@@ -324,7 +326,8 @@ export function createController(context) {
 
   const menu = new RadialMenu(host, {
     onChoose: (id) => void choose(id),
-    onClose: () => void close()
+    onClose: () => void close(),
+    wholeScreen: () => Boolean(context.menuTakesScreen?.())
   })
   const controls = new ControllerInput((command) => {
     if (command.type !== 'aim' && command.type !== 'scroll' && command.type !== 'rstick') note('command', command)

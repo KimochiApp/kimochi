@@ -24,6 +24,10 @@
   position: absolute;
   inset: 0;
 }
+/* The menu takes the mouse everywhere, not only over its ring (radial-menu.js `wholeScreen`). */
+.cm-root.cm-whole-screen:not(.cm-leaving) {
+  pointer-events: auto;
+}
 .cm-history {
   position: absolute;
   transform: translate(-50%, -50%);
