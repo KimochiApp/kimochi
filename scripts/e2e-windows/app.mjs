@@ -76,10 +76,12 @@ export function closeAll() {
   for (const c of connections) c.close()
   connections.clear()
 }
-/** The page whose address or title contains `match`; `nth` where several do. */
+/** The page whose address or title contains `match`, or whose id it is; `nth` where several do. */
 export async function page(match, nth = 0) {
   const all = await targets()
-  const t = all.filter((t) => t.type === 'page' && (t.url.includes(match) || t.title.includes(match)))[nth]
+  const t = all.filter(
+    (t) => t.type === 'page' && (t.id === match || t.url.includes(match) || t.title.includes(match))
+  )[nth]
   if (!t) throw Error(`No target ${match}: ${all.map((t) => t.url)}`)
   const c = await connect(t.webSocketDebuggerUrl)
   connections.add(c)

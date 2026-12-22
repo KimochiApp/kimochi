@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A stand-in for the Yomitan API (Yomitan's local HTTP server) on 127.0.0.1:19633, so the
 // Yomitan API pop-up has an entry to show without a browser or Yomitan. Every lookup returns the
-// same recorded entry; /tokenize splits text into two-character words.
+// same recorded entry; /tokenize splits text into two-character words. /requests lists the texts asked
+// for so far ([{url, text}]), for a test to see what was looked up.
 //
 //   node scripts/e2e-kde/mock-yomitan.mjs [fixture.json] [--port 19633]
 //
@@ -37,6 +38,7 @@ const tokens = (text) => {
   return [{ id: 'scan', source: 'scanning-parser', dictionary: null, index: 0, content }]
 }
 
+const requests = []
 http
   .createServer((req, res) => {
     let body = ''
@@ -52,6 +54,8 @@ http
         res.writeHead(code, { 'content-type': 'application/json' })
         res.end(JSON.stringify(value))
       }
+      if (req.url === '/requests') return send(requests)
+      requests.push({ url: req.url, text: json.text ?? null })
       if (req.url === '/tokenize') return send(tokens(String(json.text ?? '')))
       if (req.url === '/ankiFields') return send({ fields: fixture.entries, audioMedia: [], dictionaryMedia: [] })
       if (req.url === '/version' || req.url === '/yomitanVersion') return send({ version: '26.11.25.0' })
