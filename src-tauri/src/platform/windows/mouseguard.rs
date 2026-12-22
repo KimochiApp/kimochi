@@ -3,6 +3,12 @@
 //! The hook only reads a prepared snapshot with try_lock and queues fixed-size
 //! messages. Region conversion and WebView delivery happen off the hook thread.
 //!
+//! The wheel over a dictionary pop-up is taken too: Windows can send it to the focused game instead
+//! of the pop-up ("Scroll inactive windows" off). It is posted to the pop-up's own web view
+//! (`pass_wheel`). No hook keeps the mouse from a game reading raw input or DirectInput, which
+//! Windows gives to the application in front whatever a hook answers: so while the pointer is on a
+//! pop-up, the pop-up's window is the one in front (`update_hover_focus`).
+//!
 //! The same hook catches a mouse button bound as an action shortcut (`mouse_buttons`):
 //! middle, back and forward only, never left or right, and only while one is bound.
 use crate::mouse_buttons::{self, Button, Step};
@@ -19,13 +25,14 @@ use tauri::{Emitter, Manager};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_LBUTTON, VK_RBUTTON, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetAncestor, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
-    IsWindowVisible, PeekMessageW, PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
-    WindowFromPoint, GA_ROOT, HC_ACTION, KBDLLHOOKSTRUCT, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
-    SM_SWAPBUTTON, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WM_XBUTTONDOWN,
-    WM_XBUTTONUP, XBUTTON1, XBUTTON2,
+    CallNextHookEx, DispatchMessageW, EnumChildWindows, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    GetMessageW, GetSystemMetrics, IsWindowVisible, PeekMessageW, PostMessageW, PostThreadMessageW, SetWindowsHookExW,
+    TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, HC_ACTION, KBDLLHOOKSTRUCT, LLMHF_INJECTED, MSG,
+    MSLLHOOKSTRUCT, PM_NOREMOVE, SM_SWAPBUTTON, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
 };
 
 #[derive(Clone, Copy)]
@@ -37,6 +44,13 @@ struct Target {
     scale: f64,
     popup: bool,
 }
+/// A dictionary pop-up's card, which takes the wheel (physical pixels), and the window it is in.
+#[derive(Clone, Copy)]
+struct Card {
+    rect: Rect,
+    window: usize,
+    source: usize,
+}
 #[derive(Clone, Copy)]
 struct Press {
     target: Target,
@@ -44,6 +58,8 @@ struct Press {
     y: i32,
     button: u8,
     down: bool,
+    /// The pointer moved with the left press held; neither a press nor a release.
+    moved: bool,
     /// `MSLLHOOKSTRUCT.flags` and `dwExtraInfo`, for verbose logging only: they tell a real
     /// mouse from injected input and from a pen or touch press Windows promoted to the mouse.
     flags: u32,
@@ -76,6 +92,8 @@ struct Hook {
     key_owners: [bool; 256],
     keys_down: [bool; 256],
     owners: [Option<Target>; 2],
+    /// `MSLLHOOKSTRUCT.time` of the last held move sent (`MOVE_EVERY_MS`).
+    moved_at: u32,
     swapped: bool,
     /// Bound mouse buttons: presses go to `mouse_buttons::fire` on a delivery thread.
     buttons: SyncSender<u8>,
@@ -86,6 +104,7 @@ struct Hook {
 }
 thread_local! { static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) }; }
 static TARGETS: Mutex<Vec<Target>> = Mutex::new(Vec::new());
+static CARDS: Mutex<Vec<Card>> = Mutex::new(Vec::new());
 static RUNNING: Mutex<Option<u32>> = Mutex::new(None);
 static PRIMARY_DOWN: AtomicBool = AtomicBool::new(false);
 static REGION: AtomicBool = AtomicBool::new(false);
@@ -96,6 +115,9 @@ static MANUAL_PAUSE: AtomicBool = AtomicBool::new(false);
 /// `TARGETS` names it only while the overlay has words there.
 static SOURCE_WINDOW: AtomicUsize = AtomicUsize::new(0);
 
+/// Held moves go to the page at most this often: a mouse can report every millisecond.
+const MOVE_EVERY_MS: u32 = 8;
+
 /// What the keyboard hook hands the delivery thread.
 enum KeyEvent {
     /// A key for the region editor (`region`) and/or the controller menu (`nav`).
@@ -105,6 +127,9 @@ enum KeyEvent {
 }
 static BLOCKED_MODIFIERS: AtomicU32 = AtomicU32::new(0);
 static HOVER_LEASE: AtomicBool = AtomicBool::new(false);
+/// The lease was taken for the pointer on a pop-up's card, not for the controller: it ends as the
+/// pointer leaves the card, whatever word is beside it.
+static CARD_LEASE: AtomicBool = AtomicBool::new(false);
 static FOCUS_PENDING: AtomicBool = AtomicBool::new(false);
 static RETURN_WINDOW: Mutex<Option<(usize, usize)>> = Mutex::new(None);
 static LAST_HOVER: Mutex<Option<Instant>> = Mutex::new(None);
@@ -171,10 +196,10 @@ fn modal_key_target(region: bool, nav: bool, key: u32, source: bool) -> bool {
     source || region && matches!(key, 13 | 27 | 32) || nav && key_name(key).is_some()
 }
 
-/// Whether a hover may take the foreground: only with controller buttons held, never for
-/// the mouse alone (see `update_hover_focus`).
-fn lease_wanted(buttons_held: bool) -> bool {
-    buttons_held
+/// Whether the pointer may take the foreground (see `update_hover_focus`): on a dictionary pop-up,
+/// or anywhere of ours with controller buttons held. Never for the mouse on a word.
+fn lease_wanted(buttons_held: bool, on_card: bool) -> bool {
+    buttons_held || on_card
 }
 
 pub(super) fn primary_down() -> Option<bool> {
@@ -200,6 +225,7 @@ pub fn update_mouse_guard(app: &tauri::AppHandle, service: &Service) {
         (view.live_regions(), view.overlay_visible)
     };
     let mut targets = Vec::new();
+    let mut cards = Vec::new();
     // Popup takes precedence over a word underneath it.
     for label in ["popup-host", "overlay"] {
         if label == "overlay" && !overlay_visible {
@@ -222,13 +248,17 @@ pub fn update_mouse_guard(app: &tauri::AppHandle, service: &Service) {
             if !region.usable() {
                 continue;
             }
+            let rect = geometry.rect_from_desktop(Rect {
+                x: region.x,
+                y: region.y,
+                width: region.width,
+                height: region.height,
+            });
+            if region.popup {
+                cards.push(Card { rect, window: hwnd.0 as usize, source });
+            }
             targets.push(Target {
-                rect: geometry.rect_from_desktop(Rect {
-                    x: region.x,
-                    y: region.y,
-                    width: region.width,
-                    height: region.height,
-                }),
+                rect,
                 window: hwnd.0 as usize,
                 source,
                 origin: (bounds.x, bounds.y),
@@ -237,26 +267,84 @@ pub fn update_mouse_guard(app: &tauri::AppHandle, service: &Service) {
             });
         }
     }
+    // The Yomitan API's pop-ups are windows of their own that publish no regions: their presses are
+    // theirs already, and only the wheel is taken for them.
+    for (label, rect) in crate::reader::popover::visible_cards() {
+        let Some(hwnd) = app.get_webview_window(&label).and_then(|window| window.hwnd().ok()) else {
+            continue;
+        };
+        cards.push(Card { rect: geometry.rect_from_desktop(rect), window: hwnd.0 as usize, source });
+    }
     *TARGETS.lock().unwrap() = targets;
+    *CARDS.lock().unwrap() = cards;
     update_hover_focus(app);
+}
+
+/// Who has the foreground now and which of our windows takes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lease {
+    source: usize,
+    window: usize,
+}
+
+impl Lease {
+    fn source(&self) -> HWND {
+        HWND(self.source as *mut _)
+    }
+}
+
+/// The lease a card under the pointer asks for, or None: only from the game (with a display as the
+/// source, from whichever application is in front), never from something else in front of it. Once
+/// leased, any of our windows in front keeps it.
+fn lease_of(card: &Card, foreground: usize, ours: bool, leased: bool) -> Option<Lease> {
+    if foreground == card.window || leased && ours {
+        return Some(Lease { source: card.source, window: card.window });
+    }
+    let game = if card.source == 0 { foreground != 0 && !ours } else { foreground == card.source };
+    game.then_some(Lease { source: foreground, window: card.window })
 }
 
 // A foreground lease also stops games that read input only while active from
 // polling the controller under a hovered dictionary. Never activate the main
 // window, and never pull focus back after an intentional Alt-Tab elsewhere.
 //
-// Only while controller buttons are held (`lease_wanted`): a mouse hover leaves the game
-// in front. Taking the foreground for a mouse hover and handing it back left the game
-// believing it was active after the reader had moved to another app, so visual novels that
-// poll the keyboard while "active" skipped text on Ctrl typed elsewhere (#27).
+// Only while controller buttons are held or the pointer is on a dictionary pop-up
+// (`lease_wanted`): a mouse hovering words leaves the game in front (#27). On a pop-up the
+// reader scrolls and clicks, and a game reading raw input or DirectInput (KiriKiri's wheel)
+// hears both for as long as it is in front: the hook cannot keep them from it (#488). The keys
+// were already kept from the game there (`keyboard_proc`).
 fn update_hover_focus(app: &tauri::AppHandle) {
     let mut point = POINT::default();
     let foreground = unsafe { GetForegroundWindow() }.0 as usize;
     let leased = HOVER_LEASE.load(Ordering::Relaxed);
-    let target = unsafe { GetCursorPos(&mut point) }.ok().and_then(|()| target_at(point)).filter(|target| {
-        foreground == target.source
-            || foreground == target.window
-            || leased && super::window_pid(HWND(foreground as *mut _)) == std::process::id()
+    let ours = super::window_pid(HWND(foreground as *mut _)) == std::process::id();
+    let card_lease = leased && CARD_LEASE.load(Ordering::Relaxed);
+    // A drag off the card (its scrollbar, a selection) is still the card's. The hook takes the
+    // presses on most cards, so Windows does not count them as held; the Yomitan API's are its own.
+    let dragging = || PRIMARY_DOWN.load(Ordering::Relaxed) || held(VK_LBUTTON.0) || held(VK_RBUTTON.0);
+    if card_lease && ours && dragging() {
+        return;
+    }
+    // The reader paused the game with the pointer here: handing it the foreground would resume it,
+    // so it waits until the game runs again.
+    if card_lease && ours {
+        let source = RETURN_WINDOW.lock().unwrap().map_or(0, |(source, _)| source);
+        if crate::game_pause::app::holds_pid(super::window_pid(HWND(source as *mut _))) {
+            return;
+        }
+    }
+    let on_screen = unsafe { GetCursorPos(&mut point) }.is_ok();
+    let card = if on_screen { card_at(point) } else { None }.and_then(|card| lease_of(&card, foreground, ours, leased));
+    // A paused game reads nothing, and handing it the foreground back would resume it.
+    let card = card.filter(|lease| leased || !crate::game_pause::app::holds_pid(super::window_pid(lease.source())));
+    let on_card = card.is_some();
+    let target = card.or_else(|| {
+        if card_lease || !on_screen {
+            return None;
+        }
+        target_at(point)
+            .filter(|target| foreground == target.source || foreground == target.window || leased && ours)
+            .map(|target| Lease { source: target.source, window: target.window })
     });
     if REGION.load(Ordering::Relaxed) || NAV.load(Ordering::Relaxed) {
         *LAST_HOVER.lock().unwrap() = Some(Instant::now());
@@ -284,8 +372,16 @@ fn update_hover_focus(app: &tauri::AppHandle) {
     if target.is_some() && HOVER_LEASE.load(Ordering::Relaxed) {
         return;
     }
+    // The Yomitan API's pop-up takes the foreground by itself as the pointer arrives
+    // (`reader_popup_focus`): remember whose it was, to hand it back like any other.
+    if let Some(card) = card.filter(|card| !leased && card.source != 0 && card.window == foreground) {
+        *RETURN_WINDOW.lock().unwrap() = Some((card.source, card.window));
+        CARD_LEASE.store(true, Ordering::Relaxed);
+        HOVER_LEASE.store(true, Ordering::Relaxed);
+        return;
+    }
     if !leased {
-        if !lease_wanted(crate::gamepad::buttons_held()) {
+        if !lease_wanted(crate::gamepad::buttons_held(), on_card) {
             return;
         }
         if target.is_none_or(|target| target.source == 0 || target.source != foreground) {
@@ -309,15 +405,21 @@ fn update_hover_focus(app: &tauri::AppHandle) {
                 let was_leased = previous.is_some();
                 if let Some(target) = target {
                     if target.source != 0 && foreground.0 as usize == target.source {
-                        let label = if target.popup { "popup-host" } else { "overlay" };
-                        if let Some(window) = handle.get_webview_window(label) {
-                            if super::promote_to_key(&window).unwrap_or(false) {
-                                *previous = Some((target.source, target.window));
-                            }
+                        let window = handle
+                            .webview_windows()
+                            .into_values()
+                            .find(|window| window.hwnd().is_ok_and(|hwnd| hwnd.0 as usize == target.window));
+                        if window.is_some_and(|window| super::promote_to_key(&window).unwrap_or(false)) {
+                            *previous = Some((target.source, target.window));
+                            CARD_LEASE.store(on_card, Ordering::Relaxed);
                         }
                     }
                 } else if let Some((source, owner)) = previous.take() {
-                    if foreground.0 as usize == owner {
+                    // A pop-up closed under the pointer (Escape) can leave the foreground with
+                    // nobody, or with another of our windows.
+                    let closed = !unsafe { IsWindowVisible(HWND(owner as *mut _)) }.as_bool();
+                    let ours = || super::window_pid(foreground) == std::process::id();
+                    if foreground.0 as usize == owner || closed && (foreground.is_invalid() || ours()) {
                         let pid = super::window_pid(HWND(source as *mut _));
                         if crate::game_pause::app::holds_pid(pid) {
                             // A paused game runs again before it gets the keyboard back (the hand-off
@@ -378,6 +480,7 @@ pub fn start_mouse_guard(app: &tauri::AppHandle) -> Result<(), String> {
                     key_owners: [false; 256],
                     keys_down: [false; 256],
                     owners: [None, None],
+                    moved_at: 0,
                     swapped: GetSystemMetrics(SM_SWAPBUTTON) != 0,
                     buttons,
                     buttons_owned: 0,
@@ -455,6 +558,14 @@ pub fn start_mouse_guard(app: &tauri::AppHandle) -> Result<(), String> {
                 let label = if press.target.popup { "popup-host" } else { "overlay" };
                 let x = (f64::from(press.x) - press.target.origin.0) / press.target.scale;
                 let y = (f64::from(press.y) - press.target.origin.1) / press.target.scale;
+                if press.moved {
+                    let _ = app.emit_to(
+                        label,
+                        "windows-pointer-button",
+                        serde_json::json!({ "x": x, "y": y, "button": press.button, "move": true }),
+                    );
+                    continue;
+                }
                 let _ = app.emit_to(
                     label,
                     "windows-pointer-button",
@@ -616,9 +727,52 @@ mod tests {
     }
 
     #[test]
-    fn a_mouse_hover_never_takes_the_games_focus() {
-        assert!(!lease_wanted(false));
-        assert!(lease_wanted(true));
+    fn a_popup_takes_the_wheel_from_the_game_under_it_and_from_nothing_else() {
+        let card = Card { rect: Rect { x: 100., y: 100., width: 300., height: 200. }, window: 7, source: 9 };
+        assert!(covers_pointer(&card, 150., 150., 7, true));
+        // Still click-through: Windows names the game under the pop-up.
+        assert!(covers_pointer(&card, 150., 150., 9, false));
+        assert!(!covers_pointer(&card, 99., 150., 9, false), "beside it the wheel is the game's");
+        assert!(!covers_pointer(&card, 150., 300., 9, false), "the far edge is outside");
+        assert!(!covers_pointer(&card, 150., 150., 8, false), "another app's window over the pop-up");
+        let display = Card { source: 0, ..card };
+        assert!(covers_pointer(&display, 150., 150., 8, false));
+        assert!(!covers_pointer(&display, 150., 150., 8, true), "another of Kimochi's windows over it");
+        assert!(!covers_pointer(&display, 150., 150., 0, false));
+    }
+
+    #[test]
+    fn a_passed_wheel_keeps_its_turn_its_keys_and_a_point_left_of_the_main_display() {
+        let down = (-120i32 as u32) << 16;
+        let wparam = wheel_wparam(down, false, true);
+        assert_eq!((wparam >> 16) as u16 as i16, -120);
+        assert_eq!(wparam & 0xFFFF, 0x8);
+        assert_eq!(wheel_wparam(120 << 16, true, false), (120 << 16) | 0x4);
+        let lparam = point_lparam(-1500, 40);
+        assert_eq!((lparam & 0xFFFF) as u16 as i16, -1500);
+        assert_eq!(((lparam >> 16) & 0xFFFF) as u16 as i16, 40);
+    }
+
+    #[test]
+    fn a_mouse_on_a_word_never_takes_the_games_focus_but_one_on_a_popup_does() {
+        assert!(!lease_wanted(false, false));
+        assert!(lease_wanted(true, false));
+        assert!(lease_wanted(false, true));
+    }
+
+    #[test]
+    fn a_popup_takes_the_foreground_only_from_the_game_and_names_who_gets_it_back() {
+        let rect = Rect { x: 0., y: 0., width: 1., height: 1. };
+        let card = Card { rect, window: 7, source: 9 };
+        assert_eq!(lease_of(&card, 9, false, false), Some(Lease { source: 9, window: 7 }));
+        assert_eq!(lease_of(&card, 8, false, false), None, "another app in front of the game");
+        assert_eq!(lease_of(&card, 5, true, false), None, "Kimochi's own window, opened by the reader");
+        assert!(lease_of(&card, 5, true, true).is_some(), "a nested pop-up's window took it over");
+        assert_eq!(lease_of(&card, 8, false, true), None, "the reader switched away meanwhile");
+        let display = Card { source: 0, ..card };
+        assert_eq!(lease_of(&display, 8, false, false), Some(Lease { source: 8, window: 7 }));
+        assert_eq!(lease_of(&display, 5, true, false), None);
+        assert_eq!(lease_of(&display, 0, false, false), None);
     }
 
     #[test]
@@ -722,19 +876,119 @@ fn bound_button(message: u32, info: &MSLLHOOKSTRUCT) -> bool {
     })
 }
 
+/// Whether a card has the pointer at a point where `root` is the window on top: the card's own
+/// window, or the game (the pop-up's window can still be click-through just after it opens). With a
+/// display as the source (0) there is no game window to name, so anything not Kimochi's counts.
+fn covers_pointer(card: &Card, x: f64, y: f64, root: usize, root_is_ours: bool) -> bool {
+    let r = card.rect;
+    let inside = x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+    inside && root != 0 && (root == card.window || root == card.source || card.source == 0 && !root_is_ours)
+}
+
+fn held(key: u16) -> bool {
+    (unsafe { GetAsyncKeyState(i32::from(key)) } as u16) & 0x8000 != 0
+}
+
+/// Where the reader sees a cursor position, over a game Magpie scales (as in `mouse_proc`).
+fn shown_point(point: POINT) -> (f64, f64) {
+    let at = (f64::from(point.x), f64::from(point.y));
+    super::magpie::shown_press(at).unwrap_or(at)
+}
+
+/// The dictionary pop-up's card at a cursor position. Runs in the mouse hook: never waits.
+fn card_at(point: POINT) -> Option<Card> {
+    let cards = CARDS.try_lock().ok()?;
+    if cards.is_empty() {
+        return None;
+    }
+    let (x, y) = shown_point(point);
+    let root = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
+    let ours = super::window_pid(root) == std::process::id();
+    let card = cards.iter().find(|card| covers_pointer(card, x, y, root.0 as usize, ours)).copied()?;
+    unsafe { IsWindowVisible(HWND(card.window as *mut _)) }.as_bool().then_some(card)
+}
+
+/// The window of a web view that handles input: WebView2 puts Chromium's under the app's own.
+fn web_input_window(window: HWND) -> Option<HWND> {
+    unsafe extern "system" fn visit(child: HWND, found: LPARAM) -> windows::core::BOOL {
+        let mut name = [0u16; 64];
+        let length = unsafe { GetClassNameW(child, &mut name) }.max(0) as usize;
+        if String::from_utf16_lossy(&name[..length]) == "Chrome_RenderWidgetHostHWND" {
+            unsafe { *(found.0 as *mut HWND) = child };
+            return false.into();
+        }
+        true.into()
+    }
+    let mut found = HWND::default();
+    let _ = unsafe { EnumChildWindows(Some(window), Some(visit), LPARAM(&mut found as *mut HWND as isize)) };
+    (!found.is_invalid()).then_some(found)
+}
+
+/// The `wParam` of a wheel message: the turn in its high word, the held keys in its low one.
+fn wheel_wparam(mouse_data: u32, shift: bool, control: bool) -> usize {
+    const MK_SHIFT: u32 = 0x4;
+    const MK_CONTROL: u32 = 0x8;
+    let keys = if shift { MK_SHIFT } else { 0 } | if control { MK_CONTROL } else { 0 };
+    ((mouse_data & 0xFFFF_0000) | keys) as usize
+}
+
+/// The `lParam` of a mouse message: a screen point, each half a signed 16-bit number.
+fn point_lparam(x: i32, y: i32) -> isize {
+    ((x as u16 as u32) | ((y as u16 as u32) << 16)) as i32 as isize
+}
+
+/// The wheel turned over a dictionary pop-up: post it to the pop-up's web view and keep it from
+/// everything else. False leaves it alone. A posted message is a real wheel to the page (it scrolls
+/// smoothly, and the engine's own wheel shortcuts work), but no input a game could read.
+fn pass_wheel(message: u32, info: &MSLLHOOKSTRUCT) -> bool {
+    let Some(card) = card_at(info.pt) else { return false };
+    let Some(web) = web_input_window(HWND(card.window as *mut _)) else { return false };
+    let (x, y) = shown_point(info.pt);
+    let wparam = wheel_wparam(info.mouseData, held(VK_SHIFT.0), held(VK_CONTROL.0));
+    unsafe { PostMessageW(Some(web), message, WPARAM(wparam), LPARAM(point_lparam(x as i32, y as i32))) }.is_ok()
+}
+
 pub fn stop_mouse_guard() {
     TARGETS.lock().unwrap().clear();
+    CARDS.lock().unwrap().clear();
     if let Some(id) = RUNNING.lock().unwrap().take() {
         let _ = unsafe { PostThreadMessageW(id, WM_QUIT, WPARAM(0), LPARAM(0)) };
     }
 }
 
+/// The pointer moved: while a left press here is held, the page hears where to. A scrollbar's thumb is
+/// dragged past the window's edge, where the page gets no moves of its own. Never consumed.
+fn held_move(info: &MSLLHOOKSTRUCT) {
+    HOOK.with(|state| {
+        let mut state = state.borrow_mut();
+        let Some(hook) = state.as_mut() else { return };
+        let Some(target) = hook.owners[usize::from(hook.swapped)] else { return };
+        if info.time.wrapping_sub(hook.moved_at) < MOVE_EVERY_MS {
+            return;
+        }
+        hook.moved_at = info.time;
+        let (x, y) = super::magpie::shown_press((f64::from(info.pt.x), f64::from(info.pt.y)))
+            .map_or((info.pt.x, info.pt.y), |(x, y)| (x as i32, y as i32));
+        let press =
+            Press { target, x, y, button: 0, down: true, moved: true, flags: info.flags, extra: info.dwExtraInfo };
+        let _ = hook.sender.try_send(press);
+    })
+}
+
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && lparam.0 != 0 {
-        if bound_button(wparam.0 as u32, unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) }) {
+        let message = wparam.0 as u32;
+        let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+        if matches!(message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) && pass_wheel(message, info) {
             return LRESULT(1);
         }
-        let transition = match wparam.0 as u32 {
+        if message == WM_MOUSEMOVE {
+            held_move(info);
+        }
+        if bound_button(message, info) {
+            return LRESULT(1);
+        }
+        let transition = match message {
             WM_LBUTTONDOWN => Some((0, true)),
             WM_LBUTTONUP => Some((0, false)),
             WM_RBUTTONDOWN => Some((1, true)),
@@ -742,7 +996,6 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             _ => None,
         };
         if let Some((physical, down)) = transition {
-            let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
             let consumed = HOOK.with(|state| {
                 let mut state = state.borrow_mut();
                 let Some(hook) = state.as_mut() else {
@@ -781,7 +1034,16 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                             .copied()
                     });
                     if let Some(target) = target {
-                        let press = Press { target, x, y, button, down, flags: info.flags, extra: info.dwExtraInfo };
+                        let press = Press {
+                            target,
+                            x,
+                            y,
+                            button,
+                            down,
+                            moved: false,
+                            flags: info.flags,
+                            extra: info.dwExtraInfo,
+                        };
                         if hook.sender.try_send(press).is_ok() {
                             hook.owners[physical] = Some(target);
                             if button == 0 {
@@ -797,6 +1059,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                         y,
                         button,
                         down,
+                        moved: false,
                         flags: info.flags,
                         extra: info.dwExtraInfo,
                     });

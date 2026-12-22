@@ -185,6 +185,19 @@ pub fn covers(x: f64, y: f64) -> bool {
     level_at(x, y).is_some()
 }
 
+/// Every visible pop-up's window label and card (desktop points), topmost first: the Windows mouse
+/// hook gives them the wheel.
+#[cfg(target_os = "windows")]
+pub fn visible_cards() -> Vec<(String, kimochi_capture::Rect)> {
+    let cards = CARDS.lock().unwrap_or_else(|p| p.into_inner());
+    (0..LEVELS)
+        .rev()
+        .filter(|&level| VISIBLE[level].load(Ordering::Relaxed))
+        .filter_map(|level| cards[level].map(|(x, y, width, height)| (level, x, y, width, height)))
+        .map(|(level, x, y, width, height)| (label(level), kimochi_capture::Rect { x, y, width, height }))
+        .collect()
+}
+
 /// The topmost visible pop-up: its window's label and its card (desktop points), and whether the
 /// point is on that card. For the diagnostics of a pop-up the pointer cannot use (#392).
 #[cfg(target_os = "linux")]

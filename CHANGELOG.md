@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- Windows: scrolling a dictionary pop-up no longer advances the game behind it. The mouse wheel over a pop-up now always scrolls the pop-up, with every dictionary, and the pop-up's scrollbar and its arrows work too. Thanks to everyone who reported this!
+
 ## [1.5.3] - 2026-12-21
 
 - Linux (Hyprland 0.57 and later, niri, and other desktops with `xx-hotkey-v1`): setting or clearing a shortcut no longer brings up the desktop's "Global Shortcuts" dialog. Any key can now be a shortcut there, Pause, keypad and media keys included, with or without modifiers. If the desktop won't take a key, Settings shows its reason under that shortcut. Thanks to foob2483 for the report and the idea!

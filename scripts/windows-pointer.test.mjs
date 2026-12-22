@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DRAG_THRESHOLD, installWindowsPointer } from '../host/windows-pointer.js'
+import { ARROW_STEP, REPEAT_DELAY, REPEAT_EVERY } from '../host/scrollbar-press.js'
 
 class Event {
   constructor(type, init) {
@@ -280,4 +281,111 @@ test("a drag in a shadow-root pop-up (Hachidori, 10ten) finds carets inside the 
     ['extent', 0, 4]
   ])
   assert.ok(seen.every((roots) => roots?.length === 1 && roots[0] === root))
+})
+
+/** A 200×100 box scrolling 1000 px of content, its scrollbar 16 px wide at the right: arrows at y 0–16 and 84–100. */
+function scrollFixture(styles = {}) {
+  const f = fixture()
+  const own = { overflowX: 'hidden', overflowY: 'scroll', borderLeftWidth: '0px', borderTopWidth: '0px', ...styles.own }
+  const pseudo = {
+    '::-webkit-scrollbar': { width: 'auto', height: 'auto', ...styles.bar },
+    '::-webkit-scrollbar-button': { width: 'auto', height: 'auto', ...styles.button }
+  }
+  const view = {
+    PointerEvent: Event,
+    MouseEvent: Event,
+    getComputedStyle: (_, name) => (name ? pseudo[name] : own)
+  }
+  Object.assign(f.doc, { defaultView: view })
+  Object.assign(f.target, {
+    nodeType: 1,
+    isConnected: true,
+    ownerDocument: f.doc,
+    closest: () => null,
+    offsetWidth: 200,
+    offsetHeight: 100,
+    clientWidth: 184,
+    clientHeight: 100,
+    scrollWidth: 184,
+    scrollHeight: 1000,
+    scrollTop: 0,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 100 }),
+    scrollTo: ({ top }) => {
+      f.target.scrollTop = Math.max(0, Math.min(900, top))
+    }
+  })
+  const press = (y, down, x = 192) => f.send({ x, y, button: 0, down })
+  const move = (x, y) => f.send({ x, y, button: 0, move: true })
+  return { ...f, press, move, types: () => f.received.map((e) => e.type) }
+}
+
+test("a press on a scrollbar's arrows scrolls a step, repeating while held, and is not a click", async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = scrollFixture()
+  await installWindowsPointer(f.win)
+  f.press(95, true)
+  assert.equal(f.target.scrollTop, ARROW_STEP)
+  t.mock.timers.tick(REPEAT_DELAY)
+  t.mock.timers.tick(REPEAT_EVERY)
+  assert.equal(f.target.scrollTop, 3 * ARROW_STEP)
+  f.press(95, false)
+  t.mock.timers.tick(1000)
+  assert.equal(f.target.scrollTop, 3 * ARROW_STEP, 'the release stops it')
+  f.press(5, true)
+  f.press(5, false)
+  assert.equal(f.target.scrollTop, 2 * ARROW_STEP)
+  assert.ok(!f.types().includes('click'))
+})
+
+test('a press on the track scrolls towards the pointer and stops when the thumb reaches it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = scrollFixture()
+  await installWindowsPointer(f.win)
+  f.press(60, true)
+  assert.equal(f.target.scrollTop, 87.5)
+  for (let i = 0; i < 40; i++) t.mock.timers.tick(REPEAT_DELAY)
+  const reached = f.target.scrollTop
+  assert.ok(reached > 300 && reached < 900, `stopped under the pointer, not at the end: ${reached}`)
+  f.press(60, false)
+  f.press(20, true)
+  assert.ok(f.target.scrollTop < reached, 'above the thumb scrolls back')
+  f.press(20, false)
+})
+
+test('the thumb follows the pointer, past the edge of the window too', async () => {
+  const f = scrollFixture()
+  await installWindowsPointer(f.win)
+  // The track is 68 px and the thumb its least, 17: 51 px of travel for 900 of content.
+  f.press(20, true)
+  assert.equal(f.win.__windowsScrollbarHeld, true, 'the overlay keeps moves from the engine')
+  f.move(400, 20 + 25.5)
+  assert.equal(Math.round(f.target.scrollTop), 450)
+  f.point(null)
+  f.press(500, false, 400)
+  assert.equal(f.target.scrollTop, 900)
+  assert.equal(f.win.__windowsScrollbarHeld, false)
+  f.move(192, 20)
+  assert.equal(f.target.scrollTop, 900, 'no longer held')
+  assert.ok(!f.types().includes('click'))
+})
+
+test('a scrollbar styled without arrows has none, and the content beside it is not a scrollbar', async () => {
+  const f = scrollFixture({ bar: { width: '16px' } })
+  await installWindowsPointer(f.win)
+  f.press(2, true)
+  f.move(192, 12)
+  assert.ok(f.target.scrollTop > 0, 'the thumb starts at the very top')
+  f.press(12, false)
+  // `scrollbar-color` turns that styling off: arrows again.
+  const standard = scrollFixture({ bar: { width: '16px' }, own: { scrollbarColor: 'red blue' } })
+  await installWindowsPointer(standard.win)
+  standard.press(95, true)
+  standard.press(95, false)
+  assert.equal(standard.target.scrollTop, ARROW_STEP)
+  const text = scrollFixture()
+  await installWindowsPointer(text.win)
+  text.press(95, true, 100)
+  text.press(95, false, 100)
+  assert.equal(text.target.scrollTop, 0)
+  assert.equal(text.types().at(-1), 'click')
 })

@@ -7,9 +7,20 @@ import { alignmentMetrics } from '../overlay-alignment-metrics.mjs'
 import { acquireDesktop } from './desktop-lock.mjs'
 const [scenario = 'scan', source = 'window', renderer = 'gdi', mode = 'windowed'] = process.argv.slice(2)
 assert(
-  ['scan', 'hover', 'auto', 'windows', 'quickshot', 'focus', 'keys', 'alt', 'selfocr', 'hook', 'cursor'].includes(
-    scenario
-  ),
+  [
+    'scan',
+    'hover',
+    'scroll',
+    'auto',
+    'windows',
+    'quickshot',
+    'focus',
+    'keys',
+    'alt',
+    'selfocr',
+    'hook',
+    'cursor'
+  ].includes(scenario),
   'known scenario'
 )
 assert(['window', 'display'].includes(source), 'source must be window or display')
@@ -299,6 +310,248 @@ async function rendered() {
   return overlay.eval(
     `({x:screenX*${SCREEN_SCALE},y:screenY*${SCREEN_SCALE},dpr:devicePixelRatio,words:[...document.querySelectorAll('.ocr-word')].map(e=>({text:e.querySelector('.ocr-word-current')?.textContent,rect:e.getBoundingClientRect().toJSON(),vertical:e.classList.contains('ocr-vertical')}))})`
   )
+}
+/**
+ * The dictionary pop-up scrolls and the game under it does not advance: the wheel, the scrollbar's
+ * arrows, its track and its thumb, over a game that advances on the wheel and on a press however it
+ * reads them (window messages and raw input). Any engine: the pop-up's scroller is found through
+ * closed shadow roots and frames, as DevTools sees them.
+ */
+async function popupScrollScenario() {
+  const SCROLLERS = ['#content-scroll', '.gsm-hoshidicts-content-scroll', '.content', '.popover-scroll']
+  const d = await rendered()
+  /** Runs `body` with `this` the open pop-up's scroller; null with none open. */
+  // The Yomitan API's pop-ups are windows of their own, built at the first lookup: one showing, and
+  // the next level's, hidden.
+  const onScroller = async (body) => {
+    const found = await scrollerIn(overlay, body)
+    if (found) return found
+    // Looked up afresh: DevTools lists them in an order that changes as they are built.
+    for (const nth of [0, 1]) {
+      const popup = await page('reader-popup.html', nth).catch(() => null)
+      if (!popup) continue
+      try {
+        // A hidden window's page still says it is visible: ask Windows.
+        const [x, y] = await popup.eval(`[screenX,screenY].map(v=>Math.round(v*${SCREEN_SCALE}*devicePixelRatio))`)
+        const near = (w) => Math.abs(w.rect.x - x) < 3 && Math.abs(w.rect.y - y) < 3
+        if (!JSON.parse(desktop('windows')).some((w) => w.title === 'Dictionary' && w.visible && near(w))) continue
+        const value = await scrollerIn(popup, body)
+        if (value) return value
+      } finally {
+        popup.close()
+      }
+    }
+    return null
+  }
+  const scrollerIn = async (view, body) => {
+    const { root: doc } = await view.send('DOM.getDocument', { depth: -1, pierce: true })
+    const found = []
+    const walk = (node) => {
+      const attribute = (name) => node.attributes?.[node.attributes.indexOf(name) + 1] ?? ''
+      const names = node.attributes
+        ? [
+            '#' + attribute('id'),
+            ...attribute('class')
+              .split(/\s+/)
+              .map((name) => '.' + name)
+          ]
+        : []
+      const rank = SCROLLERS.findIndex((selector) => names.includes(selector))
+      if (rank >= 0) found.push({ rank, backendNodeId: node.backendNodeId })
+      for (const child of [
+        ...(node.shadowRoots ?? []),
+        ...(node.contentDocument ? [node.contentDocument] : []),
+        ...(node.children ?? [])
+      ])
+        walk(child)
+    }
+    walk(doc)
+    // An engine's own name for it first: `.content` is 10ten's scroller, and a wrapper in Yomitan.
+    found.sort((a, b) => a.rank - b.rank)
+    for (const { backendNodeId } of found) {
+      const { object } = await view.send('DOM.resolveNode', { backendNodeId }).catch(() => ({}))
+      if (!object) continue
+      const { result, exceptionDetails } = await view.send('Runtime.callFunctionOn', {
+        objectId: object.objectId,
+        returnByValue: true,
+        functionDeclaration: `function(){
+          const r=this.getBoundingClientRect(); let x=r.x,y=r.y
+          for(let w=this.ownerDocument.defaultView;w.frameElement;w=w.parent){
+            const f=w.frameElement,b=f.getBoundingClientRect()
+            if(getComputedStyle(f).visibility==='hidden')return null
+            x+=b.x+f.clientLeft;y+=b.y+f.clientTop
+          }
+          x+=top.screenX*${SCREEN_SCALE}-${d.x};y+=top.screenY*${SCREEN_SCALE}-${d.y}
+          if(this.ownerDocument.visibilityState==='hidden')return null
+          if(!r.width||!r.height||!this.checkVisibility({visibilityProperty:true}))return null
+          ${body}
+        }`
+      })
+      if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+      if (result.value) return result.value
+    }
+    return null
+  }
+  const measure = () =>
+    onScroller(
+      `return {x,y,width:r.width,height:r.height,top:this.scrollTop,max:this.scrollHeight-this.clientHeight,bar:this.offsetWidth-this.clientWidth-this.clientLeft*2,page:this.clientHeight}`
+    )
+  const w = d.words.find((w) => /今日|明日|日本|青い/.test(w.text)) ?? d.words[0]
+  const at = (x, y, ...rest) => desktop('mouse', Math.round((d.x + x) * d.dpr), Math.round((d.y + y) * d.dpr), ...rest)
+  const pop = await check('popup-opens-and-overflows', async () => {
+    await focusGame()
+    desktop('key', 16, 'down')
+    const wx = w.rect.x + Math.min(12, w.rect.width / 2)
+    const wy = w.rect.y + w.rect.height / 2
+    at(wx - 2, wy - 1)
+    await sleep(120)
+    at(wx, wy)
+    await until(measure, 10000)
+    await sleep(600)
+    desktop('key', 16, 'up')
+    // Tall whatever dictionaries the test profile has.
+    await onScroller(
+      `const e=this.ownerDocument.createElement('div');e.style.cssText='height:3000px;flex:none';this.append(e);return true`
+    )
+    const m = await until(async () => {
+      const m = await measure()
+      return m && m.max > 1000 && m
+    }, 3000)
+    at(m.x + m.width / 2, m.y + m.height / 2)
+    await sleep(400)
+    assert(await measure(), 'the pop-up stays open under the pointer')
+    return m
+  })
+  await command('mouse on')
+  const advances = async () => (await truth()).advances
+  const input = path.join(root, 'game/input.jsonl')
+  const lines = async () => (await readFile(input, 'utf8')).trim().split(/\r?\n/)
+  /** Whether `act` scrolled the pop-up and how often it advanced the game; both are asserted. */
+  const scrolls = async (name, act, direction) =>
+    check(name, async () => {
+      const before = (await measure()).top
+      const [pages, logged] = [await advances(), (await lines()).length]
+      await act()
+      await sleep(700)
+      const after = (await measure())?.top
+      const reasons = (await lines())
+        .slice(logged)
+        .map((line) => JSON.parse(line))
+        .filter((e) => e.kind === 'advance')
+        .map((e) => e.reason)
+      const value = { before, after, advanced: (await advances()) - pages, reasons }
+      assert.equal(value.advanced, 0, `the game advanced: ${JSON.stringify(value)}`)
+      assert(Math.sign(after - before) === direction, `the pop-up did not scroll: ${JSON.stringify(value)}`)
+      return value
+    }).catch((error) => failures.push(`${name}: ${error.message}`))
+  // Every way is tried whatever the ones before it did, so a run shows all that is broken.
+  const failures = []
+  const center = [pop.x + pop.width / 2, pop.y + pop.height / 2]
+  const press = async (x, y, ms = 60) => {
+    at(x, y)
+    await sleep(120)
+    at(x, y, 'down')
+    await sleep(ms)
+    at(x, y, 'up')
+  }
+  const barX = pop.x + pop.width - pop.bar / 2 - 1
+  await scrolls(
+    'wheel-down',
+    async () => {
+      for (let i = 0; i < 3; i++) {
+        desktop('wheel', -1)
+        await sleep(80)
+      }
+    },
+    1
+  )
+  await scrolls('wheel-up', async () => desktop('wheel', 1), -1)
+  // "Scroll inactive windows when hovering over them" off: Windows sends the wheel to the game, which
+  // has the keyboard, and never to the pop-up (#488). Put back as it was, for this session only.
+  const routing = desktop('wheelrouting', 0)
+  try {
+    await scrolls('wheel-down-sent-to-the-focused-window', async () => desktop('wheel', -2), 1)
+  } finally {
+    desktop('wheelrouting', routing)
+  }
+  if (pop.bar > 0) {
+    const arrows = await onScroller(
+      `const v=this.ownerDocument.defaultView.getComputedStyle(this,'::-webkit-scrollbar-button');return {height:v.height,color:getComputedStyle(this).scrollbarColor,width:getComputedStyle(this).scrollbarWidth}`
+    )
+    result.scrollbar = { width: pop.bar, ...arrows }
+    const arrowDown = [barX, pop.y + pop.height - 4]
+    // Hachidori's resize handle covers its bottom arrow: nothing to press there.
+    const covered = await onScroller(
+      `const hit=this.getRootNode().elementFromPoint(r.right-${pop.bar / 2 + 1},r.bottom-4);return hit===this?'no':String(hit?.className)`
+    )
+    result.bottomArrowCoveredBy = covered
+    if (covered === 'no') {
+      await scrolls('arrow-down', () => press(...arrowDown), 1)
+      await scrolls('arrow-down-held', () => press(...arrowDown, 900), 1)
+    }
+    await scrolls('arrow-up', () => press(barX, pop.y + 4), -1)
+    await onScroller(`this.scrollTop=0;return true`)
+    await scrolls('track', () => press(barX, pop.y + pop.height * 0.8), 1)
+    await scrolls('track-up', () => press(barX, pop.y + pop.bar + 3), -1)
+    await onScroller(`this.scrollTop=0;return true`)
+    await scrolls(
+      'thumb-drag-leaving-the-popup',
+      async () => {
+        const y = pop.y + pop.bar + 10
+        at(barX, y)
+        await sleep(120)
+        at(barX, y, 'down')
+        // Off the pop-up's side and longer than it takes to close when left.
+        for (let i = 1; i <= 10; i++) {
+          at(barX + i * 12, y + i * 8)
+          await sleep(90)
+        }
+        at(barX + 120, y + 80, 'up')
+        at(...center)
+      },
+      1
+    )
+  }
+  await scrolls(
+    'wheel-past-the-end',
+    async () => {
+      await onScroller(`this.scrollTop=this.scrollHeight-this.clientHeight-5;return true`)
+      for (let i = 0; i < 3; i++) {
+        desktop('wheel', -1)
+        await sleep(80)
+      }
+    },
+    1
+  )
+  // On the pop-up its window is in front; off it the game is again, for real: it hears keys, and is
+  // told when the reader moves on to another app (#27, the `focus` scenario's checks after a lease).
+  await check('off-the-popup-the-game-gets-the-wheel', async () => {
+    const t = await truth()
+    desktop('mouse', t.client.x + 300, t.client.y + 220)
+    await sleep(900)
+    const before = await advances()
+    desktop('wheel', -1)
+    await sleep(500)
+    assert((await advances()) > before, 'the wheel is the game’s away from the pop-up')
+    const front = JSON.parse(desktop('windows')).find((w) => w.hwnd === t.hwnd).foreground
+    assert(front, 'the game is in front again')
+    // With click-through the pop-up stays until a click away, and until then the whole overlay takes
+    // the keys and that click: close it.
+    desktop('mouse', t.client.x + 300, t.client.y + 220, 'click')
+    await until(async () => !(await measure()), 5000)
+    await sleep(500)
+    const page = (await truth()).page
+    desktop('chord', 32)
+    await sleep(400)
+    assert.equal((await truth()).page, page + 1, 'Space reaches the game')
+    await activateMain()
+    await sleep(300)
+    await command('say 別の窓')
+    assert.equal((await truth()).believesActive, false, 'the game knows the reader left it')
+    return true
+  }).catch((error) => failures.push(error.message))
+  await command('mouse off')
+  assert.equal(failures.length, 0, failures.join('\n'))
 }
 /** The Log's lines, oldest first, as the main window shows them (its newest 100). */
 async function logEntries() {
@@ -1580,7 +1833,8 @@ try {
     const d = await rendered()
     const w = d.words.find((w) => /今日|明日|青い/.test(w.text)) ?? d.words[0]
     const t = await truth()
-    const empty = [t.client.x + 300, t.client.y + 220]
+    // Clear of the words and of the pop-up, which takes the foreground while the pointer is on it (#488).
+    const empty = [t.client.x + 600, t.client.y + 40]
     const game = () => JSON.parse(desktop('windows')).find((x) => x.hwnd === t.hwnd)
     await check('hover-keeps-game-in-front', async () => {
       await focusGame()
@@ -1599,6 +1853,9 @@ try {
       return { word: w.text, inFrontDuringHover: during }
     })
     await check('keys-after-hover-reach-the-game', async () => {
+      // With click-through the pop-up keeps the keys until a click away closes it.
+      desktop('mouse', ...empty, 'click')
+      await sleep(700)
       const before = (await truth()).page
       desktop('chord', 32)
       await sleep(500)
@@ -1629,6 +1886,9 @@ try {
     })
     await writeFile(path.join(chatDir, 'command.txt'), 'close').catch(() => {})
     await command('skip off')
+  } else if (scenario === 'scroll') {
+    await check('manual-scan', scan)
+    await popupScrollScenario()
   } else if (scenario === 'keys') {
     // What a game sees of Kimochi's shortcut (#16, #19).
     await check('manual-scan', scan)

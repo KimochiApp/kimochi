@@ -66,6 +66,7 @@ $env:KIMOCHI_E2E_EXE="$PWD\src-tauri\target\debug\kimochi.exe"   # or wherever y
 
 node scripts/e2e-windows/run.mjs scan window gdi windowed
 node scripts/e2e-windows/run.mjs hover window gdi windowed
+node scripts/e2e-windows/run.mjs scroll window gdi windowed
 node scripts/e2e-windows/run.mjs windows window gdi windowed
 node scripts/e2e-windows/run.mjs quickshot window gdi windowed
 node scripts/e2e-windows/run.mjs focus window gdi windowed
@@ -143,6 +144,7 @@ afterwards, like the game is left open; Alt+Shift+A (or Q) with the game in fron
 | --- | --- | --- |
 | `scan` | Source picked in the real UI, scan by the real shortcut, cell-centre alignment | — |
 | `hover` | Shift-hover opens 10ten's lookup near the word and on screen; entering keeps it; leaving closes it | #38 (pop-up closes on leave) |
+| `scroll` | With any dictionary engine: the wheel, and the scrollbar's arrows, track and thumb, scroll the pop-up without advancing the game, also with Windows sending the wheel to the focused window | #488 |
 | `auto`, `windows` | Auto OCR follows text; move/resize then fresh alignment; long minimise waits; restore resumes; closing stops it | #29 |
 | `quickshot` | Open, Esc with a game focused, second press, draw + Enter reads only the game | #32 |
 | `focus` | A hover leaves the game in front; Space after a lookup reaches the game; Ctrl/Space typed into a second window ("Kimochi E2E Chat") don't move a game that reads keys while it believes it is active | #38 (#27) |
@@ -154,7 +156,9 @@ afterwards, like the game is left open; Alt+Shift+A (or Q) with the game in fron
 
 The fake game's VN behaviour is driven over `command.txt`: `skip off|focused|active` (Ctrl held
 skips a page every 100 ms: never, while it is the foreground window, or while `WM_ACTIVATEAPP` last
-said the app is active, as many engines do) and `minimize-on-blur on|off` (exclusive fullscreen's
+said the app is active, as many engines do), `mouse on|off` (the wheel turned down or a left press
+advances, read both as window messages and as raw input while the game is in front, as DirectInput
+engines do) and `minimize-on-blur on|off` (exclusive fullscreen's
 habit of minimising on focus loss, for #2/#17 without DXGI). `truth.json` reports `advances` and
 `believesActive`; `input.jsonl` logs `WM_ACTIVATEAPP`/`WM_NCACTIVATE` and every `advance` with
 its reason, and `say <text>` shows that line as the dialogue until the next advance (`say <a>|<b>`

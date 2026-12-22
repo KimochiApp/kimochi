@@ -63,7 +63,18 @@ public static class Native {
  [StructLayout(LayoutKind.Sequential)] public struct KEY { public ushort vk,scan; public uint flags,time; public UIntPtr extra; }
  [DllImport("user32.dll",SetLastError=true)] public static extern uint SendInput(uint count,INPUT[] inputs,int size);
  public static void Key(int key,bool up) { var a=new INPUT[]{new INPUT{type=1,u=new UNION{key=new KEY{vk=(ushort)key,flags=(up?2u:0u) | (key==45?1u:0u)}}}}; if(SendInput(1,a,Marshal.SizeOf(typeof(INPUT)))!=1) throw new Exception("SendInput: "+Marshal.GetLastWin32Error()); }
- public static void Mouse(uint flags) { var a=new INPUT[]{new INPUT{type=0,u=new UNION{mouse=new MOUSE{flags=flags}}}}; if(SendInput(1,a,Marshal.SizeOf(typeof(INPUT)))!=1) throw new Exception("SendInput mouse failed"); }
+ // Raw input, as DirectInput and the engines on it (KiriKiri) read the mouse: whatever window it is over.
+ [StructLayout(LayoutKind.Sequential)] public struct RAWINPUTDEVICE { public ushort page,usage; public uint flags; public IntPtr target; }
+ [DllImport("user32.dll",SetLastError=true)] public static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] d,uint n,uint size);
+ [DllImport("user32.dll")] public static extern uint GetRawInputData(IntPtr h,uint command,byte[] data,ref uint size,uint header);
+ // "Scroll inactive windows when hovering over them": 0 sends the wheel to the focused window, 2 to the one under the pointer.
+ [DllImport("user32.dll",EntryPoint="SystemParametersInfoW")] static extern bool Spi(uint action,uint n,ref uint value,uint ini);
+ [DllImport("user32.dll",EntryPoint="SystemParametersInfoW")] static extern bool SpiSet(uint action,uint n,IntPtr value,uint ini);
+ public static uint WheelRouting(string set){uint now=0;Spi(0x201C,0,ref now,0);if(set!=null&&!SpiSet(0x201D,0,new IntPtr(int.Parse(set)),0))throw new Exception("wheel routing");return now;}
+ public static bool RawMouse(IntPtr h,bool on){return RegisterRawInputDevices(new[]{new RAWINPUTDEVICE{page=1,usage=2,flags=on?0x100u:1u,target=on?h:IntPtr.Zero}},1,(uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));}
+ /// A WM_INPUT mouse packet's button flags and wheel data (RAWMOUSE after the header).
+ public static bool RawButtons(IntPtr lparam,out int flags,out short data){flags=0;data=0;uint header=(uint)(8+2*IntPtr.Size),size=128;var b=new byte[128];uint n=GetRawInputData(lparam,0x10000003,b,ref size,header);if(n==uint.MaxValue||n<header+8||BitConverter.ToUInt32(b,0)!=0)return false;flags=BitConverter.ToUInt16(b,(int)header+4);data=BitConverter.ToInt16(b,(int)header+6);return true;}
+ public static void Mouse(uint flags,int data=0) { var a=new INPUT[]{new INPUT{type=0,u=new UNION{mouse=new MOUSE{flags=flags,data=unchecked((uint)data)}}}}; if(SendInput(1,a,Marshal.SizeOf(typeof(INPUT)))!=1) throw new Exception("SendInput mouse failed"); }
  public static object Windows() { var list=new List<object>(); int z=0; EnumWindows((h,p)=>{var s=new System.Text.StringBuilder(1024); GetWindowText(h,s,1024); uint pid,a; RECT r; GetWindowThreadProcessId(h,out pid); GetWindowRect(h,out r); GetWindowDisplayAffinity(h,out a); list.Add(new {hwnd=h.ToInt64(),pid,title=s.ToString(),visible=IsWindowVisible(h),iconic=IsIconic(h),foreground=h==GetForegroundWindow(),affinity=a,z=z++,rect=new {x=r.left,y=r.top,width=r.right-r.left,height=r.bottom-r.top}}); return true;},IntPtr.Zero); return list; }
 }
 
@@ -72,7 +83,9 @@ public class Game : Form {
  // Like a visual novel: Ctrl held skips a page every 100 ms. "focused" polls only while this window
  // is the foreground one; "active" polls while WM_ACTIVATEAPP last said the app is active, as many
  // engines do (a game told it is active and never told otherwise keeps reading the keyboard, #27).
- string skip="off"; bool appActive; bool minimizeOnBlur; int advances;
+ // "mouse on": the wheel turned down or a left press advances, read both as window messages and as
+ // raw input while this window is in front, wherever the pointer is.
+ bool mouseAdvances; string skip="off"; bool appActive; bool minimizeOnBlur; int advances;
  // "say <text>": the dialogue's first line until the next advance, so a test can show a line the
  // Log has not seen before (the Log drops a line that repeats a recent one). "say <a>|<b>": <b> is
  // its second line too, so both rows are new text (a row that only moves may keep an earlier
@@ -129,6 +142,9 @@ public class Game : Form {
  protected override void WndProc(ref Message m) {
   if((m.Msg>=0x100&&m.Msg<=0x109)||(m.Msg>=0x200&&m.Msg<=0x20e)||m.Msg==6||m.Msg==7||m.Msg==8||m.Msg==0x1C||m.Msg==0x86) Write(new{time=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),kind="message",msg=m.Msg,wparam=m.WParam.ToInt64(),lparam=m.LParam.ToInt64(),foreground=Native.GetForegroundWindow().ToInt64()});
   if(m.Msg==0x100 && (m.WParam.ToInt32()==32||m.WParam.ToInt32()==13)) Advance("key");
+  if(mouseAdvances&&m.Msg==0x20A&&(short)(m.WParam.ToInt64()>>16)<0) Advance("wheel-message");
+  if(mouseAdvances&&m.Msg==0x201) Advance("press-message");
+  if(m.Msg==0xFF&&mouseAdvances&&Native.GetForegroundWindow()==Handle){int f;short d;if(Native.RawButtons(m.LParam,out f,out d)){if((f&0x400)!=0&&d<0)Advance("wheel-raw");if((f&1)!=0)Advance("press-raw");}}
   if(m.Msg==0x1C){appActive=m.WParam!=IntPtr.Zero; if(!appActive&&minimizeOnBlur) BeginInvoke((Action)(()=>WindowState=FormWindowState.Minimized));}
   base.WndProc(ref m);
  }
@@ -154,6 +170,7 @@ public class Game : Form {
    alone=true; Write(new{time=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),kind="typeout",text});
    StartTyping();
   }
+  else if(cmd=="mouse on"||cmd=="mouse off"){mouseAdvances=cmd=="mouse on";Write(new{kind="mouse",on=mouseAdvances,registered=Native.RawMouse(Handle,mouseAdvances)});Invalidate();}
   else if(cmd.StartsWith("skip "))skip=cmd.Substring(5);
   else if(cmd=="ruby plain"||cmd=="ruby tag"||cmd=="ruby word"){ruby=cmd.Substring(5);Invalidate();}
   else if(cmd.StartsWith("nvl ")){nvl=cmd.Substring(4).Split('|').ToList();said=null;saidSecond=null;alone=false;Write(new{time=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),kind="nvl",sentences=nvl});Invalidate();}
@@ -259,7 +276,7 @@ public class Game : Form {
     }
    } finally { targetGraphics.ReleaseHdc(dc); }
   }
-  var truth=new{time=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),pid=System.Diagnostics.Process.GetCurrentProcess().Id,bits=IntPtr.Size*8,hookable,indent,dialogue=hookable?Plain(nvl!=null?nvl[nvl.Count-1]:alone?first:first+second):null,hooked=hookable?(nvl!=null?Hooked(nvl[nvl.Count-1]):alone?Hooked(first):Hooked(first)+Hooked(second)):null,ruby,nvl=nvl!=null,current,typing=typing.Count>0,speaker=hookable?Speaker:null,hud=hookable?Hud:null,page,advances,skip,believesActive=appActive,minimizeOnBlur,mode,cells,renderer="GDI",hwnd=Handle.ToInt64(),dpi=Native.GetDpiForWindow(Handle),client=new{x=origin.X,y=origin.Y,width=ClientSize.Width,height=ClientSize.Height},lines,words};
+  var truth=new{time=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),pid=System.Diagnostics.Process.GetCurrentProcess().Id,bits=IntPtr.Size*8,hookable,indent,dialogue=hookable?Plain(nvl!=null?nvl[nvl.Count-1]:alone?first:first+second):null,hooked=hookable?(nvl!=null?Hooked(nvl[nvl.Count-1]):alone?Hooked(first):Hooked(first)+Hooked(second)):null,ruby,nvl=nvl!=null,current,typing=typing.Count>0,speaker=hookable?Speaker:null,hud=hookable?Hud:null,page,advances,skip,mouseAdvances,believesActive=appActive,minimizeOnBlur,mode,cells,renderer="GDI",hwnd=Handle.ToInt64(),dpi=Native.GetDpiForWindow(Handle),client=new{x=origin.X,y=origin.Y,width=ClientSize.Width,height=ClientSize.Height},lines,words};
   string path=Path.Combine(dir,"truth.json"); File.WriteAllText(path+".tmp",json.Serialize(truth)); if(File.Exists(path))File.Replace(path+".tmp",path,null);else File.Move(path+".tmp",path);
   }
  }
@@ -268,7 +285,7 @@ public class Game : Form {
 public class Program {
  [STAThread] public static void Main(string[] args){
   Native.SetProcessDpiAwarenessContext(new IntPtr(-4));
-  if(args.Length==0)throw new Exception("game <directory> [title] [hookable] | windows | magpie | guiinfo | key <vk> <down|up> | chord <vk...> | mouse <x> <y> [click|down|up] | focus <hwnd> | show <hwnd> <n> | move <hwnd> <x> <y> <w> <h> | screenshot <path>");
+  if(args.Length==0)throw new Exception("game <directory> [title] [hookable] | windows | magpie | guiinfo | key <vk> <down|up> | chord <vk...> | mouse <x> <y> [click|down|up] | wheel <notches> | wheelrouting [0|2] | focus <hwnd> | show <hwnd> <n> | move <hwnd> <x> <y> <w> <h> | screenshot <path>");
   if(args[0]=="game"){Application.EnableVisualStyles();Application.Run(new Game(args[1],args.Length>2&&args[2]!=""?args[2]:null){hookable=args.Contains("hookable")});}
   else if(args[0]=="guiinfo") Console.WriteLine(new JavaScriptSerializer().Serialize(Native.GuiInfo()));
   else if(args[0]=="magpie") Console.WriteLine(new JavaScriptSerializer().Serialize(Native.Magpie()));
@@ -277,6 +294,8 @@ public class Program {
   else if(args[0]=="key") Native.Key(int.Parse(args[1]),args[2]=="up");
   else if(args[0]=="chord"){var k=args.Skip(1).Select(int.Parse).ToArray();foreach(int v in k){Native.Key(v,false);Thread.Sleep(60);}Thread.Sleep(100);foreach(int v in k.Reverse()){Native.Key(v,true);Thread.Sleep(40);}}
   else if(args[0]=="mouse"){Native.SetCursorPos(int.Parse(args[1]),int.Parse(args[2]));if(args.Length>3){if(args[3]=="click"||args[3]=="down")Native.Mouse(2);if(args[3]=="click")Thread.Sleep(60);if(args[3]=="click"||args[3]=="up")Native.Mouse(4);}}
+  else if(args[0]=="wheel")Native.Mouse(0x800,120*int.Parse(args[1])); // negative is down
+  else if(args[0]=="wheelrouting")Console.WriteLine(Native.WheelRouting(args.Length>1?args[1]:null)); // prints the setting before
   else if(args[0]=="focus")Console.WriteLine(Native.Focus(new IntPtr(long.Parse(args[1]))));
   else if(args[0]=="show"){Native.ShowWindow(new IntPtr(long.Parse(args[1])),int.Parse(args[2]));Native.ShowWindow(new IntPtr(long.Parse(args[1])),int.Parse(args[2]));}
   else if(args[0]=="move")Native.MoveWindow(new IntPtr(long.Parse(args[1])),int.Parse(args[2]),int.Parse(args[3]),int.Parse(args[4]),int.Parse(args[5]),true);

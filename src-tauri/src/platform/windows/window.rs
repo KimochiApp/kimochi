@@ -400,7 +400,8 @@ pub fn raise_over_fullscreen(app: &tauri::AppHandle, service: &crate::state::Ser
 /// the controller). Callers must therefore invoke this only for explicit editing — a
 /// click into a text field, a shortcut that asks for input — per plan §11 decision 6,
 /// never from hover (`spawn_cursor_poll`'s "arriving on the dictionary takes the
-/// keyboard" must be gated off on Windows).
+/// keyboard" must be gated off on Windows). The one exception hands it back by itself:
+/// `mouseguard::update_hover_focus`, for as long as the pointer is on a dictionary pop-up.
 ///
 /// Must run on the main thread. Returns whether focus actually had to be taken.
 pub fn promote_to_key(w: &tauri::WebviewWindow) -> Result<bool, String> {

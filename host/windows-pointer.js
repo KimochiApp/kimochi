@@ -7,7 +7,10 @@
 // Anki's {popup-selection-text} stayed empty. The selection is made here instead: the window
 // still gets the real mouse moves while the hook holds the button (only presses are consumed;
 // the window is hit-testable over its regions), with `buttons` 0, so they are followed from the
-// replayed press until its release.
+// replayed press until its release. A press on a scrollbar has no default action either
+// (scrollbar-press.js); the hook sends the moves of a held left press too (`move`), because a thumb
+// is dragged past the window's edge, where the page gets no moves of its own.
+import { pressScrollbar, scrollbarAt } from './scrollbar-press.js'
 
 /** Moves shorter than this (CSS px) leave a press a click. */
 export const DRAG_THRESHOLD = 4
@@ -45,6 +48,8 @@ export async function installWindowsPointer(win = window, getPopups = () => []) 
   // The left press being followed for a selection, and the last click on text (double-click).
   let gesture = null
   let lastClick = null
+  // The left press held on a scrollbar, with its document's offset from `win`.
+  let scrolling = null
 
   // Resolve a window point to the innermost element under it, through closed shadow roots and
   // same-origin frames. `docs` is every document passed through, with its offset from `win`;
@@ -154,6 +159,10 @@ export async function installWindowsPointer(win = window, getPopups = () => []) 
   await win.__TAURI__.event.listen(
     'windows-pointer-button',
     ({ payload }) => {
+      if (payload.move) {
+        scrolling?.press.move(payload.x - scrolling.left, payload.y - scrolling.top)
+        return
+      }
       const first = pressed.get(payload.button)
       let { target, doc, x, y, docs, roots } = resolve(payload.x, payload.y)
       const releasedOn = target
@@ -165,6 +174,13 @@ export async function installWindowsPointer(win = window, getPopups = () => []) 
       if (drag) {
         extend(payload.x - drag.left, payload.y - drag.top)
         endGesture()
+      }
+      const scrolled = button === 0 ? scrolling : null
+      if (scrolled) {
+        if (!down) scrolled.press.move(payload.x - scrolled.left, payload.y - scrolled.top)
+        scrolled.press.end()
+        scrolling = null
+        win.__windowsScrollbarHeld = false
       }
       if (!target && first) target = first
       if (!target) return
@@ -187,6 +203,14 @@ export async function installWindowsPointer(win = window, getPopups = () => []) 
         pressed.set(button, target)
         if (button !== 0) return
         endGesture()
+        const own = docs.find((d) => d.doc === doc) ?? docs[0]
+        const bar = mouse.defaultPrevented ? null : scrollbarAt(target, x, y)
+        if (bar) {
+          scrolling = { press: pressScrollbar(bar, x, y), left: own.left, top: own.top }
+          // The page hears no moves meanwhile, as in a browser (ui/overlay.js).
+          win.__windowsScrollbarHeld = true
+          return
+        }
         // A press on text that its page did not claim starts a selection there and, until the
         // pointer moves, collapses the one there was, as a native press would.
         if (!onText(target, view) || mouse.defaultPrevented) return
@@ -194,13 +218,12 @@ export async function installWindowsPointer(win = window, getPopups = () => []) 
         const selection = doc.getSelection?.()
         if (anchor) selection?.collapse?.(anchor.node, anchor.offset)
         else selection?.removeAllRanges?.()
-        const own = docs.find((d) => d.doc === doc) ?? docs[0]
         gesture = { doc, roots, x, y, left: own.left, top: own.top, anchor, selecting: false, listeners: [] }
         gesture.listeners = follow(docs, gesture)
         return
       }
-      // A drag selected text: it is not a click on what it started or ended on.
-      if (drag?.selecting) {
+      // A drag selected text, or a scrollbar was pressed: not a click on what it started or ended on.
+      if (drag?.selecting || scrolled) {
         lastClick = null
         return
       }

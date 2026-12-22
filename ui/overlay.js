@@ -5411,6 +5411,8 @@ void native.listen('popover:cards', ({ payload }) => {
   checkPopupLeave()
 })
 let popupLeavePointer = null
+/** A button is held: a scrollbar or a selection dragged past the pop-up's edge has not left it. */
+let popupLeaveHeld = false
 let notedPopupLeaveError = false
 let popupLeaveTimer = null
 function checkPopupLeave(pointer = popupLeavePointer) {
@@ -5432,6 +5434,10 @@ function checkPopupLeave(pointer = popupLeavePointer) {
   // inside a separate layer pop-up surface (`reader-popup*`). Keep the pop-up open while that
   // surface holds the pointer; where `refreshLayerPointer` polls real coordinates, those decide.
   if (open && layerPopupPointerInside && !hyprlandPointer) {
+    leave.update(performance.now(), null, [], false)
+    return
+  }
+  if (popupLeaveHeld) {
     leave.update(performance.now(), null, [], false)
     return
   }
@@ -6940,6 +6946,19 @@ for (const type of [
   )
 }
 
+// Windows: a browser sends a page no moves while a scrollbar is dragged, so an engine never sees the
+// pointer leave its pop-up then. Neither does one here (host/windows-pointer.js), whether the move is
+// real or the native feed's: 10ten closed its pop-up as the thumb was dragged past its edge.
+for (const type of ['pointermove', 'mousemove']) {
+  window.addEventListener(
+    type,
+    (event) => {
+      if (window.__windowsScrollbarHeld) event.stopImmediatePropagation()
+    },
+    { capture: true }
+  )
+}
+
 // Windows: opening the controller menu brings this overlay to the front, and Windows does not
 // call Kimochi's low-level keyboard hook (platform/windows/mouseguard.rs) for keys typed into
 // Kimochi's own windows, so the menu's keys never became `controller-key` events and the menu
@@ -7216,6 +7235,7 @@ listenAtStartup('pointer', ({ payload }) => {
   if (local && hook.card?.pointer(local.x, local.y, Boolean(payload.down), cardArmed)) return
   // Never in the way of the scan below: a throw here once stopped every move reaching 10ten.
   try {
+    popupLeaveHeld = payload.down === true
     checkPopupLeave(payload.over === false || !local ? null : { x: payload.x, y: payload.y })
   } catch (error) {
     if (!notedPopupLeaveError) {
