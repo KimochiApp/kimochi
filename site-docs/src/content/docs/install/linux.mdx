@@ -53,8 +53,7 @@ Kimochi has Linux builds for **x64** and **ARM64**, as an **AppImage** (any dist
     Nothing happens? See [If Kimochi won't start](#if-kimochi-wont-start).
   </TabItem>
   <TabItem label="Flatpak">
-    The Flatpak comes with the releases after Kimochi 1.3.0. Download the `.flatpak` for your
-    computer (`x86_64` or `aarch64`) from
+    Download the `.flatpak` for your computer (`x86_64` or `aarch64`) from
     [kimochiapp.com](https://kimochiapp.com/download/linux#other), then install it for your user from
     the folder you saved it to:
 
@@ -73,13 +72,11 @@ Kimochi has Linux builds for **x64** and **ARM64**, as an **AppImage** (any dist
 ## The Flatpak
 
 The Flatpak runs Kimochi in a sandbox, with permission to reach the rest of your computer where
-Kimochi needs to: text hooking starts its helper beside the game, **Add to Steam** talks to Steam,
-and the clipboard is read through X11. Everything works as in the other builds, with these
-differences:
+Kimochi needs to: it has full parity with the AppImage for capture (including **KDE Plasma** direct
+window listing, capture and overlay following without the system share dialog), text and audio
+hooking (including Wine desktops and ARM64 under Box64/FEX), **Add to Steam**, Gaming Mode, and
+`kimochi status` (reporting the host process ID). A few details to know:
 
-- **Choosing what to read**: Plasma doesn't give sandboxed apps its window list, so **Change
-  source → Choose New Source…** opens Plasma's screen-share dialog instead. Kimochi still finds the
-  window you picked once it has scanned it, so the overlay follows it and **Pause game** pauses it.
 - **Clipboard** as a source picks up lines from text hookers running in Wine or Proton while the
   game is in front. Lines copied in native Wayland apps (a browser, say) reach Kimochi only while
   it's in front.
@@ -87,8 +84,8 @@ differences:
   Gaming Mode as the AppImage does. An entry you made earlier for the AppImage keeps starting the
   AppImage.
 - **Updates**: Kimochi updates itself, as the other builds do: it tells you when a new version is
-  out, and **Download** then **Restart to update** install the new Flatpak and reopen Kimochi.
-  `flatpak update`, GNOME Software and Discover don't offer Kimochi's updates, because the
+  out, and **Download** then **Restart to update** install the new Flatpak and reopen Kimochi right
+  away. `flatpak update`, GNOME Software and Discover don't offer Kimochi's updates, because the
   `.flatpak` isn't installed from a Flatpak repository. Installing a newer `.flatpak` over it by
   hand also works.
 - **Your data** lives in `~/.var/app/dev.kimochi.app/`, apart from the AppImage's and the .deb's.
@@ -104,8 +101,7 @@ How Kimochi sees your screen depends on your desktop.
   No desktop dialog, and nothing to link afterwards: Kimochi knows which window you chose, so the
   overlay follows it when you move, resize or full-screen it, hides while it's minimised or on another
   workspace, and **Bring to front** brings it back. On GNOME this needs the GNOME overlay extension
-  (below); on Plasma 6.7 and older, the .deb (or Kimochi itself, when run as an AppImage) tells
-  Plasma it may capture windows.
+  (below); on Plasma, this works in the AppImage, `.deb` and Flatpak alike.
 - **Other Wayland desktops**: your desktop shows its own dialog to choose the screen or window
   Kimochi may capture. **Change source → Choose New Source…** in the sidebar opens it. **Use Current
   Source** keeps the one you picked; Kimochi remembers it across restarts.
@@ -124,25 +120,28 @@ log out and back in once afterwards. If you skipped that step, **Set up** next t
 in the sidebar does the same. Without either, **Crop area → Set OCR crop area…** (or **Set Anki crop area…**) opens a crop editor inside
 Kimochi's window.
 
-The overlay is tested on **KDE Plasma 6**, on **Hyprland** (on Omarchy), on **Sway** and on
-**GNOME 46 to 51** with the GNOME overlay extension. On other desktops with layer-shell support, where
+The overlay is tested on **KDE Plasma 6**, **Hyprland** (on Omarchy), **Niri**, **Sway** and
+**GNOME 46 to 51** with the GNOME overlay extension (with DMA-BUF capture fallback on GPU-only
+compositors such as Niri Flatpak). On other desktops with layer-shell support, where
 windows are chosen in the desktop's dialog, Kimochi can't tell where a shared *window* is, so the
 overlay can't draw over it and the source card can't bring it to the front: share your whole screen
 instead. You can still look up words in the Log.
 
 ### KDE Plasma
 
-On Plasma, choose the game's **window** in Kimochi's list (or a whole screen). The overlay sits on
-the game, follows it when you move it or send it to another monitor, and hides while the game is
-minimised or on another desktop. **Bring to front** brings the game back.
+On Plasma (AppImage, `.deb` and Flatpak), choose the game's **window** in Kimochi's list (or a whole
+screen). The overlay sits on the game, follows it when you move it or send it to another monitor,
+and hides while the game is minimised or on another desktop. **Bring to front** brings the game
+back, and **Open Kimochi** in the tray (or `kimochi open`) brings Kimochi's window to the front.
 
 Any screen works as a source, not only the one Kimochi opens on: in Plasma's screen-share dialog,
 each screen, **Share full Workspace** (every monitor at once) and **Share virtual screen**. **Crop
 area** opens on the monitor under your pointer, and the overlay's text follows the crop to its
 monitor.
 
-Hold <kbd>Shift</kbd> over the overlay's text to look words up and to click it, as on Windows and
-macOS; without Shift, your clicks go through to the game. Kimochi sees Shift through Plasma's
+Hold <kbd>Shift</kbd> over the overlay's text to look words up and to click it (pressing Shift with
+the pointer already resting on a word opens 10ten's pop-up too), as on Windows and macOS; without
+Shift, your clicks go through to the game. Kimochi sees Shift through Plasma's
 **Legacy X11 App Support** setting (in System Settings), which by default lets apps see the modifier
 keys whichever window is in front; the game still gets every key. If you set it to **Never**,
 Kimochi can't see Shift, and you look a word up by **hovering** it instead. The first time Kimochi starts, Plasma
@@ -163,15 +162,16 @@ without Ctrl, Alt or Super, say). Settings then shows the compositor's reason un
 and you choose another key. On Hyprland, a key your config already binds to Kimochi's own global
 shortcut (below) keeps working through that bind. On every other desktop nothing changes.
 
-### Global shortcuts on Hyprland
+### Hyprland
 
 Hyprland before 0.57 lists Kimochi's shortcuts but doesn't give them keys itself, so while Kimochi
-runs it binds them for you (on 0.57 and later only the Shift binds): **Scan** and the **Radial menu** on the keys set in **Settings → Shortcuts &
-Controls**, and <kbd>Shift</kbd> for the dictionary, without taking it from the game. These binds
-last only while Kimochi runs and never touch your config; Kimochi adds them again when Hyprland
-reloads. Once Kimochi has seen Shift through them, the overlay's text lets your clicks through to the
-game until you hold Shift, as on Windows and macOS. Until then, hovering a word on the overlay looks
-it up.
+runs it binds them for you (on 0.57 and later, `xx-hotkey-v1` handles global shortcuts and Kimochi
+adds only the Shift binds): **Scan** and the **Radial menu** on the keys set in **Settings →
+Shortcuts & Controls**, and <kbd>Shift</kbd> for the dictionary, without taking it from the game.
+These binds last only while Kimochi runs and never touch your config; Kimochi adds them again when
+Hyprland reloads, and sees Shift from your very first press so clicks pass through to the game
+straight away. On Omarchy's floating workspaces, Kimochi suppresses the duplicate compositor title
+bar and adds a **tile / float** button to its title bar.
 
 If your config already uses one of those keys for something else, Kimochi leaves it alone and
 Settings says which. Choose another key there, or bind Kimochi's shortcut yourself. With Hyprland
@@ -195,10 +195,22 @@ bindnti = , Shift_R, global, Kimochi:dev.kimochi.app.dictionaryShiftRight
 
 Reload Hyprland (or log out and back in) after editing.
 
+### Niri and Sway
+
+- **Global shortcuts on niri:** on niri after 26.04, `xx-hotkey-v1` handles shortcuts directly (see
+  above). On niri 25.11–26.04, Kimochi writes `~/.config/niri/kimochi.kdl` and offers **Add to my
+  niri config** in **Settings → Shortcuts & Controls → Global shortcuts on niri**.
+- **Overlay and Wine/Proton games:** Wine and Proton games are recognised as themselves (not
+  `xwayland-satellite`), so text hooking finds them; holding <kbd>Shift</kbd> looks up words and
+  drags the Text Hooker card over Wine/Proton games; the overlay follows moved windows on niri
+  (including the Flatpak; switch the game to floating on older niri versions); and the Text Hooker
+  card hides automatically while you switch away from the game.
+
 ## Text hooking
 
 Kimochi can read the text of Windows games you run through Proton or Wine (Steam, Lutris, Bottles,
-Heroic) straight from the game, with no Wine-prefix setup. See
+Heroic, gamescope, Wine desktops and ARM64 Linux under Box64 or FEX) straight from the game, with
+no Wine-prefix setup, plus emulated console and PC games via Agent scripts. See
 [Text hooking](/reading/text-hooker/#linux-and-steam-deck), or the overview on the website:
 [Text hooking on Linux and Steam Deck](https://kimochiapp.com/linux-steam-deck-text-hooker).
 

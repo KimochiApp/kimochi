@@ -19,12 +19,14 @@ for the engine you use, with a button to its Anki settings.
 | Engine | Who makes the card | Where to set it up |
 | --- | --- | --- |
 | **Yomitan** | Yomitan | **Open Yomitan Anki settings**: turn on **Enable Anki integration**, then choose the deck, note type and fields. |
+| **OwOtan** (experimental) | OwOtan | **Open OwOtan Anki settings**: uses Yomitan's mining with OwOtan's own dictionaries and settings (Windows & macOS). |
 | **Hachidori** | Hachidori | **Open Hachidori Anki settings**: its **Templates** set the deck, note type and fields. |
 | **10ten** | Nobody: 10ten doesn't make Anki cards. | |
 | **Yomitan API** | Kimochi | **Settings → Anki → Mining**, below. |
 
-Yomitan and Hachidori keep their own Anki settings, the AnkiConnect address and API key
-included: set those there, as you would in the browser.
+Yomitan, OwOtan and Hachidori keep their own Anki settings, the AnkiConnect address and API key
+included: set those there, as you would in the browser. **Manatan SRS** works through AnkiConnect
+too, keeping all of a card's fields intact when Kimochi adds sentence audio or a screenshot.
 
 ## The AnkiConnect connection
 
@@ -53,7 +55,7 @@ With the Yomitan API engine, Kimochi's pop-up builds the cards. Below the connec
 | --- | --- | --- |
 | **Enable Mining** | Off | Shows the **+** (Add to Anki) button in the lookup pop-up. |
 | **Deck** / **Note type** | — | Where cards go, and which note type they use. |
-| **Detect from Anki** | — | Finds your Lapis, Kiku or Senren note type and the deck holding most of its notes, as Hachidori's setup does, and fills in its fields. You see what it found before anything changes; **Apply** also turns on mining. |
+| **Detect from Anki** | — | Finds your Lapis, Kiku, Senren or Manatan SRS note type and the deck holding most of its notes, as Hachidori's setup does, and fills in its fields. You see what it found before anything changes; **Apply** also turns on mining. |
 | **Import from Yomitan** | — | Reads the deck, note type and field mappings from a Yomitan settings export. Its tags join [card enhancement's](#tags). |
 | **Field mapping** | — | For each field of the note type: a Yomitan marker, `(sentence)`, or literal text. |
 
@@ -91,20 +93,29 @@ The tab needs Anki running: when AnkiConnect doesn't answer, the tab says why, w
 ## Enhance Anki cards
 
 The sidebar's **Enhance Anki cards** switch turns every card enhancement on or off at once: sentence
-audio, the screenshot and tags. Each has its own switch in **Settings → Anki → Card enhancement**.
-The sidebar switch is on while any of them is.
+audio, screenshots, bolding the mined word (Yomitan API) and tags. Each has its own switch in
+**Settings → Anki → Card enhancement**. The sidebar switch is on while any of them is.
+
+<Screenshot id="settings-anki-enhance" alt="Settings, Anki, Card enhancement: Enhance with sentence audio, Enhance with screenshot, Crop black bars, Screenshot quality slider and Bold the word." width={760} />
 
 ## Sentence audio
 
 Turn on **Enhance with sentence audio** in **Settings → Anki → Card enhancement** (or the sidebar's
-**Enhance Anki cards**) and Kimochi records what your computer plays, finds the audio of each
-line you read, and adds it to the new cards you make in Anki. It works with
-Yomitan, Hachidori and the Yomitan API pop-up. It is experimental: a clip may not always
+**Enhance Anki cards**) and Kimochi records the game's audio, finds the audio of each
+line you read, and adds it to the new cards you make in Anki (or Manatan SRS). It works with
+Yomitan, OwOtan, Hachidori and the Yomitan API pop-up. It is experimental: a clip may not always
 be the right line, and the [Anki tab](#the-anki-tab) shows which cards got audio.
+
+With a game's window selected, Kimochi records **only that game's audio** on **macOS, Windows and
+Linux** (including Wine desktops running under Box64 or FEX on ARM Linux), keeping music, calls and
+other apps out of your cards. It switches over as soon as the game makes a sound; if Kimochi can't
+tell which sound is the game's (or when capturing a whole screen), it records all system audio
+instead.
 
 For a game read with [Text hooking](/reading/text-hooker/), **Audio hooking** (on by default, in
 **Settings → Anki → Card enhancement**) takes each line's voice straight from the game, without the
-music or sound effects. Where it can't, it records your speakers as usual.
+music or sound effects — even on the first line after launch and within seconds on games Kimochi
+hasn't seen before. Where it can't, it falls back to window or system audio as above.
 
 With Quick Shot, take the shot soon after the line is said: only the
 last **Seconds kept** of audio are held (30 by default), so a later shot finds no audio for its
@@ -112,9 +123,10 @@ line. Raise **Seconds kept** under **Advanced** if you need
 longer.
 
 For Japanese, turning it on downloads the speech model (240 MB), which listens for each
-line's words to find where it was said. Recording starts once the model is downloaded; the section
-shows the download's progress until then. In other languages, each line's clip is found by timing
-alone, with no model to download, and cards get no word audio.
+line's words to find where it was said (clean hooked voice clips work even without it). Recording
+starts once the model is downloaded; the section shows the download's progress until then. In other
+languages, each line's clip is found by timing alone, with no model to download, and cards get no
+word audio.
 
 **Audio field** is the field in your note that gets the line's audio. Kimochi finds it in Anki
 when you turn the feature on, and again when the AnkiConnect address or the Yomitan API's note type
@@ -133,11 +145,13 @@ clip, to play from the Log and add to later cards; 0 saves none.
 In the Log, a line with audio has a chip with its length (**4.2s**) at the end of the row: click it
 to play the clip, and again to stop.
 
-- **macOS** records system audio under the **Screen Recording** permission, and leaves Kimochi's
-  own sounds out. macOS shows its screen-recording indicator while it is on.
-- **Windows** leaves Kimochi's own sounds out on Windows 10 (2004) and later.
-- **Linux** and the **Steam Deck** need PipeWire, as SteamOS and most desktops have. Kimochi's own
-  sounds are recorded too, so keep sound effects off while you mine.
+- **macOS** records window or system audio under the **Screen Recording** permission, and leaves
+  Kimochi's own sounds out. macOS shows its screen-recording indicator while it is on.
+- **Windows** records just the selected window's app (or system audio for a whole screen) and leaves
+  Kimochi's own sounds out on Windows 10 (2004) and later.
+- **Linux** and the **Steam Deck** need PipeWire, as SteamOS and most desktops have. With a window
+  selected, Kimochi records just that game; Kimochi's own sound effects automatically turn off while
+  sentence audio is recording.
 
 ## Screenshot
 
@@ -157,12 +171,26 @@ Cards get the whole source. To send only part of it (the scene without the dialo
 the source's [Anki crop area](/reading/sources/#anki-crop-area), the green box: **Crop area → Set
 Anki crop area…** in the main window.
 
-**Screenshot quality** is how large and how finely pictures are saved, from **Low** (up to 960 pixels
-wide on a card) through **High** (up to 1920, the default) to **Highest** (up to 2560, with the least
-compression). Lower it to keep your collection small. It applies from your next scan.
+**Crop black bars** (on by default) automatically trims black letterbox bars above and below,
+pillarbox bars beside a 4:3 game, or both (such as around a 3DS game's two screens), while leaving
+dark scenes and fades whole. Turn it off if you want the uncropped frame.
+
+**Screenshot quality** sets how large and how finely card pictures are saved, in five steps:
+**Low** (up to 960 px), **Standard** (up to 1280 px, the smaller files earlier versions used),
+**High** (up to 1920 px, the default), **Higher** (up to 2560 px) and **Highest** (up to 2560 px
+with the least compression). Lower it to keep your collection small. It applies from your next scan.
 
 **Settings → Log & Sessions → Images to retain** (50) is how many of the newest scans keep theirs,
 for the Log and for cards you make later; older ones are deleted, and 0 saves none.
+
+## Bold the word
+
+With **Bold the word** on (the default, in **Settings → Anki → Card enhancement**), cards added from
+the **Yomitan API** pop-up bold the word you looked up in their sentence, right where you found it
+and as it's written there (for example **<span lang="ja">食べました</span>**, not <span lang="ja">食べる</span>).
+
+Built-in Yomitan, OwOtan and Hachidori fill in their own sentences; in Yomitan or OwOtan's Anki
+settings, use `{cloze-prefix}<b>{cloze-body}</b>{cloze-suffix}` to bold the word there.
 
 ## Tags
 

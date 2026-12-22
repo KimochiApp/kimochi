@@ -37,7 +37,7 @@ export const FAQ = [
     q: 'Which languages does Kimochi support?',
     a: [
       'Japanese, fully: it is what Kimochi was built for and the default. As of November 2026 you can also set Kimochi to any of 48 other left-to-right languages, including Korean, Chinese, Spanish, French, German, Portuguese, Russian, Thai and Vietnamese. These are experimental, so expect rough edges and tell us what you find. Right-to-left languages such as Arabic and Hebrew are not supported yet.',
-      'Some features stay Japanese-only for now: the MeikiOCR and Manga OCR engines, the 10ten dictionary, read aloud, word audio, and the furigana and pitch-accent card fields. Use Yomitan with dictionaries for your language. Hachidori reads about twenty languages besides Japanese, including Korean, Chinese, Spanish, French and German, each with its own dictionaries; that is experimental too. Translations and AI explanations are always in English.'
+      'Some features stay Japanese-only for now: the MeikiOCR, Manga OCR and VOCR6 engines, the 10ten dictionary, read aloud, word audio, and the furigana and pitch-accent card fields. Use Yomitan (or experimental OwOtan on Windows and macOS) with dictionaries for your language. Hachidori reads about twenty languages besides Japanese, including Korean, Chinese, Spanish, French and German, each with its own dictionaries; that is experimental too. Translations and AI explanations are always in English.'
     ],
     links: [{ href: 'https://discord.gg/vdMge6TBZQ', label: 'Tell us how it reads your language on Discord' }]
   },
@@ -62,7 +62,7 @@ export const FAQ = [
     id: 'platforms',
     q: 'Which platforms does Kimochi run on?',
     a: [
-      'As of November 2026, Kimochi runs on macOS 14 or later on Apple silicon (an Intel Mac build is planned), Windows 10 22H2 or later (x64 and ARM64) and Linux (x64 and ARM64), and has a Gaming Mode for the Steam Deck. macOS support is the most mature. On Linux, Kimochi lists your windows itself on GNOME, KDE Plasma 6, Hyprland, Sway 1.12+, COSMIC and Niri, and the overlay is tested on KDE Plasma 6, Hyprland (Omarchy), Sway and GNOME 46 to 51.'
+      'As of December 2026, Kimochi runs on macOS 14 or later on Apple silicon (an Intel Mac build is planned), Windows 10 22H2 or later (x64 and ARM64) and Linux (x64 and ARM64, as an AppImage, .deb or Flatpak), and has a Gaming Mode for the Steam Deck. macOS support is the most mature. On Linux, Kimochi lists your windows itself on GNOME, KDE Plasma 6 (including the Flatpak), Hyprland, Sway 1.12+, COSMIC and Niri; the overlay is tested on KDE Plasma 6, Hyprland (Omarchy), Niri, Sway and GNOME 46 to 51; Look up on hover works on Wayland; and compositors with xx-hotkey-v1 (Hyprland 0.57+, niri, FlakeWM) handle global shortcuts directly without a portal dialog.'
     ],
     links: [
       { href: '/download/linux', label: 'Installing on Linux and Steam Deck' },
@@ -91,8 +91,8 @@ export const FAQ = [
     id: 'engines-and-dictionaries',
     q: 'Which OCR engines and dictionaries does Kimochi support?',
     a: [
-      'OCR engines: Google Lens (the default, online), PaddleOCR (on device, fast and accurate), Apple Live Text (macOS, built in), MeikiOCR (on device, on the GPU; Japanese only), Manga OCR (on device, tuned for manga; Japanese only), or OneOCR (Windows 11, built in). Kimochi lists only the engines that read the language you chose.',
-      'Dictionaries: a built-in copy of Yomitan with your own dictionaries, or the Yomitan in your browser through the Yomitan API. Hachidori is built in too, for Japanese and (experimentally) about twenty other languages, and so is 10ten for Japanese.'
+      'OCR engines: Google Lens (the default, online), Screen AI (Chrome’s on-device OCR, fast and accurate), PaddleOCR (on device), Apple Live Text (macOS, built in), OneOCR (Windows, built in), Kimochi Cloud OCR, and for Japanese also MeikiOCR (GPU), Manga OCR (tuned for manga) and VOCR6 (tiny 3.6 MB CPU model for visual-novel dialogue boxes). Kimochi lists only the engines that read the language you chose.',
+      'Dictionaries: a built-in copy of Yomitan with your own dictionaries, experimental OwOtan (Windows and macOS, faster dictionary store), or the Yomitan in your browser through the Yomitan API. Hachidori is built in too, for Japanese and (experimentally) about twenty other languages, and so is 10ten for Japanese.'
     ],
     links: [
       { href: docsUrl('/reading/ocr-engines/'), label: 'OCR engines' },
@@ -103,7 +103,7 @@ export const FAQ = [
     id: 'anki-and-texthookers',
     q: 'Does Kimochi work with Anki and texthookers?',
     a: [
-      'Yes. Kimochi adds cards to Anki through the AnkiConnect add-on, and can attach the spoken audio of the line you mined. Choose Hook on a game’s source card to read its text straight from the game — with OCR other text still reading menus, names and HUD elements around it. Audio hooking (on by default in Settings → Anki → Card enhancement) grabs the game’s own voice line without music or sound effects, and falls back to recording your speakers for any other source. If you already run your own texthooker, set a game’s Text mode to Clipboard or WebSocket for the full overlay card, or choose Text only for a plain Log. owocr’s output works too.'
+      'Yes. Kimochi adds cards to Anki (and Manatan SRS) through the AnkiConnect add-on, and can attach sentence audio, a sharper screenshot (with quality control and automatic black-bar cropping) and a bolded word in the sentence (Yomitan API). Choose Hook on a game’s source card to read its text straight from the game — via LunaHook, Textractor, or Agent scripts (including emulated console games and your own custom scripts, on Windows, Linux/Steam Deck including gamescope and ARM64 under Box64/FEX, and macOS) — while OCR other text still reads menus, names and HUD elements around it. Audio hooking (on by default in Settings → Anki → Card enhancement) grabs the game’s own voice line without music or sound effects; otherwise, with a game window selected, Kimochi records only that game’s audio on macOS, Windows and Linux, falling back to system audio only for whole-screen captures. If you already run your own texthooker, set a game’s Text mode to Clipboard or WebSocket for the full overlay card, or choose Text only for a plain Log. owocr’s output works too.'
     ],
     links: [
       { href: docsUrl('/lookups/anki/'), label: 'Anki' },
@@ -131,7 +131,7 @@ export const FAQ = [
     id: 'controller',
     q: 'Can I use Kimochi with a controller or on the Steam Deck?',
     a: [
-      'Yes. In Steam Deck Gaming Mode, press R4 (the upper right back button) to open Kimochi’s controller menu and scan, step to a word with the D-pad to see its dictionary entry, and press B to go back to the game. With another controller, click both sticks (L3 + R3) to open the menu. You can choose the menu’s actions, their order, their buttons or keyboard shortcuts, and its colours. With a DualSense or DualShock, Kimochi shows PlayStation button names (✕ ○ □ △, L1/R1). The dictionary can also fill the screen, which is easier to read on a TV or handheld.'
+      'Yes. In Steam Deck Gaming Mode, press R4 (the upper right back button) to open Kimochi’s controller menu and scan (or open hooked text directly with Read along), step to a word with the D-pad to see its dictionary entry, and press B to go back to the game. External Bluetooth and USB controllers work in Gaming Mode too, such as when docked to a TV. With another controller, click both sticks (L3 + R3) to open the menu; on Windows, DualSense controllers are read directly over USB and Bluetooth (including the touchpad click and mic button). Shortcuts & Controls lists every command in one place with its keyboard and controller bindings, and you can customize up to 8 radial menu actions (including Pause and Quick Shot), their order and colours. With a DualSense or DualShock, Kimochi shows PlayStation button names (✕ ○ □ △, L1/R1). The dictionary can also fill the screen, which is easier to read on a TV or handheld.'
     ],
     links: [{ href: docsUrl('/controller/'), label: 'Controller and Gaming Mode' }]
   },

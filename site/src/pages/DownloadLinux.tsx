@@ -388,7 +388,8 @@ export function DownloadLinux() {
                 You can keep using Kimochi in Desktop Mode. Or double-click{' '}
                 <strong className="font-medium text-ink">Return to Gaming Mode</strong> on the desktop and launch
                 Kimochi from your library. It runs alongside your game: press R4 (the upper right back button) to open
-                its radial menu.
+                its radial menu. External Bluetooth and USB controllers work in Gaming Mode too, such as when docked to
+                a TV.
               </p>
               <p>
                 Playing a Windows game through Proton? Kimochi can read its text straight from the game, too. See{' '}
@@ -474,8 +475,9 @@ export function DownloadLinux() {
               Then open Kimochi from your app menu, or run <code>flatpak run {FLATPAK_APP_ID}</code>.
             </p>
             <p className="text-small text-ink-3">
-              It does what the other builds do, text hooking and Add to Steam included, and it updates itself: Kimochi
-              tells you when a new version is out, then downloads and installs it when you say so.
+              It has full parity with the AppImage — including KDE Plasma direct window capture, text and audio hooking
+              (Wine desktops and ARM64 under Box64 or FEX included), Add to Steam, Gaming Mode, and self-updates inside
+              Kimochi.
             </p>
           </Option>
         </div>
@@ -491,8 +493,9 @@ export function DownloadLinux() {
             <div className="mt-3 flex flex-col gap-3 text-body text-ink-2">
               <p className="max-w-[65ch]">
                 Once Kimochi is installed, it can read the text of Windows games you run through Proton or Wine (Steam,
-                Lutris, Bottles, Heroic) straight from the game, with no Wine-prefix setup, in Steam Deck Gaming Mode
-                too.{' '}
+                Lutris, Bottles, Heroic, gamescope, Wine desktops and ARM64 Linux under Box64 or FEX) straight from the
+                game — plus emulated console and PC games with Agent scripts — with no Wine-prefix setup, in Steam Deck
+                Gaming Mode too.{' '}
                 <Link to="/linux-steam-deck-text-hooker" className={inlineLink}>
                   Text hooking on Linux and Steam Deck
                 </Link>{' '}

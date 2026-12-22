@@ -54,7 +54,7 @@ kimochi version
 
 | Command | What it does |
 | --- | --- |
-| `kimochi status` | What Kimochi reads (source and crop), the input, the OCR engine, Auto OCR, the overlay, the open session and the last scan's text. |
+| `kimochi status` | What Kimochi reads (source and crop), the input, the OCR engine, Auto OCR, the overlay, the open session, the last scan's text and the process id (host PID in the Flatpak too). |
 | `kimochi scan` | Scans the source now, like the **Scan** shortcut. |
 | `kimochi scan --wait` | Scans, waits for the result and prints the text. With no source chosen, starts [Quick Shot](/reading/sources/#quick-shot) and waits for you to draw the box. `--timeout <seconds>` (30 by default). |
 | `kimochi auto-ocr [on\|off\|toggle]` | Shows or sets [Auto OCR](/reading/auto-ocr/). Turning it on needs a source. |
@@ -63,7 +63,7 @@ kimochi version
 | `kimochi ocr` | Lists this computer's [OCR engines](/reading/ocr-engines/), with the selected one marked. |
 | `kimochi ocr <engine>` | Switches engine: `googlelens`, `cloud`, `meikiocr`, `mangaocr`, `ppocr`, `screenai`, `vocr`, `livetext` (macOS) or `oneocr` (Windows). A local engine whose model isn't downloaded yet starts downloading. |
 | `kimochi source` | The source Kimochi reads. |
-| `kimochi source list` | Every window and display it could read, with their ids. Not on Linux with Wayland or in Gaming Mode, where only the system's picker can choose: use `kimochi source choose`. |
+| `kimochi source list` | Every window and display it could read, with their ids. Not on Wayland desktops that require the system picker or in Gaming Mode: use `kimochi source choose`. |
 | `kimochi source set <name>` | Reads a window or display: by id, or by its title or app name (exactly, or the only one containing the words). Its saved crop comes back with it, and with **Switch session by window name** on, the Log opens that window's [session](/log/sessions/) too. |
 | `kimochi source clear` | Reads nothing. |
 | `kimochi source choose` | Opens the source picker in the main window. |
@@ -137,14 +137,14 @@ kimochi log --follow
 | --- | --- |
 | `kimochi open` | Starts Kimochi if needed and brings the main window forward. |
 | `kimochi open log` | The main window on the Log, leaving Settings if it was showing. Also `notebook` and `anki`. |
-| `kimochi open settings [<page>]` | Opens Settings, on a page if you name one: `general`, `sources`, `ocr`, `log`, `stats`, `dictionary`, `anki`, `assist`, `controls`, `gamemode`, `account`, `cli` or `about`. |
+| `kimochi open settings [<page>]` | Opens Settings, on a page if you name one: `account`, `general`, `language`, `sources`, `ocr`, `overlay`, `log`, `stats`, `dictionary`, `anki`, `assist`, `controls`, `cli`, `browser` or `about` (`gamemode` opens `overlay`). |
 | `kimochi open sources` | The source picker. Also `mini` ([Mini mode](/reading/mini-mode/)) and `dictionary` (the dictionary's settings). |
 | `kimochi quit` | Quits Kimochi and waits until it has. |
 | `kimochi settings list` | Every setting, as `key = value` lines. |
 | `kimochi settings get <key>` | One setting. Keys are dotted paths: `overlayOpacity`, `autoOCRSettings.pollInterval`. |
 | `kimochi settings set <key> <value>` | Changes a setting. The value is read as JSON when it is valid JSON (`60`, `true`, `{"enabled":true}`) and as text otherwise; quote text that looks like JSON: `'"123"'`. |
 | `kimochi settings path` | Where the settings file is. |
-| `kimochi action <name>` | Fires an action as a shortcut or button would: `triggerScan`, `quickShot`, `toggleOverlay`, `setCropArea`, `setAnkiCropArea`, `playAudio`, `selectAndScan`, `openControllerMenu`, `toggleAutoOcr`, `toggleTextOverlay`, `toggleDebugOverlay`. `kimochi action --list` lists them. |
+| `kimochi action <name>` | Fires an action as a shortcut or button would: `triggerScan`, `quickShot`, `toggleOverlay`, `setCropArea`, `setAnkiCropArea`, `playAudio`, `selectAndScan`, `openControllerMenu`, `toggleAutoOcr`, `toggleTextOverlay`, `toggleDebugOverlay`, plus the radial menu actions `menuScan`, `menuReadAlong`, `menuAutoOcr`, `menuTextHooker`, `menuRecentText`, `menuKimochi`, `menuSettings`, `menuPause`, `menuPauseScan` and `menuPauseReadAlong`. `kimochi action --list` lists them. |
 | `kimochi paths` | Kimochi's folders: data, your profile, settings, sessions, the event log, and the app itself. See [Files and data](/reference/data/). |
 | `kimochi version` | The command's version, and the running app's. |
 

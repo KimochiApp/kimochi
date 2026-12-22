@@ -81,8 +81,9 @@ export function Privacy() {
         Cloud Vision.
       </p>
       <p>
-        If you would rather nothing leave your machine, choose an on-device engine in Settings &rarr; OCR &amp; Overlay:
-        Apple Live Text (macOS), MeikiOCR, Manga OCR or OneOCR (Windows).
+        If you would rather nothing leave your machine, choose an on-device engine in Settings &rarr; OCR: Screen AI
+        (uses Chrome&rsquo;s built-in copy if present, or downloads once from Google), PaddleOCR, Apple Live Text
+        (macOS), OneOCR (Windows), or for Japanese MeikiOCR, Manga OCR or VOCR6.
       </p>
 
       <h3>Text to speech</h3>
@@ -99,8 +100,9 @@ export function Privacy() {
         Kimochi&rsquo;s installers, its updates and the files it downloads later (on-device OCR and speech models, the
         dictionary engines, the text hookers) come from Kimochi&rsquo;s own download server, downloads.kimochiapp.com
         (Cloudflare R2), with the original host as the fallback: Hugging Face for the models and GitHub for the rest.
-        Whichever answers sees an ordinary download request from your IP address, and nothing about your captures is
-        sent. Every file is checked against the fingerprint Kimochi expects before it is used.
+        (Screen AI uses Chrome&rsquo;s local copy when available, or downloads once from Google.) Whichever answers sees
+        an ordinary download request from your IP address, and nothing about your captures is sent. Every file is
+        checked against the fingerprint Kimochi expects before it is used.
       </p>
 
       <h3>Dictionary downloads</h3>
@@ -147,6 +149,11 @@ export function Privacy() {
         <li>
           <strong>Clipboard and WebSocket</strong> inputs and outputs only talk to programs on your own computer (or
           addresses you enter).
+        </li>
+        <li>
+          <strong>Local stats API</strong> (off by default, in Settings &rarr; Stats) serves your reading statistics
+          over HTTP on <code>127.0.0.1</code> only, or on your local network if you explicitly enable network access and
+          require a key.
         </li>
       </ul>
       <p>
@@ -233,14 +240,16 @@ export function Privacy() {
         browser&rsquo;s local storage, which never leaves your device.
       </p>
       <p>
-        To show the right download, the download button asks GitHub&rsquo;s public API for the latest release, directly
-        from your browser. GitHub sees that request (including your IP address) under the{' '}
+        To show the right download, the download button checks Kimochi&rsquo;s own download server at{' '}
+        <code>downloads.kimochiapp.com</code> (Cloudflare R2) first and falls back to GitHub&rsquo;s public API only if
+        the download server doesn&rsquo;t answer; installers themselves download from{' '}
+        <code>downloads.kimochiapp.com</code> first, with GitHub Releases as the fallback. Whichever answers sees your
+        request (including your IP address) under Cloudflare&rsquo;s or{' '}
         <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">
-          GitHub Privacy Statement
+          GitHub&rsquo;s Privacy Statement
         </a>
-        . Downloads themselves come from GitHub Releases. The company hosting this site may keep standard server logs
-        (such as IP address, page requested and browser) for security and operations; we do not use them to identify
-        you.
+        . The company hosting this site may keep standard server logs (such as IP address, page requested and browser)
+        for security and operations; we do not use them to identify you.
       </p>
 
       <h2 id="children">Children</h2>

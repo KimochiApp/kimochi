@@ -41,7 +41,8 @@ is allowed.
 ## Accessibility (optional)
 
 With Accessibility, clicking your source in Kimochi brings that exact window to the front, even one
-in full screen on a Space of its own. Without it, Kimochi brings the application forward instead.
+in full screen on a Space of its own, and new window sources automatically crop out their title bar.
+Without it, Kimochi brings the application forward instead.
 It also lets a middle, back or forward mouse button be a
 [shortcut](/reference/shortcuts/#mouse-buttons).
 
@@ -49,6 +50,17 @@ Turn it on in **System Settings → Privacy & Security → Accessibility** or
 **Settings → Sources → macOS permissions**.
 
 <Screenshot id="welcome-accessibility" alt="The welcome guide's Allow Accessibility step, with Accessibility allowed." width={640} />
+
+## Text hooking and full-screen Wine games
+
+On macOS, Kimochi can hook Windows games running under **Wine** (including CrossOver), native Apple
+Silicon emulators, and native Mac games that have an Agent script (via **Settings → Text Hooker →
+Defaults → Hooking → Native Mac games → Launch through Kimochi…**). See
+[Text hooking on macOS](/reading/text-hooker/#macos).
+
+The overlay and dictionary pop-ups also show over **CrossOver** and **Wine** games set to full
+screen in the game's own settings. Connected displays are numbered 1, 2, 3 in order so a second
+display (such as an iPad) stays **Display 2** and keeps its crop area across reconnects.
 
 ## Game Mode
 

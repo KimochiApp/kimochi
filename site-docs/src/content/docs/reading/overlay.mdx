@@ -40,8 +40,9 @@ the pointer on a word on the overlay looks it up, with no key held. Passing over
 somewhere else doesn't. The pop-up closes once the pointer leaves the line and the pop-up. Clicks still
 go through to the game; hold the lookup key to click the text, or to look a word up straight away.
 On Linux with Wayland, this works on KDE Plasma, GNOME (with Kimochi's Shell extension) and Hyprland;
-where Shift isn't reported to the overlay (KDE with Legacy X11 App Support set to Never, niri, or
-Hyprland before Shift is pressed), hover lookup is always on. Not offered in Steam Deck Gaming Mode.
+where Shift isn't reported to the overlay (KDE with Legacy X11 App Support set to Never, or niri for
+native Wayland windows), hover lookup is locked on. On Hyprland, Kimochi sees Shift from your first
+press; on niri, holding Shift works over Wine and Proton games. Not offered in Steam Deck Gaming Mode.
 
 ## Clicking through to the game
 
@@ -89,11 +90,11 @@ A game that runs as administrator on Windows (Genshin Impact, for one) hides the
 Kimochi. When you choose one, Kimochi offers to **Restart as administrator**, so the lookup key works
 over it; see [Troubleshooting](/help/troubleshooting/).
 
-On **Linux with Wayland**, this works on **KDE Plasma** and on **Hyprland** (there the key is always
-Shift, which Kimochi binds while it runs, see [Linux](/install/linux/)). On other Wayland desktops
-Kimochi can't see Shift while another app is in front, so there the overlay's text always takes your
-clicks. On KDE Plasma with **Legacy X11 App Support** set to **Never**, and on Hyprland until Kimochi
-has seen Shift, hovering a word looks it up, without Shift.
+On **Linux with Wayland**, this works on **KDE Plasma** and on **Hyprland** (there Kimochi sees
+Shift from your first press, see [Linux](/install/linux/)), and on **niri** over Wine/Proton games.
+On other Wayland desktops Kimochi can't see Shift while another app is in front, so there the
+overlay's text always takes your clicks. On KDE Plasma with **Legacy X11 App Support** set to
+**Never**, hovering a word looks it up without Shift.
 
 ### The hint bar
 
@@ -116,22 +117,26 @@ Wayland, where Shift doesn't gate clicks, the bar isn't shown.
 | **Click through text to the game** | On | Clicks on scanned text go to the game unless you hold Shift. See [above](#clicking-through-to-the-game). |
 | **Exclude overlay from screen recording** | On | Hides the overlay and dictionary pop-ups from screenshots and screen recordings, so Kimochi never reads its own text back. Turn it off to capture them, for example to share a clip. |
 | **Pause the game while reading** | Off | Freezes the game while you read. See [Pausing the game](#pausing-the-game). |
+| **Keep the mouse cursor visible in games** | Off | Windows only (opt-in). Shows the pointer while you move it in games that hide it; avoid with online anti-cheat games. |
 | **Drop lines** | No Japanese | Leaves lines without text in [your language](/language/) out of the overlay and the Log; named for it (**No Korean**). The same setting as in [The Log](/log/the-log/#which-lines-are-kept). |
 
 <Screenshot id="settings-ocr-overlay" alt="Settings, Overlay: Overlay enabled, Group text into regions, Look up on hover, Filter out furigana and small text, Click through text to the game, Exclude overlay from screen recording, Pause the game while reading and Drop lines." width={760} />
 
-The same page has the [Text Hooker's card](/reading/text-hooker/#the-card-over-the-game) look (on
-Windows and Linux), the [radial menu](/controller/#the-radial-menu) and
-[Game Mode](/controller/#pop-up-or-full-screen).
+The same page has the [Text Hooker's card](/reading/text-hooker/#the-card-over-the-game) look,
+[Game Mode](/controller/#pop-up-or-full-screen) and the **Read along bar** (where to show or hide
+the bar while stepping through words with a controller).
 
 ## Pausing the game
 
 With **Pause the game while reading** on (**Settings → Overlay**, or **Auto game pause** under
 **Options** in the sidebar), Kimochi freezes the game while you look up a word, use the radial menu
-or draw a crop area, and lets it carry on when you're done. It's off by default and experimental:
-online games may disconnect, and Kimochi leaves alone a game that uses anti-cheat, one the system
-protects, and one that runs with more rights than Kimochi (as administrator), and tells you when it
-can't pause one. If a game ever stays frozen, **Resume paused game → Resume** in Settings starts it again.
+or draw a crop area, and lets it carry on when you're done. You can also pause and resume a game on
+demand — even with Auto game pause off — using the **Pause game**, **Pause & scan** and **Pause &
+read along** shortcuts in **Settings → Shortcuts & Controls → Pause** (or add them to the radial
+menu). Pausing is off by default and experimental: online games may disconnect, and Kimochi leaves
+alone a game that uses anti-cheat, one the system protects, and one that runs with more rights than
+Kimochi (as administrator), and tells you when it can't pause one. If a game ever stays frozen,
+**Resume paused game → Resume** in Settings starts it again.
 
 <Screenshot id="game-pause-switch" alt="The sidebar with the Auto game pause switch highlighted under Options." width={272} />
 
@@ -146,7 +151,7 @@ in it to see its card:
 | **Highlight colour** | Indigo | The tint and outline over text you can hover; pick a preset or any colour. |
 | **Highlight opacity** | 40% | How strongly the highlight shows before you point at it, from **Off** (no highlight) to 100%. |
 | **Hover card appearance** | Same as Kimochi | The card hovered text turns into: **Same as Kimochi** (follows the app's appearance), **Light**, **Dark**, **Blend**, which fills each card with the colours behind that word on your screen and picks light or dark text to match, as if the game drew it, or **Transparent** (no card). |
-| **Outline the word being looked up** | On | Shown only while the hover cards or the Text Hooker's card are Transparent: a faint outline over the word being looked up, as Read along draws. |
+| **Outline the word being looked up** | On | Shown only while the hover cards or the Text Hooker's card are Transparent: a thin outline in your highlight colour over the word being looked up, as Read along draws. |
 | **Dictionary opacity** | 100% | How solid the dictionary pop-up is, from 10% to 100%, so the game shows through it. Works with every dictionary; the same setting as in **Settings → Dictionary**. |
 
 <Screenshot id="settings-overlay-appearance" alt="Settings, Overlay appearance: the live preview with a word looked up, Highlight colour, Highlight opacity, Hover card appearance and Dictionary opacity." width={760} />
@@ -168,10 +173,14 @@ separately, so the overlay can be transparent while the card stays visible, or t
 
 ## Platform notes
 
-- **macOS:** Game Mode throttles the overlay while a full-screen game is in front; Kimochi tells you
-  when it happens. See [Install on macOS](/install/macos/#game-mode).
+- **macOS:** The overlay and dictionary pop-ups also show over **CrossOver** and **Wine** games set
+  to full screen in the game's own settings. macOS Game Mode throttles the overlay while a
+  full-screen game is in front; Kimochi tells you when it happens. See
+  [Install on macOS](/install/macos/#game-mode).
 - **Linux on Wayland:** the overlay needs the desktop's layer-shell support or, on GNOME 46 to 51,
-  the GNOME extension the welcome guide sets up. Without them the switch reads **Overlay unavailable**. See
+  the GNOME extension the welcome guide sets up. It follows moved windows on GNOME, KDE Plasma 6
+  (including the Flatpak), Hyprland and Niri (float the game window on older Niri versions). Without
+  them the switch reads **Overlay unavailable**. See
   [Install on Linux](/install/linux/#the-overlay-on-wayland).
 - **Debug overlay** (**Settings → General → Diagnostics**) marks the scanned text boxes over the
   source and opens the Diagnostics window, to check what the OCR found.

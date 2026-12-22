@@ -1,9 +1,10 @@
 import { MiniWindow, VisualFrame } from './parts'
 
 const ENGINES = [
-  { name: 'Yomitan', meta: 'Your own dictionaries', selected: true },
-  { name: 'Hachidori', meta: 'One-click download' },
-  { name: '10ten', meta: 'One-click download' },
+  { name: 'Yomitan', meta: 'Runs inside Kimochi', selected: true },
+  { name: 'OwOtan', meta: 'Faster store · Experimental' },
+  { name: 'Hachidori', meta: 'Fast, native indexes' },
+  { name: '10ten', meta: 'Lightweight, ready to go' },
   { name: 'Yomitan API', meta: 'The Yomitan in your browser' }
 ]
 

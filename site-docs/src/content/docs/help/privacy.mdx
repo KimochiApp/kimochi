@@ -13,9 +13,9 @@ Kimochi has **no analytics, telemetry, crash reporting or advertising**, and acc
   keeps a **screenshot** of the newest scans on disk (50 by default, **Settings → Log & Sessions →
   Images to retain**; 0 keeps none) so the Log can show where each line came from and Anki cards
   can carry the picture.
-- **Sentence audio** (**Enhance Anki cards** in the sidebar), when you turn it on, keeps the last few seconds of your computer's audio in
-  memory only; a clip goes into the Anki card you add. With **Audio hooking** on, the voice comes
-  from the game instead of your speakers.
+- **Sentence audio** (**Enhance Anki cards** in the sidebar), when you turn it on, keeps the last
+  few seconds of your game's audio (or system audio for a whole screen) in memory only; a clip goes
+  into the Anki card you add. With **Audio hooking** on, the voice comes straight from the game.
 - **The Log, sessions, stats and Notebook** are in Kimochi's [data folder](/reference/data/).
 - **Dictionaries** and lookups.
 - **Settings**, including API keys such as your DeepL key.
@@ -31,8 +31,8 @@ Kimochi has **no analytics, telemetry, crash reporting or advertising**, and acc
 | **Translation and explanations** (Kimochi Cloud) | The line, and the lines before it for explanations | Kimochi's server, then DeepL or an AI provider (Anthropic or OpenAI) through Cloudflare AI Gateway, which keeps request logs tagged with your account id. |
 | **Translation with your DeepL key** | The line | DeepL, with your key. |
 | **Explain with Codex CLI or Claude CLI** | The prompt | Whatever that tool on your computer sends. |
-| **Model downloads** (PaddleOCR, MeikiOCR, Manga OCR, the speech model for sentence audio) | A download request | Kimochi's copy on downloads.kimochiapp.com, or Hugging Face and GitHub when that fails, the first time you choose the engine or turn the feature on. |
-| **Text hooking download** (Windows and Linux) | A download request | Kimochi's copy on downloads.kimochiapp.com, or GitHub (LunaHook's and Textractor's official releases) when that fails, the first time you hook a game. Hooked text stays on your computer. |
+| **Model downloads** (PaddleOCR, Screen AI, MeikiOCR, Manga OCR, VOCR6, the speech model for sentence audio) | A download request | Kimochi's copy on downloads.kimochiapp.com, or Hugging Face and GitHub when that fails (Google for Screen AI if Chrome doesn't already have it), the first time you choose the engine or turn the feature on. |
+| **Text hooking download** (Windows, Linux and macOS) | A download request | Kimochi's copy on downloads.kimochiapp.com, or GitHub (LunaHook, Textractor, Frida and Agent scripts) when that fails, the first time you hook a game. Hooked text stays on your computer. |
 | **Dictionary engine and dictionary downloads** | A download request | Kimochi's copy on downloads.kimochiapp.com for the dictionary engines and Jitendex, or the publisher's host (GitHub) when that fails. Dictionaries an engine fetches itself come from its publisher, such as data.10ten.life. Importing a file uses no network. |
 | **VNDB import** | Your search | VNDB's API. |
 | **Anki** | Cards | AnkiConnect on this computer. |

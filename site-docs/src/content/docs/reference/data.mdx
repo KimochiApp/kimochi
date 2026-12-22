@@ -9,7 +9,8 @@ Kimochi keeps its files in its data folder, under the app id `dev.kimochi.app`:
 | System | Data folder |
 | --- | --- |
 | macOS | `~/Library/Application Support/dev.kimochi.app/` |
-| Linux | `~/.local/share/dev.kimochi.app/`, plus `~/.config/dev.kimochi.app/` and `~/.cache/dev.kimochi.app/` |
+| Linux (AppImage / `.deb`) | `~/.local/share/dev.kimochi.app/`, plus `~/.config/dev.kimochi.app/` and `~/.cache/dev.kimochi.app/` |
+| Linux (Flatpak) | `~/.var/app/dev.kimochi.app/data/dev.kimochi.app/`, plus `config/` and `cache/` beside it |
 | Windows | `%APPDATA%\dev.kimochi.app\` and `%LOCALAPPDATA%\dev.kimochi.app\` |
 
 ## What's in it
@@ -22,7 +23,7 @@ Kimochi keeps its files in its data folder, under the app id `dev.kimochi.app`:
 | The same, per signed-in account | `profiles/<server>-<account>/` |
 | Downloaded dictionary engines | `extensions/<engine>/<version>/` |
 | Downloaded OCR models (and the speech model) | `models/<engine>/` |
-| Text hooking (Windows and Linux): LunaHook or Textractor, and the dialogue thread chosen for each game | `texthook/` (on Windows under `%LOCALAPPDATA%\dev.kimochi.app\`) |
+| Text hooking (Windows, Linux and macOS): LunaHook, Textractor, Agent scripts, your custom scripts (`agent-scripts/`) and per-game settings | `texthook/` and `agent-scripts/` (on Windows under `%LOCALAPPDATA%\dev.kimochi.app\`) |
 | Screenshots of the newest scans | `screenshots/` (on Windows, under `%LOCALAPPDATA%`, like the models) |
 | The sync log | `sync-log.jsonl` |
 | Dictionaries you import | The app's web storage (IndexedDB), managed in the engine's settings |

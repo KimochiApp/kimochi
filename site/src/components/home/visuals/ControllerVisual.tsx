@@ -1,30 +1,46 @@
 import { AppWindow, BookOpenText, History, ScanText, SlidersHorizontal, Zap, type LucideIcon } from 'lucide-react'
 import { VisualFrame } from './parts'
 
-/** The controller menu's items, clockwise from the top (ui/controller.js `menuItems`). */
+/** The controller menu's items, clockwise from the top (ui/radial-items.js). */
 const ITEMS: { label: string; Icon: LucideIcon }[] = [
   { label: 'Scan', Icon: ScanText },
   { label: 'Read along', Icon: BookOpenText },
   { label: 'Auto OCR', Icon: Zap },
   { label: 'Recent text', Icon: History },
   { label: 'Kimochi', Icon: AppWindow },
-  { label: 'OCR settings', Icon: SlidersHorizontal }
+  { label: 'Settings', Icon: SlidersHorizontal }
 ]
 
-/** The menu's geometry in a 100 × 100 box (the Halo design in ui/radial-menu.js, scaled down). */
+/** The menu's geometry in a 100 × 100 box (the Halo segmented donut in ui/radial-menu.js). */
 const C = 50
-const HUB = 15
-const ORBIT = 33
-const TILE = 15
-const SPOKE_IN = HUB + 2
-const SPOKE_OUT = ORBIT - TILE / 2 - 2
+const HUB = 10
+const INNER = 12
+const ORBIT = 26
+const OUTER = 39
+const LIFT = 2
+
+function polar(deg: number, r: number): [number, number] {
+  const rad = ((deg - 90) * Math.PI) / 180
+  return [C + r * Math.cos(rad), C + r * Math.sin(rad)]
+}
+
+function sectorPath(from: number, to: number, outer: number, inner: number): string {
+  const [ax, ay] = polar(from, outer)
+  const [bx, by] = polar(to, outer)
+  const [cx, cy] = polar(to, inner)
+  const [dx, dy] = polar(from, inner)
+  const large = to - from > 180 ? 1 : 0
+  return `M${ax} ${ay}A${outer} ${outer} 0 ${large} 1 ${bx} ${by}L${cx} ${cy}A${inner} ${inner} 0 ${large} 0 ${dx} ${dy}Z`
+}
 
 /**
  * Gaming Mode: a handheld drawn in thin outlines, a game on its screen, and Kimochi's controller
- * menu (the Halo ring: a hub naming the chosen action, spokes out to icon tiles) open over it with
- * Scan chosen. The device and screen share one coordinate box so the screen sits in the bezel.
+ * menu (the Halo ring: an empty hub showing the game through, a track marker, a frosted donut of
+ * segments with big icons, and the chosen action's caption pill beneath) open over it with Scan
+ * chosen. The device and screen share one coordinate box so the screen sits in the bezel.
  */
 export function ControllerVisual() {
+  const span = 360 / ITEMS.length
   return (
     <VisualFrame>
       <div className="relative aspect-[400/168] w-full max-w-[30rem]">
@@ -68,55 +84,114 @@ export function ControllerVisual() {
             </p>
           </div>
 
-          <svg viewBox="0 0 100 100" className="absolute top-[1%] left-1/2 h-[76%] -translate-x-1/2">
-            <circle cx={C} cy={C} r={ORBIT + TILE / 2 + 7} fill="var(--scene-box)" opacity={0.75} />
-            {ITEMS.map(({ label, Icon }, i) => {
-              const a = -Math.PI / 2 + (i * Math.PI * 2) / ITEMS.length
-              const at = (r: number) => [C + r * Math.cos(a), C + r * Math.sin(a)] as const
-              const [x0, y0] = at(SPOKE_IN)
-              const [x1, y1] = at(SPOKE_OUT)
-              const [x, y] = at(ORBIT)
-              const chosen = i === 0
+          <svg viewBox="0 0 100 104" className="absolute top-[1%] left-1/2 h-[78%] -translate-x-1/2">
+            {/* Frosted donut ring with an empty hub so the game shows through. */}
+            <path
+              d={`M${C} ${C - OUTER}A${OUTER} ${OUTER} 0 1 1 ${C} ${C + OUTER}A${OUTER} ${OUTER} 0 1 1 ${C} ${C - OUTER}ZM${C} ${C - INNER}A${INNER} ${INNER} 0 1 0 ${C} ${C + INNER}A${INNER} ${INNER} 0 1 0 ${C} ${C - INNER}Z`}
+              fill="var(--scene-box)"
+              fillRule="evenodd"
+              opacity={0.78}
+            />
+            <circle
+              cx={C}
+              cy={C}
+              r={(HUB + INNER) / 2}
+              fill="none"
+              stroke="var(--scene-box)"
+              strokeWidth={INNER - HUB}
+              opacity={0.7}
+            />
+            <circle
+              cx={C}
+              cy={C}
+              r={OUTER}
+              fill="none"
+              className="stroke-accent"
+              strokeOpacity={0.55}
+              strokeWidth={0.8}
+            />
+            <circle
+              cx={C}
+              cy={C}
+              r={INNER}
+              fill="none"
+              className="stroke-accent"
+              strokeOpacity={0.55}
+              strokeWidth={0.8}
+            />
+
+            {/* Spokes between segments. */}
+            {ITEMS.map(({ label }, i) => {
+              const [x1, y1] = polar(i * span - span / 2, INNER)
+              const [x2, y2] = polar(i * span - span / 2, OUTER)
               return (
-                <g key={label}>
-                  <line
-                    x1={x0}
-                    y1={y0}
-                    x2={x1}
-                    y2={y1}
-                    stroke="var(--scene-guide)"
-                    strokeWidth={chosen ? 1.2 : 0.6}
-                    opacity={chosen ? 1 : 0.6}
-                  />
-                  <rect
-                    x={x - TILE / 2}
-                    y={y - TILE / 2}
-                    width={TILE}
-                    height={TILE}
-                    rx={4}
-                    className={chosen ? 'fill-accent' : 'fill-raised'}
-                    opacity={chosen ? 1 : 0.9}
-                  />
-                  <Icon
-                    x={x - 4.5}
-                    y={y - 4.5}
-                    width={9}
-                    height={9}
-                    strokeWidth={2}
-                    className={chosen ? 'text-accent-contrast' : 'text-ink-2'}
-                    aria-hidden
-                  />
-                </g>
+                <line
+                  key={`spoke-${label}`}
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  className="stroke-accent"
+                  strokeOpacity={0.4}
+                  strokeWidth={0.6}
+                />
               )
             })}
-            <circle cx={C} cy={C} r={HUB} fill="var(--scene-box)" stroke="var(--scene-box-ring)" strokeWidth={0.6} />
+
+            {/* Chosen segment (Scan) standing proud past the rim, lit in the accent. */}
+            <path
+              d={sectorPath(-span / 2, span / 2, OUTER + LIFT, INNER)}
+              className="fill-accent stroke-accent-contrast/70"
+              fillOpacity={0.8}
+              strokeWidth={0.9}
+              strokeLinejoin="round"
+            />
+            {/* Track marker pointing into Scan. */}
+            <path d={sectorPath(-span / 2, span / 2, INNER, HUB)} className="fill-accent-ink" />
+            <path
+              d={`M${C - 2.2} ${C - INNER + 0.3}L${C} ${C - INNER - 2.6}L${C + 2.2} ${C - INNER + 0.3}Z`}
+              className="fill-accent-ink"
+            />
+
+            {/* Icons in each segment. */}
+            {ITEMS.map(({ label, Icon }, i) => {
+              const chosen = i === 0
+              const [x, y] = polar(i * span, chosen ? ORBIT + 1.4 : ORBIT)
+              const size = chosen ? 9.5 : 8.5
+              return (
+                <Icon
+                  key={label}
+                  x={x - size / 2}
+                  y={y - size / 2}
+                  width={size}
+                  height={size}
+                  strokeWidth={chosen ? 2.1 : 1.8}
+                  className={chosen ? 'text-accent-contrast' : 'text-[var(--scene-ink)]'}
+                  opacity={chosen ? 1 : 0.72}
+                  aria-hidden
+                />
+              )
+            })}
+
+            {/* Caption pill beneath the ring naming the chosen action. */}
+            <rect
+              x={C - 13}
+              y={C + OUTER + 3}
+              width={26}
+              height={10.5}
+              rx={5.25}
+              fill="var(--scene-box)"
+              className="stroke-accent"
+              strokeOpacity={0.65}
+              strokeWidth={0.75}
+            />
             <text
               x={C}
-              y={C}
+              y={C + OUTER + 8.3}
               textAnchor="middle"
               dominantBaseline="central"
               fill="var(--scene-ink)"
-              className="text-[6.5px] font-semibold"
+              className="text-[5.5px] font-semibold"
             >
               Scan
             </text>

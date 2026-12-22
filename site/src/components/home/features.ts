@@ -25,10 +25,10 @@ export interface Feature {
   /** The docs page that explains it (a path on docs.kimochiapp.com, see src/lib/docs.js). */
   docs?: string
   /**
-   * A chip beside the title: `cloud` marks a Kimochi Cloud (paid) feature in the accent; `windows`
-   * ("Windows games, also on Linux & Steam Deck") and `deck` are quiet grey chips for a feature made for that platform.
+   * A chip beside the title: `cloud` marks a Kimochi Cloud (paid) feature in the accent; `deck` is
+   * a quiet grey chip for a feature made for Steam Deck.
    */
-  tag?: 'cloud' | 'windows' | 'deck'
+  tag?: 'cloud' | 'deck'
   /** A link on this site instead of the docs link, e.g. to the plans. */
   link?: { to: string; label: string }
   /** A page on this site that goes further, shown after the docs link. */
@@ -44,51 +44,50 @@ export const features: Feature[] = [
   {
     id: 'engines',
     title: 'Fast OCR',
-    body: "Pick the OCR engine that suits what you're reading: quick on-device models like PaddleOCR, the ones built into Windows and macOS, or Google Lens online. Kimochi offers the ones that read your language; for Japanese there's also MeikiOCR, and Manga OCR for manga.",
+    body: "Pick the OCR engine that suits what you're reading: quick on-device models like Screen AI and PaddleOCR, the ones built into Windows and macOS, or Google Lens online. Kimochi offers the ones that read your language; for Japanese there's also MeikiOCR, Manga OCR for manga, and tiny VOCR6 for visual novels.",
     Visual: EnginesVisual,
     docs: '/reading/ocr-engines/'
   },
   {
     id: 'overlay',
     title: 'Cross Platform Overlay',
-    body: "With the overlay on, you can hover the words directly in your game, a video, manga or anything else on screen. Turn on Auto Game Pausing and the game freezes while you look a word up. It's experimental, so it won't work with every game!",
+    body: 'With the overlay on, you can hover the words directly in your game, a video, manga or anything else on screen — and Auto OCR stays on across sources and restarts. Pause the game on demand (Pause & scan) or automatically while you look a word up (experimental), and choose whether Kimochi stays pinned over full-screen games.',
     Visual: OverlayVisual,
     docs: '/reading/overlay/'
   },
   {
     id: 'dictionary',
     title: 'Look up and save',
-    body: "Point at a word in the overlay or the Log while you hold Shift, another key, or your middle, back or forward mouse button, and it opens in your favorite dictionary. Or turn on Look up on hover and skip the key. (Mouse buttons can't be used on Linux with Wayland.)",
+    body: 'Point at a word in the overlay or the Log while holding Shift, another key, or a mouse button — or turn on Look up on hover (on Wayland too) and skip the key. Mine to Anki (or Manatan SRS) with game-only sentence audio on macOS, Windows and Linux, auto-cropped high-res screenshots, and bolded words.',
     Visual: DictionaryVisual,
     docs: '/lookups/looking-up/'
   },
   {
     id: 'dictionaries',
     title: 'Dictionary extensions',
-    body: 'Use a built-in copy of Yomitan, or point Kimochi at your own Yomitan and its dictionaries through the Yomitan API. Hachidori is built in too, for Japanese and (experimentally) about twenty other languages, and so is 10ten for Japanese.',
+    body: 'Use a built-in copy of Yomitan, experimental OwOtan (faster dictionary store on Windows and macOS), or point Kimochi at your own Yomitan through the Yomitan API. Hachidori is built in too, for Japanese and (experimentally) about twenty other languages, and so is 10ten for Japanese.',
     Visual: DictionariesVisual,
     docs: '/lookups/dictionaries/'
   },
   {
     id: 'text-hooker',
     title: 'Text hooking + OCR together',
-    body: "Pick a game's window, set its Text mode to Hook, and Kimochi reads live dialogue directly from the game in a card over the screen — while OCR other text still reads menus, names and HUD elements around it. Works on Windows, on Linux and Steam Deck through Proton or Wine, and via Agent scripts.",
+    body: "Pick a game's window, set its Text mode to Hook, and Kimochi reads live dialogue straight from the game — while OCR other text still reads menus, names and HUD elements around it. Uses LunaHook, community or custom Agent scripts (including emulated console games), and works on Windows, Linux/Steam Deck (Proton, Wine, gamescope, ARM64 Box64/FEX) and macOS.",
     Visual: TextHookerVisual,
     docs: '/reading/text-hooker/',
-    more: { to: '/linux-steam-deck-text-hooker', label: 'Text hooking on Linux and Steam Deck' },
-    tag: 'windows'
+    more: { to: '/linux-steam-deck-text-hooker', label: 'Text hooking on Linux and Steam Deck' }
   },
   {
     id: 'log',
     title: 'Log',
-    body: 'Every line Kimochi reads goes into the Log. Scroll back, or pick up tomorrow where you left off. It does the job of a texthooker page.',
+    body: 'Every line Kimochi reads goes into the Log. Scroll back, edit lines, add notes, select multiple lines at once, or pick up tomorrow where you left off. It does the job of a texthooker page.',
     Visual: LogVisual,
     docs: '/log/the-log/'
   },
   {
     id: 'stats',
     title: 'Stats and reading history',
-    body: "The Stats tab shows how much you've read: a heatmap with your streak, characters and time per day, your reading speed and the kanji you've met most. Every line is kept, and you can export it for exSTATic, or as CSV or JSON.",
+    body: "The Stats tab shows how much you've read: a heatmap with your streak, Day view and custom date ranges, reading speed and the kanji you've met most. Export your history for exSTATic, CSV or JSON, or connect external trackers through the opt-in local stats API and CLI.",
     Visual: StatsVisual,
     docs: '/log/stats/'
   },
@@ -116,7 +115,7 @@ export const features: Feature[] = [
   {
     id: 'controller',
     title: 'Gaming Mode',
-    body: "Kimochi runs beside your game in Gaming Mode. Press R4 to open its menu over the game, scan, then step through the words with the D-pad. Hit B and you're back in the game. You can choose the menu's actions, their order, buttons and colours.",
+    body: "Kimochi runs beside your game in Gaming Mode — with the Deck's controls or an external Bluetooth or USB controller when docked. Press R4 to open its menu, scan or open hooked text directly, step through words with the D-pad, and hit B to return to the game. Customize up to 8 radial actions (including Pause and Quick Shot), shortcuts and colours; on Windows, DualSense pads work directly too.",
     Visual: ControllerVisual,
     docs: '/controller/gaming-mode/',
     tag: 'deck'

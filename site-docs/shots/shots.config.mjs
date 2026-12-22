@@ -607,6 +607,16 @@ export const SHOTS = [
     actions: [{ click: { selector: '.k-settings-tab', text: 'Mining' }, after: 400 }, { waitFor: '#anki-enabled' }]
   },
   {
+    id: 'settings-anki-enhance',
+    page: settingsTab('anki', '&popup=custom-api'),
+    size: [820, 760],
+    ready: '.k-settings-tabs',
+    actions: [
+      { click: { selector: '.k-settings-tab', text: 'Card enhancement' }, after: 400 },
+      { waitFor: '#card-screenshot-enabled' }
+    ]
+  },
+  {
     id: 'settings-account-signedin',
     page: settingsTab('account', '&account=full'),
     size: SETTINGS,

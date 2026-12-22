@@ -10,11 +10,11 @@ import { CHOICES, PRICES, PRICE_SUMMARY, TRIAL_DAYS, checkoutPath, ctaLabel, goT
 
 /** Everything in Kimochi itself: free, no account, no limits. */
 const FREE = [
-  'The overlay, Auto OCR and Mini mode',
+  'The overlay, Auto OCR, Text hooking and Mini mode',
   'On-device and online OCR engines',
-  'The Log, Sessions and the Notebook',
-  'Yomitan, Hachidori, 10ten or your own Yomitan',
-  'Anki cards in one click',
+  'The Log, Sessions, Stats and the Notebook',
+  'Yomitan, Hachidori, 10ten, OwOtan or your own Yomitan',
+  'Anki cards with game audio and screenshots',
   'Gaming Mode on the Steam Deck'
 ]
 

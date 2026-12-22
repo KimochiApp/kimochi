@@ -27,9 +27,9 @@ pauses it, and it picks up where it left off next time Kimochi starts. **Cancel*
 **Settings → Dictionary** stops it, and **Keep using …** there keeps your current engine while the
 download still finishes. Choosing another engine meanwhile replaces the switch.
 
-<Screenshot id="dictionary-picker" alt="The sidebar's Dictionary menu: Yomitan, Hachidori, 10ten and Yomitan API." width={720} />
+<Screenshot id="dictionary-picker" alt="The sidebar's Dictionary menu: Yomitan, Hachidori, 10ten, Yomitan API and experimental OwOtan." width={720} />
 
-<Screenshot id="settings-dictionary" alt="Settings, Dictionary: the four engines on the left and Yomitan's details, with a preview of its pop-up." width={760} />
+<Screenshot id="settings-dictionary" alt="Settings, Dictionary: the five engines on the left and Yomitan's details, with a preview of its pop-up." width={760} />
 
 | Engine | What it is | Download | Anki | Languages |
 | --- | --- | --- | --- | --- |
@@ -87,6 +87,12 @@ and imports Yomitan dictionaries and MDict files you already have, into the lang
 show.
 Open its settings with **Open Hachidori settings**; you can drop dictionary files onto its import
 area and drag its dictionaries to reorder them.
+
+If Hachidori's local port is blocked or reserved by another app (notably on Windows), **Settings →
+Dictionary** offers **Move to a new port…** to pick another automatically. On Linux, Hachidori's
+default **Speech** audio source uses your system's `speech-dispatcher` (falling through cleanly to
+your next audio source when there is no system voice, such as on Steam Deck), Ogg audio works in the
+AppImage, and AVIF dictionary pictures render even on Linux WebViews without native AVIF support.
 
 ## 10ten
 
@@ -152,7 +158,10 @@ Kimochi checks that it answers and, if it doesn't within a few seconds, opens it
    **Enable Yomitan API**.
 3. Back in Kimochi, choose **Check again**.
 
-Words are split and looked up by the Yomitan in your browser. The pop-up's options:
+Words are split and looked up by the Yomitan in your browser. Kimochi's pop-up renders dictionary
+images and icons, respects your dictionary aliases, collapsible definitions and display preferences
+(font, compact layout and tags, pitch accent), and shows dictionary details when you hover a badge.
+The pop-up's options:
 
 | Setting | Default |
 | --- | --- |

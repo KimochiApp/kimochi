@@ -7,7 +7,9 @@ import Screenshot from '../../../components/Screenshot.astro'
 
 With **Auto OCR** on, Kimochi watches the source and scans it each time the text on screen changes
 and then settles, so new dialogue lands in the Log without pressing anything. Turn it on with the
-**Auto OCR** switch in the sidebar.
+**Auto OCR** switch in the sidebar. Auto OCR stays on across sources and restarts: closing a window
+or switching sources pauses it and carries on automatically with the next source you choose, and
+quitting and reopening Kimochi remembers whether it was on or off.
 
 While it's on, **Scan** becomes **Force rescan**. Auto OCR works with a window or screen source (and
 under **OCR other text** when reading a window with Hook, Clipboard or WebSocket); Quick Shot is a
@@ -19,8 +21,10 @@ does not update, or an engine that stopped answering.
 
 ## How it decides when to scan
 
-Auto OCR watches the screen with a local OCR engine several times a second and only hands a capture to your OCR engine once the text stops changing: by default, two
-identical readings in a row.
+Auto OCR watches the screen with a local OCR engine several times a second and only hands a capture
+to your OCR engine once the text stops changing: by default, two identical readings in a row. A
+blinking "next" prompt at the end of a line doesn't flicker the overlay or trigger re-reads, while
+lines that change only in punctuation are still re-read.
 
 Which engine watches depends on the one you read with:
 
@@ -63,5 +67,4 @@ Open **Advanced options** (the arrow beside it) under **Settings → OCR → Aut
 **Settings → Shortcuts & Controls → Scan after a button press** scans automatically a moment after
 you press a chosen gamepad button, for games where you advance the text with a button. The button
 still works in your game. Choose the **Button** (which switches it on) and the **Delay** (100 ms to
-3 s, default 500 ms). It doesn't scan while one of Kimochi's windows is in front, since the
-controller works Kimochi there.
+3 s, default 500 ms). It doesn't scan while one of Kimochi's own windows is in front.

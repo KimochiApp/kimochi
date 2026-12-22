@@ -8,10 +8,11 @@ import Screenshot from '../../../components/Screenshot.astro'
 
 :::note[Which games can be hooked]
 Text hooking reads **Windows games** on Windows, on Linux and Steam Deck through Proton or Wine (see
-[Linux and Steam Deck](#linux-and-steam-deck)), and on macOS through Wine. Many emulated console
-games (Switch, PSP, PS2, PS Vita, 3DS and more) and PC games are also supported through **Agent
-scripts**. For games that can't be hooked, read them [with OCR](/reading/sources/), or feed Kimochi
-from a texthooker you run yourself ([Texthookers and clipboard](/reading/texthookers/)).
+[Linux and Steam Deck](#linux-and-steam-deck)), and on macOS through Wine, native Apple Silicon
+emulators and native Mac games (see [macOS](#macos)). Many emulated console games (Switch, PSP, PS2,
+PS Vita, 3DS and more) and PC games are also supported through **Agent scripts**. For games that
+can't be hooked, read them [with OCR](/reading/sources/), or feed Kimochi from a texthooker you run
+yourself ([Texthookers and clipboard](/reading/texthookers/)).
 :::
 
 **Text hooking** reads a game's text from inside the game instead of off the screen. Lines reach
@@ -56,39 +57,68 @@ Switch **Text** back to **OCR** to read the window with OCR again. The game stay
 switching back to **Hook** is instant. Switching to **Browser** or **Text only** keeps the game
 hooked too.
 
-If Kimochi can't hook a window (a whole display, Windows' own apps, protected apps, or ARM64
-Windows binaries), **Hook** is disabled in the **Text** select with the reason underneath it. A game
-that runs as administrator on Windows can be hooked once Kimochi does too: when you choose one,
-Kimochi offers to **Restart as administrator**.
+If Kimochi can't hook a chosen window directly (for example, a game shown inside a wrapper such as
+**ShaderGlass**), choosing **Hook** in the **Text** select opens **This window can't be hooked**
+with **Choose the game…** so you can pick the game's own process (see
+[Hooking through another app's window](#hooking-through-another-apps-window)). **Hook** is only
+disabled for whole displays or platforms where hooking isn't available. A game that runs as
+administrator on Windows can be hooked once Kimochi does too: when you choose one, Kimochi offers to
+**Restart as administrator**.
+
+## Hooking through another app's window
+
+If your game is displayed inside another program's window:
+
+- **gamescope** on Linux (including Proton games inside gamescope on Steam Deck): Kimochi finds the
+  game behind gamescope and hooks it automatically, showing the game's real name in the picker.
+- **ShaderGlass and other wrappers:** pick the wrapper window as your source and select **Hook** in
+  its **Text** menu, then click **Choose the game…** (or turn on **Custom hook process** in
+  **Settings → Text Hooker → `<app>` → Hooking** and click **Choose…**). The picker lists running
+  games under their own names (hiding Kimochi's helpers), or lets you **Browse…** for an `.exe`.
+  Kimochi remembers the game by its program name and hooks it whenever you choose that wrapper
+  window. While hooking, **Hook** in the **Text** menu becomes a submenu with **Choose process…**,
+  **Reset process** and **Hook settings**.
 
 ## Linux and Steam Deck
 
 On Linux, Kimochi hooks Windows games that run through **Proton** (Steam's compatibility layer,
 which every Windows game on a Steam Deck uses) or **Wine** (Lutris, Bottles, Heroic and the like),
-as well as supported native x64 emulators through Agent scripts.
+including **Wine desktops** (`explorer /desktop=…`), games running through **gamescope**, Windows
+games running in Wine under **Box64** or **FEX** on **ARM64 Linux** (such as an Asahi Mac, Raspberry
+Pi or ARM laptop), and supported native x64 emulators through Agent scripts.
 It runs LunaHook with the game's own Proton or Wine, inside the game's prefix (on NixOS, inside
 Steam's own Wine session too, which needs `nsenter` from util-linux). Start the game,
 choose its window and set **Text** to **Hook**, as you would on Windows. In Steam Deck Gaming Mode,
 choose the game in Kimochi's **Source** tab the same way.
 
-Games that run natively on Linux without an Agent script have **Hook** disabled in the **Text**
-select. If a game has a native Linux version, you can make Steam run its Windows version instead
-(the game's **Properties → Compatibility → Force the use of a specific Steam Play compatibility tool**).
-Linux on ARM64 computers can't hook games. The [Flatpak](/install/linux/#the-flatpak) hooks games
-as the AppImage does.
+Native Linux games without an Agent script can't be hooked directly. If a game has a native Linux
+version, you can make Steam run its Windows version instead (the game's **Properties → Compatibility
+→ Force the use of a specific Steam Play compatibility tool**). The
+[Flatpak](/install/linux/#the-flatpak) has full hooking parity with the AppImage, including Wine
+desktops and ARM64 under Box64 or FEX.
 
 For an overview written for people coming from Textractor or LunaTranslator, see
 [Text hooking on Linux and Steam Deck](https://kimochiapp.com/linux-steam-deck-text-hooker) on the
 website.
+
+## macOS
+
+On macOS, Kimochi hooks Windows games running under **Wine** (including CrossOver, Whisky and
+similar launchers) in their own Wine prefix using LunaHook, Textractor or an Agent script, as well
+as supported native Apple Silicon emulators. For native Mac games that have an Agent script (such as
+Higurashi), close the game first, then open **Settings → Text Hooker → Defaults → Hooking → Native
+Mac games → Launch through Kimochi…**, choose the game, and select its window as your source.
 
 ## Choosing the dialogue
 
 A hooked game sends Kimochi several streams of text, called threads: the dialogue, the speaker's
 name, menus and other bits of the engine. When an **Agent script** exists for the game, Kimochi
 selects it by default. Otherwise, LunaHook chooses the dialogue by the thread it remembered for the
-game or, the first time, by reading the game's window with a local OCR engine and matching each
-thread's text against what's on screen. It stays on that thread through the whole game, and checks
-the screen again before it moves to another.
+game or, the first time, by reading the game's window with your OCR engine (including Google Lens
+out of the box, with no downloaded local model needed) and matching each thread's text against
+what's on screen, including full-width and half-width variations (`７Ｆ` and `7F`). Where no engine
+can read the window, it says **Can't read the screen** and points you to **Settings → OCR**. It
+stays on that thread through the whole game, and checks the screen again before it moves to another.
 
 Some engines get extra care: Ren'Py lines come straight from Ren'Py; Unity games that draw their
 text a character at a time, or keep earlier lines in the box, give one Log line per sentence;
@@ -134,14 +164,18 @@ straight from a hooked Windows game for its [sentence audio](/lookups/anki/#sent
 the music or sound effects, from most visual novel engines and from Electron and NW.js games
 (TyranoScript, RPG Maker MV/MZ). With the speech model downloaded, Kimochi matches each line to the
 clip that says its words, even when the text arrives late. When Audio hooking is off, or a line's
-voice can't be taken from the game, the voice is recorded from your speakers instead.
+voice can't be taken from the game, Kimochi records only that game window's audio (falling back to
+all system audio only for whole-screen captures or when the game's sound can't be isolated).
 
 ## The card over the game
 
 With **Overlay** on, each hooked line shows in a card over the game the moment it arrives. The
-card stays visible while the game is in front, and its words are looked up like any text on the
-overlay: hold <kbd>Shift</kbd> and hover a word. With a controller, **Read along** in the
-[radial menu](/controller/#the-radial-menu) steps through the card's words.
+card stays visible while the game is in front (and hides on Wayland desktops when you switch away to
+another app or to Kimochi's own window, returning when you go back to the game), and its words are
+looked up like any text on the overlay: hold <kbd>Shift</kbd> and hover a word (including with the
+**Yomitan API** pop-up). Switching dictionaries keeps the current line showing. With a controller,
+**Read along** (or **Scan & read along**) in the [radial menu](/controller/#the-radial-menu) steps
+through the card's words.
 
 <Screenshot id="hook-card-over-game" alt="A visual novel's dialogue box with the hooked line's card over its text: 今日はいい天気ですね。一緒に海まで散歩しませんか？, with 天気 looked up in the dictionary pop-up above it and the card's size and options buttons in its corner." width={720} />
 
@@ -165,8 +199,9 @@ you moved off the game's window takes ordinary clicks, since there's no game und
 Overlay → Text Hooker card), sets how the card looks: **Same as Kimochi**, **Light**, **Dark**,
 **Blend** (the colours of the game behind it) or **Transparent**. It's separate from the overlay's
 [hover card appearance](/reading/overlay/#overlay-appearance), so you can hide one and keep the other. With
-**Transparent**, nothing of the card shows, so the game's own text and font stay in view, but the
-card's text is still there: hold <kbd>Shift</kbd> and point at a word in the game's line, or use
+**Transparent**, nothing of the card shows, so the game's own text and font stay in view, and only
+its text takes the pointer (so a line just above the hooked one can still be looked up without being
+blocked by the card's edge). Hold <kbd>Shift</kbd> and point at a word in the game's line, or use
 **Read along**, and the dictionary pop-up opens as usual. Auto align is always on while the card is
 Transparent: it keeps the hidden card lined up with the game's text, so lookups land on the right
 words. **Auto align** in **Overlay options** is locked on, with an eye icon that says why, and Settings
@@ -230,6 +265,9 @@ its window title (click the name on its page to rename it). Above them, **Defaul
 | **Text size** | Medium | With Auto align off, the card's text size (Small, Medium, Large or Larger). Shown only then: Auto align matches the game's own. |
 | **Background opacity** | 100% | The card's background, from 100% down to 40%. |
 | **Hook automatically** | On | Hooks the game when it starts, while Text hooking is on. |
+| **Agent scripts** | On | Uses the community Agent scripts collection for supported games (**Browse all scripts** lists them). |
+| **Custom scripts** | Off | Runs [your own Agent scripts](/reading/custom-agent-scripts/) from the **Scripts folder**. |
+| **Native Mac games** | — | macOS only: **Launch through Kimochi…** starts a native Mac game so an Agent script can hook it. |
 | **Line delay** | 100 ms | How long Kimochi waits for more text before a line counts as finished (50 ms – 1.2 s). Shorter shows each line sooner; raise it if a game's lines arrive in pieces (a game that types its text out slowly, a character at a time). Takes effect straight away. |
 | **Separate speaker names** | On | Keeps the speaker's name on the game's nameplate; the card shows what they say. |
 | **Repeated characters** | Undo automatically | For games that send ここここ for こ: **Undo automatically**, **Leave as sent**, or **Each sent twice**, **3 times** or **4 times**. |
@@ -254,6 +292,7 @@ only a game has:
 | Setting | What it does |
 | --- | --- |
 | **Session & Log** | The Log session the game's lines go to, with its reading time and lines, and **Manage sessions**. |
+| **Custom hook process** | Hooks a different process (such as a game shown through ShaderGlass) whenever this window is chosen (**Process** + **Choose…**). |
 | **Dialogue thread** | The thread remembered for the game. **Forget** makes Kimochi choose again from the screen. |
 | **Hook codes** | For a game nothing useful hooks into: a hook code (such as `HS-4@1234:game.exe`, the kind LunaHook and Textractor use) is added every time the game is hooked. |
 | **Replacements** | Find-and-replace rules for this game's lines, applied in order before they're shown. Each can be plain text or a regular expression, and turned off without deleting it. |
@@ -261,10 +300,11 @@ only a game has:
 
 ## When it doesn't work
 
-- **Hook is disabled in the game's Text menu**: Kimochi can't hook that window (hover or read the
-  reason under **Hook**). If the game runs as administrator on Windows, accept **Restart as
-  administrator** or start the game normally. On Linux, check that the game runs through Proton or
-  Wine, not natively.
+- **Hook isn't finding the game / "This window can't be hooked"**: if the game is displayed inside
+  another app (such as ShaderGlass), click **Choose the game…** to pick the game's process directly.
+  If the game runs as administrator on Windows, accept **Restart as administrator** or start the
+  game normally. On Linux, check that the game runs through Proton or Wine (or has an Agent script),
+  not natively.
 - **"Kimochi reached the game but couldn't hook some of its text"**: restart the game while
   Kimochi is open; it often works on the next try.
 - **The wrong text comes through**: pick the dialogue in the hooked text menu under **Text**, or

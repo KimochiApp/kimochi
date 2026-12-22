@@ -1,18 +1,21 @@
 /**
  * Gaming Mode's controller menu, the shipped "Halo" design, ported from the app: the markup and
- * geometry of `RadialMenu.show()` in ui/radial-menu.js, the items of `menuItems()` in
- * ui/controller.js, and the look of ui/controller.css + ui/controller-variants.css (`.kd-gm` in
- * demo.css). A hub names the chosen action; spokes run out to an icon per action on a frosted halo.
- * Geometry is in the app's points on a 1280 × 800 handheld screen (`--u` in demo.css).
+ * geometry of `RadialMenu.show()` in ui/radial-menu.js, the items of `ui/radial-items.js`, and
+ * the look of ui/controller.css + ui/controller-variants.css (`.kd-gm` in demo.css). An empty hub
+ * lets the game show through, a track marker points at the chosen segment on a frosted donut of
+ * icons, and a pill caption beneath names the chosen action. Geometry is in the app's points on a
+ * 1280 × 800 handheld screen (`--u` in demo.css).
  */
 import type { CSSProperties } from 'react'
 import { useResolvedTheme } from './env'
 
-const HUB = 96
-const ORBIT = 198
-const HALO = 292
-const SPOKE_IN = 6
-const SPOKE_OUT = 44
+const HUB = 64
+const INNER = 74
+const TRACK = (HUB + INNER) / 2
+const ORBIT = 156
+const OUTER = 238
+const LIFT = 8
+const HALO = 254
 const SIZE = HALO * 2
 
 /** Lucide icons, as `ICONS` in ui/radial-menu.js. */
@@ -52,8 +55,8 @@ interface Item {
 }
 
 /**
- * The app's `menuItems()`, as the demo's run has them: Auto OCR off, and Read along only once a
- * scan has given it text (lit then, as the likely choice).
+ * The app's default radial menu items, as the demo's run has them: Auto OCR off, and Read along
+ * only once a scan has given it text (lit then, as the likely choice).
  */
 function items(hasText: boolean): Item[] {
   return [
@@ -62,7 +65,7 @@ function items(hasText: boolean): Item[] {
     { label: 'Auto OCR', icon: 'auto', enabled: true, detail: 'Off' },
     { label: 'Recent text', icon: 'history', enabled: true },
     { label: 'Kimochi', icon: 'app', enabled: true },
-    { label: 'OCR settings', icon: 'settings', enabled: true }
+    { label: 'Settings', icon: 'settings', enabled: true }
   ]
 }
 
@@ -71,11 +74,20 @@ function polar(degrees: number, radius: number): [number, number] {
   return [radius * Math.cos(r), radius * Math.sin(r)]
 }
 
+function sectorPath(from: number, to: number, outer: number, inner: number): string {
+  const [ax, ay] = polar(from, outer)
+  const [bx, by] = polar(to, outer)
+  const [cx, cy] = polar(to, inner)
+  const [dx, dy] = polar(from, inner)
+  const large = to - from > 180 ? 1 : 0
+  return `M${ax} ${ay}A${outer} ${outer} 0 ${large} 1 ${bx} ${by}L${cx} ${cy}A${inner} ${inner} 0 ${large} 0 ${dx} ${dy}Z`
+}
+
 /** A length in the app's points, for inline styles. */
 const u = (points: number): string => `calc(${points.toFixed(2)} * var(--u))`
 
 interface RadialMenuProps {
-  /** The chosen item, -1 for none ("Choose an action"). */
+  /** The chosen item, -1 for none. */
   selected: number
   /** A pressed it: the icon grows as the menu closes. */
   chosen: boolean
@@ -89,12 +101,16 @@ export function RadialMenu({ selected, chosen, leaving, hasText }: RadialMenuPro
   const list = items(hasText)
   const span = 360 / list.length
   const item = list[selected]
-  const current = item ? (item.enabled ? item.label : (item.unavailable ?? 'Unavailable')) : 'Choose an action'
+  const caption = item ? (item.enabled ? item.label : (item.unavailable ?? 'Unavailable')) : ''
   const ring = {
     '--cm-hub': u(HUB),
+    '--cm-track': u(TRACK),
+    '--cm-inner': u(INNER),
     '--cm-orbit': u(ORBIT),
+    '--cm-outer': u(OUTER),
     '--cm-halo': u(HALO),
-    '--cm-size': u(SIZE)
+    '--cm-size': u(SIZE),
+    '--cm-pointer-size': u(INNER * 2)
   } as CSSProperties
   return (
     <div className="kd-gm kd-gm-menu" data-cm-theme={theme} aria-hidden="true">
@@ -104,27 +120,38 @@ export function RadialMenu({ selected, chosen, leaving, hasText }: RadialMenuPro
           <div className="cm-glass" />
           <svg className="cm-wedges" viewBox={`${-SIZE / 2} ${-SIZE / 2} ${SIZE} ${SIZE}`}>
             <defs>
-              <radialGradient id="kd-cm-spoke-fade" cx="0" cy="0" r={ORBIT} gradientUnits="userSpaceOnUse">
-                <stop offset={HUB / ORBIT} className="cm-fade-from" />
-                <stop offset="1" className="cm-fade-to" />
+              <radialGradient id="kd-cm-lit" cx="0" cy="0" r={OUTER + LIFT} gradientUnits="userSpaceOnUse">
+                <stop offset={INNER / (OUTER + LIFT)} className="cm-lit-from" />
+                <stop offset="1" className="cm-lit-to" />
               </radialGradient>
             </defs>
+            <circle className="cm-track" r={TRACK} strokeWidth={INNER - HUB} />
+            <circle className="cm-rim" r={OUTER} />
+            <circle className="cm-rim cm-rim-inner" r={INNER} />
             {list.map((it, i) => {
-              const [x1, y1] = polar(i * span, HUB + SPOKE_IN)
-              const [x2, y2] = polar(i * span, ORBIT - SPOKE_OUT)
+              const middle = i * span
               return (
-                <line
-                  key={it.label}
-                  className={`cm-spoke ${i === selected ? 'cm-selected' : ''} ${it.enabled ? '' : 'cm-disabled'}`}
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
+                <path
+                  key={`wedge-${it.label}`}
+                  className={`cm-wedge ${i === selected ? 'cm-selected' : ''} ${it.enabled ? '' : 'cm-disabled'}`}
+                  d={sectorPath(middle - span / 2, middle + span / 2, OUTER + LIFT, INNER)}
                 />
               )
             })}
-            <circle className="cm-disc" r={HUB} />
+            {list.map((it, i) => {
+              const [x1, y1] = polar(i * span - span / 2, INNER)
+              const [x2, y2] = polar(i * span - span / 2, OUTER)
+              return <line key={`spoke-${it.label}`} className="cm-spoke" x1={x1} y1={y1} x2={x2} y2={y2} />
+            })}
           </svg>
+          {selected >= 0 && (
+            <div className="cm-pointer" style={{ transform: `translate(-50%, -50%) rotate(${selected * span}deg)` }}>
+              <svg viewBox={`${-INNER} ${-INNER} ${INNER * 2} ${INNER * 2}`} aria-hidden="true">
+                <path className="cm-marker-arc" fillRule="evenodd" d={sectorPath(-span / 2, span / 2, INNER, HUB)} />
+                <path className="cm-marker-notch" d={`M-12 ${-INNER + 1}L0 ${-INNER - 13}L12 ${-INNER + 1}Z`} />
+              </svg>
+            </div>
+          )}
           {list.map((it, i) => {
             const [x, y] = polar(i * span, ORBIT)
             return (
@@ -143,18 +170,14 @@ export function RadialMenu({ selected, chosen, leaving, hasText }: RadialMenuPro
               </div>
             )
           })}
-          <div className="cm-center">
-            <div className={`cm-current ${item?.enabled ? '' : 'cm-muted'}`}>{current}</div>
-            {item?.enabled && item.detail && <div className="cm-current-detail">{item.detail}</div>}
-            <div className="cm-hints">
-              <span className="cm-hint">
-                <kbd className="cm-glyph cm-confirm">A</kbd>Select
-              </span>
-              <span className="cm-hint">
-                <kbd className="cm-glyph cm-cancel">B</kbd>Close
-              </span>
-            </div>
+          <div
+            className="cm-caption"
+            data-shown={caption ? '' : undefined}
+            data-disabled={item && !item.enabled ? '' : undefined}
+          >
+            {caption}
           </div>
+          <div className="cm-center" />
         </div>
       </div>
     </div>

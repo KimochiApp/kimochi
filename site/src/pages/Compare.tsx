@@ -39,9 +39,11 @@ export function Compare() {
         </li>
         <li>
           <Link to="/#features">Kimochi</Link> is for you if you want a free, simple app with clean design and UX: you
-          can capture, OCR or hook a game&rsquo;s text, overlay it, use any dictionary you like (Yomitan, Hachidori,
-          10ten), keep a reading log with stats, and add and enhance your Anki cards. It can pause the game while you
-          look up a word too (experimental). It also works well on a Steam Deck!
+          can capture, OCR or hook a game&rsquo;s text (including Agent scripts for emulated console games), overlay it,
+          use any dictionary you like (Yomitan, Hachidori, 10ten, or experimental OwOtan), keep a reading log with stats
+          and a local stats API, and add and enhance your Anki (or Manatan SRS) cards with game-only sentence audio and
+          auto-cropped screenshots. It can pause the game on demand or automatically while you look up a word too
+          (experimental). It also works well on a Steam Deck!
         </li>
       </ul>
       <p>

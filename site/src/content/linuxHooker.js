@@ -13,13 +13,15 @@ export const LINUX_HOOKER_FAQ = [
     id: 'textractor-on-linux',
     q: 'Can I use Textractor on Linux?',
     a: [
-      'Yes, inside the game’s Wine or Proton prefix. Kimochi does that for you with LunaHook (the hooker from LunaTranslator), and falls back to Textractor if LunaHook can’t hook the game.'
+      'Yes, inside the game’s Wine or Proton prefix. Kimochi does that for you with LunaHook (the hooker from LunaTranslator), falls back to Textractor if LunaHook can’t hook the game, and also supports Agent scripts (and your own custom scripts) for emulated console and PC games. It works with the AppImage, .deb and Flatpak, including on ARM64 Linux under Box64 or FEX.'
     ]
   },
   {
     id: 'gaming-mode',
     q: 'Does text hooking work in Steam Deck Gaming Mode?',
-    a: ['Yes. Choose the game in Kimochi’s Source tab.'],
+    a: [
+      'Yes. Choose the game in Kimochi’s Source tab — Proton games inside gamescope are found and hooked automatically, and Scan & read along opens the hooked line directly. External Bluetooth and USB controllers work too.'
+    ],
     links: [{ href: docsUrl('/controller/gaming-mode/'), label: 'Gaming Mode in the docs' }]
   },
   {

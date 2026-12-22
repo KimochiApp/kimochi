@@ -1,15 +1,17 @@
 ---
 title: Controller
-description: "Use a gamepad with Kimochi: the radial menu over the game, word-by-word reading, and moving around Kimochi's windows."
+description: "Use a gamepad with Kimochi: the radial menu over the game and word-by-word reading."
 ---
 
 import Screenshot from '../../../components/Screenshot.astro'
 
-Kimochi reads gamepads natively, so buttons work while the game has focus. Gamepad support is on by
-default (**Settings → Shortcuts & Controls → Gamepad → Enable gamepad support**).
+Kimochi reads gamepads natively, so buttons work while the game has focus. Controller support is on
+by default (**Settings → Shortcuts & Controls → Controller → Use a controller**).
 
 Kimochi has been tested with a PlayStation 4 controller on macOS, Windows and Linux, and any
-standard gamepad should work. On Windows, Xbox-style pads are read with XInput. The docs name
+standard gamepad should work. On Windows, Xbox-style pads are read with XInput, and **DualSense**
+controllers are read directly over USB and Bluetooth (even while Steam is running or a game has
+focus), including the **touchpad click** and (when sent) the **mic button**. The docs name
 buttons the Xbox way (**A**, **B**, **LB**); with a DualSense or DualShock, Kimochi shows the
 PlayStation names instead (✕ ○ □ △, **L1**/**R1**, **Options**). If your controller doesn't respond, let me know
 in [Kimochi's Discord](https://discord.gg/vdMge6TBZQ) or
@@ -25,30 +27,33 @@ press <kbd>⇧⌘Space</kbd> / <kbd>Shift+F9</kbd> to open Kimochi's radial menu
 
 | Item | What it does |
 | --- | --- |
-| **Scan** | Scans, then starts word-by-word reading at the first word. With an OCR source. |
+| **Scan** | Scans, then starts word-by-word reading at the first word (or opens the current hooked line when Text hooking is on). |
 | **Read along** | Word-by-word reading of the last scan or hooked line. |
 | **Auto OCR** | Turns [Auto OCR](/reading/auto-ocr/) on or off. With an OCR source. |
 | **Text Hooker** | The hooked text and the card's settings. While [text hooking](/reading/text-hooker/#with-a-controller-steam-deck). |
 | **Recent text** | Your recent lines; pick one to read it again. |
 | **Kimochi** | Shows the main window. |
-| **OCR settings** / **App settings** | Opens Settings → OCR (or, while text hooking, Settings). |
+| **Settings** | Opens Settings. |
+| **Quick Shot**, **Pause game**, **Pause & scan**, **Pause & read along** | Optional items you can add to the menu (or bind directly in the command groups above it). |
 
 Pick a menu chord your game doesn't use; you can change it in
-**Settings → Shortcuts & Controls → Shortcuts → Radial menu** (or **Settings → Overlay → Radial menu**).
+**Settings → Shortcuts & Controls → Open → Radial menu**.
 
 ### Making it your own
 
-**Settings → Shortcuts & Controls → Radial menu** (also on **Settings → Overlay**) shows the menu as
-it looks over a game, with an OCR source or while text hooking:
+**Settings → Shortcuts & Controls → Radial menu** shows the menu as it looks over a game, with an
+OCR source or while text hooking. It holds up to **8 items** (with a count beside **Add item**):
 
 - Drag an item round the ring to move it.
-- Click one to give it a shortcut of its own (keys, a controller button or combination, or both)
-  that runs it without opening the menu, or to remove it. **Add item** puts back one you removed,
-  and **Reset to default** puts back the menu Kimochi ships with.
+- Click one to edit its shortcut (shared with the **Scan** / **Read** / **Pause** / **Open** lists
+  above: keys, a controller button or combination, or both) so it runs without opening the menu, or
+  to remove it. **Add item** adds optional items (**Quick Shot**, **Pause game**, **Pause & scan**,
+  **Pause & read along**) or puts back one you removed, and **Reset to default** restores the
+  default menu.
 - **Base colour**, **Accent colour** and **Base opacity** change how it looks. The accent follows
   the overlay's highlight colour until you pick one.
 
-<Screenshot id="settings-radial-menu" alt="Settings, Shortcuts & Controls, Radial menu: the ring with its actions, then Base colour, Accent colour and Base opacity." width={760} />
+<Screenshot id="settings-radial-menu" alt="Settings, Shortcuts & Controls, Radial menu: the ring with its actions, the item count and Add item button, then Base colour, Accent colour and Base opacity." width={760} />
 
 With [Pause the game while reading](/reading/overlay/#pausing-the-game) on, the game freezes while the
 menu is open.
@@ -56,8 +61,10 @@ menu is open.
 ## Reading word by word
 
 After **Scan** or **Read along**, Kimochi steps through the text one word at a time in reading order,
-with the dictionary pop-up open on the current word. A bar at the bottom shows the buttons, and
-**View** opens a sheet with every control.
+with the dictionary pop-up open on the current word. A bar at the bottom shows the buttons (it sits
+outside windowed games, shifts away from the current line in full screen, and can be hidden or
+customised in **Settings → Overlay → Read along bar**), and **View** opens a sheet with every
+control.
 
 | Control | Action |
 | --- | --- |
@@ -97,22 +104,23 @@ matched from it.
 
 ## Settings
 
-**Settings → Shortcuts & Controls** has the gamepad settings:
+**Settings → Shortcuts & Controls** has all keyboard and controller settings in one place:
 
-- **Shortcuts**: a gamepad button or combination for **Scan**, **Quick Shot** and **Radial menu**, beside the
-  keyboard shortcut.
-- **Radial menu**: its items and their shortcuts ([above](#making-it-your-own)).
-- **Gamepad**: **Enable gamepad support**, and a **Lookup button** to hold in place of the lookup
-  key (see [Holding a button instead of Shift](/lookups/looking-up/#holding-a-button-instead-of-shift)).
-- **Radial menu buttons**: the buttons for **Select** (A) and **Back** (B).
-- **Reading**: the buttons for **Word or character** (Y), **Play audio** (X), **Previous definition**
-  (LB), **Next definition** (RB) and **Show all controls** (View).
-- **Connected gamepads**: every pad Kimochi sees; **Set as primary** picks the one it listens to.
-- **Button test**: buttons light up as you press them.
+- **Scan**, **Read**, **Pause** and **Open**: every command listed together, each with its keyboard
+  shortcut, controller button or combination, and enable switch (shared with the radial menu).
+- **Look up**: **Lookup key**, **Look up on hover**, and **Lookup button** (hold a controller button
+  in place of the lookup key; see
+  [Holding a button instead of Shift](/lookups/looking-up/#holding-a-button-instead-of-shift)).
+- **Radial menu**: up to 8 items, their order, shared shortcuts and colours ([above](#making-it-your-own)).
+- **Controller**: **Use a controller** (on by default).
+- **Menu buttons**: the buttons for **Select** (A) and **Back** (B).
+- **Read along buttons**: the buttons for **Word or character** (Y), **Play audio** (X), **Previous
+  definition** (LB), **Next definition** (RB) and **Show all controls** (View).
+- **Scan after a button press**: scan a moment after a chosen button advances your game's text. See
+  [Auto OCR](/reading/auto-ocr/#scan-after-a-button-press).
+- **Connected controllers**: every pad Kimochi sees; **Set as primary** picks the one it listens to.
+- **Button test**: buttons light up as you press them, with a **Raw input** readout.
 
-<Screenshot id="settings-controls" alt="Settings, Shortcuts & Controls: the Scan, Quick Shot and Radial menu shortcuts, Lookup key and Look up on hover, and the top of the Radial menu section." width={760} />
-
-For a game where a button advances the text, **Settings → Shortcuts & Controls → Scan after a button
-press** scans a moment after you press it. See [Auto OCR](/reading/auto-ocr/#scan-after-a-button-press).
+<Screenshot id="settings-controls" alt="Settings, Shortcuts & Controls: the Scan, Read and Pause command groups with keyboard and controller bindings." width={760} />
 
 All buttons are listed in [Controller buttons](/reference/controller-buttons/).

@@ -107,6 +107,7 @@
       "point": { "desk": ".kd-popup" },
       "links": [
         { "label": "Yomitan", "href": "https://github.com/yomidevs/yomitan", "icon": "/guide/dict/yomitan.svg" },
+        { "label": "OwOtan", "href": "https://github.com/AuroraWright/owotan", "icon": "/guide/dict/owotan.png" },
         { "label": "Hachidori", "href": "https://github.com/bee-san/hachidori", "icon": "/guide/dict/hachidori.png" },
         { "label": "10ten", "href": "https://github.com/birchill/10ten-ja-reader", "icon": "/guide/dict/tenten.svg" }
       ]
@@ -139,7 +140,7 @@
     {
       "id": "ankiDone",
       "face": "proud",
-      "say": "Nice! And because the Enhance Anki cards setting is on, Kimochi will detect and add the spoken dialog your computer heard for that line, as well as a screenshot.",
+      "say": "Nice! And because the Enhance Anki cards setting is on, Kimochi will detect and add the game’s spoken dialog for that line, as well as an auto-cropped screenshot.",
       "point": { "log": "button[role=switch]", "text": "Enhance Anki" }
     },
     {
@@ -204,7 +205,7 @@
     {
       "id": "hook",
       "face": "wink",
-      "say": "Text hooking works on Windows and Linux, so let’s pretend this is a Windows PC for a moment.",
+      "say": "Let’s switch the demo to Windows for a moment so we can hook My VN directly (Text hooking also works on Linux, Steam Deck and macOS!).",
       "if": "notHookPlatform",
       "do": "windowsDesk"
     },

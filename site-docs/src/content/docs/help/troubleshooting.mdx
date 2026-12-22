@@ -26,9 +26,12 @@ tccutil reset ScreenCapture dev.kimochi.app
 
 ### I can't pick a window on Linux
 
-On Wayland your desktop chooses what Kimochi may capture: use **Change source → Choose New Source…**
-and pick the window in your desktop's dialog. If the dialog closes or times out, nothing was shared;
-try again. On X11, minimised windows and windows on other workspaces aren't listed.
+On GNOME (with Kimochi's extension), KDE Plasma 6 (AppImage, `.deb` and Flatpak), Hyprland,
+Sway 1.12+, COSMIC and Niri, Kimochi lists windows directly under **Change source → Window or
+screen**. On other Wayland desktops, your desktop chooses what Kimochi may capture: use **Change
+source → Choose New Source…** and pick the window in your desktop's dialog (if the dialog closes or
+times out, nothing was shared; try again). On X11, minimised windows and windows on other
+workspaces aren't listed.
 
 ## Scanning
 
@@ -98,10 +101,13 @@ stop it at any time. Switch to another engine, such as PaddleOCR, in the meantim
 
 ## Text hooking
 
-- **Hook is disabled in my game's Text menu**: Kimochi can't hook that window (read the reason under
-  **Hook** in the menu). Windows' own apps, protected apps, ARM64 Windows apps and native Linux
-  games without an Agent script can't be hooked. A game that runs as administrator on Windows can,
-  once Kimochi does too: accept **Restart as administrator** when Kimochi offers it.
+- **Hook isn't finding the game / "This window can't be hooked"**: if your game is displayed inside
+  another app (such as ShaderGlass), choose **Hook** and click **Choose the game…** to pick the
+  game's process directly (**gamescope** on Linux is found automatically). Windows' own apps,
+  protected apps, ARM64 Windows apps and native Linux games without an Agent script can't be hooked
+  (x86/x64 Windows games running in Wine under Box64 or FEX on ARM64 Linux, and Wine desktops, do
+  work). A game that runs as administrator on Windows can be hooked once Kimochi does too: accept
+  **Restart as administrator** when Kimochi offers it.
 - **"Kimochi reached the game but couldn't hook some of its text"**: restart the game while Kimochi
   is open.
 - **The wrong text comes through, or lines arrive in pieces**: see
@@ -114,6 +120,9 @@ stop it at any time. Switch to another engine, such as PaddleOCR, in the meantim
   **Settings → Shortcuts & Controls**.
 - **"Mouse buttons need Accessibility"** (macOS): allow Kimochi under Accessibility in
   **Settings → Sources → macOS permissions**, then record the button again.
+- **A shortcut isn't accepted on Hyprland / niri / FlakeWM (`xx-hotkey-v1`)**: if the compositor
+  refuses a key (for example one already bound in your config, or a plain typing key), Settings
+  shows the compositor's reason right under that shortcut — pick another key.
 - **"Mouse buttons can't be shortcuts here"**: mouse buttons work on Windows and macOS, not yet on
   Linux. Use a key instead.
 
@@ -129,6 +138,8 @@ See [Keyboard shortcuts](/reference/shortcuts/).
 - **Hachidori or 10ten can't be chosen**: the language you're learning is one they don't read
   (10ten reads Japanese only). Yomitan looks words up in their place; see
   [Dictionaries by language](/language/support/#dictionaries).
+- **Hachidori won't start (blocked port)**: if another app or Windows reserved Hachidori's local
+  port, click **Move to a new port…** in **Settings → Dictionary**.
 - **Hachidori finds nothing in another language**: that language starts with no dictionaries in
   Hachidori. Open **Hachidori settings** and import one for it.
 - **"An incomplete Jitendex import already exists"**: remove the half-imported Jitendex in the
@@ -171,7 +182,10 @@ See [Anki](/lookups/anki/#the-ankiconnect-connection).
   is rare. Wait a few minutes, or download the AppImage yourself and run the installer with
   `--appimage <file>`.
 - **Dictionary audio is silent**: Kimochi plays audio through GStreamer and needs its base, good and
-  bad plugins (the .deb installs them; with the AppImage, install them from your distribution).
+  bad plugins (the .deb installs them; with the AppImage, Ogg audio is bundled — install the
+  GStreamer plugins from your distribution if other formats stay quiet). Hachidori's default
+  **Speech** audio uses `speech-dispatcher` and falls through to your next audio source where there
+  is no system voice (such as on Steam Deck).
 
 ## Steam Deck
 
@@ -196,8 +210,9 @@ expected to happen, and include Kimochi's debug info:
 1. Open **Settings → About → Debug info**.
 2. **Copy debug info** puts your Kimochi version, system and displays, OCR engine, dictionary,
    Kimochi's windows and recent errors on your clipboard, as text to paste.
-3. For a GitHub issue, **Save debug bundle** saves the same with Kimochi's recent logs as a zip to
-   attach. To catch more, turn on **Verbose logging** first, make the problem happen, then save the
-   bundle. Verbose logging stays on until Kimochi quits.
+3. For a GitHub issue, **Save debug bundle** saves the same with Kimochi's recent logs (and on
+   macOS, the last three crash reports from the past 30 days) as a zip to attach. To catch more,
+   turn on **Verbose logging** first, make the problem happen, then save the bundle. Verbose logging
+   stays on for a day, even across restarts (recording window focus, scans, memory and CPU).
 
 Tokens, keys, e-mail addresses and your user name are left out of both.

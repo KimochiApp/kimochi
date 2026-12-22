@@ -8,23 +8,28 @@ import Screenshot from '../../../components/Screenshot.astro'
 Kimochi keeps a **reading history**: every line you read, with when you read it and what it came
 from. The **Stats** tab in the main window (<kbd>⌘4</kbd> / <kbd>Ctrl+4</kbd>) is drawn from it.
 
-<Screenshot id="stats" alt="The Stats tab: a 13-day streak over a year's heatmap, Today, This week, All time and Speed, then the last 30 days' characters per day." width={900} />
+<Screenshot id="stats" alt="The Stats tab: a 15-day streak over a year's heatmap, range tabs (Day, 7 days, 30 days, Year, All time and custom calendar), figures for the selected range and characters per day." width={900} />
 
 ## The Stats tab
 
 From the top:
 
 - **The heatmap**: a year of reading days, darker for days you read more, with your current
-  streak, your longest and how many days you've read.
-- **Today**, **This week** and **All time**: characters, reading time and lines; **Speed** is
-  characters an hour, over all time.
-- **The range** (**7 days**, **30 days**, **Year** or **All time**): characters or time per day (per
-  week over longer ranges), your reading speed, the hours of the day you read, each session with its
-  characters, time, speed and when you last read it, and the kanji you met most, with how many were
-  new in that range.
+  streak, your longest and how many days you've read. Click any square to jump to that day's
+  **Day** view.
+- **The range** (**Day**, **7 days**, **30 days**, **Year**, **All time**, or the **calendar**
+  button for any custom date span):
+  - **Day** shows a single reading day's per-game breakdown, hours and kanji (step through days with
+    **◀ ▶**).
+  - The figures row (**Characters**, **Reading time**, **Speed**, and **Days read** — or **Lines**
+    in Day view) covers the selected range, as do the charts below it: characters or time per day
+    (per week over longer ranges), reading speed, the hours of the day you read, each session with
+    its characters, time, speed and when you last read it, and the kanji you met most (with how many
+    were read and new in that range).
 
 The menu at the bottom right chooses which sessions count: **All sessions** by default, or some of
-them, including sessions you've deleted.
+them, including sessions you've deleted. The **⋯** menu beside it has **Export these stats (CSV)…**
+(for the current range) and **Export reading history**.
 
 Reading time follows the rules in **Settings → Stats**, the same as the Log's
 footer: **Max time per line** (5 minutes) is the most one line can count, **Ignore skipped lines**
@@ -45,7 +50,8 @@ other computers.
 
 ## Exporting it
 
-In the Log's **⋯** menu, **Export reading history** saves the whole history as a file:
+In the Log's **⋯** menu (or the Stats tab's **⋯** menu, which also has **Export these stats
+(CSV)…** for the selected range), **Export reading history** saves the whole history as a file:
 
 | Format | For |
 | --- | --- |

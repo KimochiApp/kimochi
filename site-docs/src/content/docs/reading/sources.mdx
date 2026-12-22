@@ -39,9 +39,18 @@ Pick a window to read just that window wherever it is, or a screen to read every
 <Screenshot id="source-grid" alt="The window and screen picker, with thumbnails of two screens and several app windows." width={720} />
 
 - **macOS** lists windows once Screen Recording is allowed; until then the grid shows
-  **Allow Screen Recording…**. See [Install on macOS](/install/macos/#screen-recording).
-- **Linux on Wayland** uses your desktop's dialog instead: **Choose New Source…** opens it,
-  **Use Current Source** keeps the last pick. See [Install on Linux](/install/linux/#choosing-what-to-read).
+  **Allow Screen Recording…**. Displays are numbered 1, 2, 3 by what's connected (so a second
+  display such as an iPad stays **Display 2** and keeps its crop across reconnects). With
+  Accessibility allowed, new window sources start cropped to their content area, skipping the title
+  bar (leaving borderless games and manual crops untouched). See
+  [Install on macOS](/install/macos/#screen-recording).
+- **Windows** starts new window sources cropped to their content area (skipping the title bar),
+  leaving borderless games and manual crops untouched.
+- **Linux on Wayland**: on GNOME (with Kimochi's extension), KDE Plasma 6 (AppImage, `.deb` and
+  Flatpak), Hyprland, Sway 1.12+, COSMIC and Niri, Kimochi lists windows itself with live previews.
+  Other Wayland desktops use the system dialog instead: **Choose New Source…** opens it, **Use
+  Current Source** keeps the last pick. See
+  [Install on Linux](/install/linux/#choosing-what-to-read).
 - **Steam Deck Gaming Mode** lists your running games by name, with their Steam icons and live
   previews. See [Gaming Mode](/controller/gaming-mode/).
 
@@ -58,7 +67,7 @@ text comes from:
 | Mode | What it does |
 | --- | --- |
 | **OCR** | Reads text straight from the screen with your chosen [OCR model](/reading/ocr-engines/). |
-| **Hook** | Reads live dialogue straight from inside a game (LunaHook, Textractor, or an Agent script). Disabled for windows that can't be hooked, with the reason listed under it. See [Text hooking](/reading/text-hooker/). |
+| **Hook** | Reads live dialogue straight from inside a game (LunaHook, Textractor, or an Agent script). For a game shown through a wrapper window (such as ShaderGlass), choosing **Hook** lets you pick the game's process; **Hook** is disabled only for whole screens or platforms without hooking. See [Text hooking](/reading/text-hooker/). |
 | **Clipboard** | Takes lines copied to your clipboard while keeping the game's window for the overlay card, **Auto align**, **OCR other text**, Anki screenshots and **Auto game pause**. |
 | **WebSocket** | Streams lines from a WebSocket server over the game's window, with the same overlay card and OCR features as **Hook**. Click the cog on its preview row to set the URL. |
 

@@ -50,7 +50,7 @@ export const ROUTES = [
     index: true,
     render: 'full',
     published: '2026-10-09',
-    updated: '2026-11-23'
+    updated: '2026-12-21'
   },
   {
     path: '/faq',
@@ -60,7 +60,7 @@ export const ROUTES = [
     index: true,
     render: 'full',
     published: '2026-10-21',
-    updated: '2026-11-23'
+    updated: '2026-12-21'
   },
   {
     path: '/compare',
@@ -70,7 +70,7 @@ export const ROUTES = [
     index: true,
     render: 'full',
     published: '2026-10-09',
-    updated: '2026-11-23'
+    updated: '2026-12-21'
   },
   {
     path: '/download/linux',
@@ -80,17 +80,17 @@ export const ROUTES = [
     index: true,
     render: 'full',
     published: '2026-10-20',
-    updated: '2026-11-23'
+    updated: '2026-12-21'
   },
   {
     path: LINUX_HOOKER_PATH,
     title: 'Text hooking Japanese games on Linux and Steam Deck · Kimochi',
     description:
-      'Hook Windows visual novels and games running through Proton or Wine on Linux and Steam Deck, with no Wine-prefix setup. Kimochi is free and open source, and runs LunaHook for you with Yomitan lookups and Anki cards.',
+      'Hook Windows visual novels and games running through Proton or Wine on Linux and Steam Deck (plus Agent scripts for emulated games), with no Wine-prefix setup. Free and open source, with Yomitan lookups and Anki cards.',
     index: true,
     render: 'full',
     published: '2026-11-16',
-    updated: '2026-11-23'
+    updated: '2026-12-21'
   },
   {
     path: '/privacy',
@@ -100,7 +100,7 @@ export const ROUTES = [
     index: true,
     render: 'full',
     published: '2026-10-09',
-    updated: '2026-11-12'
+    updated: '2026-12-21'
   },
   {
     path: '/terms',
@@ -244,7 +244,7 @@ const APP = {
   alternateName: ENTITY_NAME,
   url: `${SITE_URL}/`,
   description:
-    'A desktop app for language learners that reads the text on your screen with OCR, draws it over your game, manga or video, and lets you hover any word to look it up in Yomitan, Hachidori or (for Japanese) 10ten and make Anki cards. Built for Japanese; 48 other left-to-right languages are experimental.',
+    'A desktop app for language learners that reads the text on your screen with OCR or text hooking, draws it over your game, manga or video, and lets you hover any word to look it up in Yomitan, Hachidori, OwOtan or (for Japanese) 10ten and make Anki cards. Built for Japanese; 48 other left-to-right languages are experimental.',
   applicationCategory: 'EducationalApplication',
   operatingSystem: 'macOS, Windows, Linux',
   inLanguage: 'en',

@@ -22,13 +22,15 @@ const SHADES = [
   'bg-accent'
 ]
 
+const RANGES = ['Day', '7d', '30d', 'Year', 'All']
+
 const TOTALS = [
-  { label: 'Today', value: '6,412', unit: 'chars' },
-  { label: 'This week', value: '38,950', unit: 'chars' },
+  { label: 'Characters', value: '38,950', unit: '' },
+  { label: 'Reading time', value: '5h 26m', unit: '' },
   { label: 'Speed', value: '7,180', unit: 'chars/h' }
 ]
 
-/** The Stats tab: a reading heatmap with the current streak, and a row of totals. */
+/** The Stats tab: range tabs, a reading heatmap with the current streak, and a row of totals. */
 export function StatsVisual() {
   return (
     <VisualFrame>
@@ -42,7 +44,19 @@ export function StatsVisual() {
           </span>
         }
       >
-        <div className="px-3 pt-3 pb-2.5">
+        <div className="px-3 pt-2.5 pb-2.5">
+          <div className="mb-2 flex items-center gap-1 text-[9.5px]">
+            {RANGES.map((r) => (
+              <span
+                key={r}
+                className={`rounded px-1.5 py-0.5 font-medium ${
+                  r === '30d' ? 'bg-accent-soft text-accent-ink' : 'text-ink-3'
+                }`}
+              >
+                {r}
+              </span>
+            ))}
+          </div>
           <div className="grid grid-flow-col grid-rows-7 gap-[3px]">
             {Array.from({ length: WEEKS * 7 }, (_, i) => {
               const week = Math.floor(i / 7)
@@ -50,12 +64,13 @@ export function StatsVisual() {
               return <span key={i} className={`aspect-square rounded-[2px] ${SHADES[level(week, day)]}`} />
             })}
           </div>
-          <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-hairline pt-2.5">
+          <dl className="mt-2.5 grid grid-cols-3 gap-2 border-t border-hairline pt-2">
             {TOTALS.map((t) => (
               <div key={t.label}>
                 <dt className="text-[10px] text-ink-3">{t.label}</dt>
                 <dd className="text-[13px] font-medium text-ink tnum">
-                  {t.value} <span className="text-[10px] font-normal text-ink-3">{t.unit}</span>
+                  {t.value}
+                  {t.unit && <span className="text-[10px] font-normal text-ink-3"> {t.unit}</span>}
                 </dd>
               </div>
             ))}

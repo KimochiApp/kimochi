@@ -69,7 +69,7 @@ Open Settings with <kbd>⌘,</kbd> / <kbd>Ctrl+,</kbd> or **Settings** in the me
     | **Send scans over WebSocket** | Off | Hosts a WebSocket server at its **WebSocket URL** (`ws://localhost:6677`). |
   </TabItem>
   <TabItem label="Text Hooker">
-    Windows and Linux. A column of the games you've hooked, named after their window, beside the
+    Windows, Linux and macOS. A column of the games you've hooked, named after their window, beside the
     **Text Hooker defaults** every game uses. See [Text hooking](/reading/text-hooker/#settings).
 
     | Setting | Default |
@@ -83,11 +83,12 @@ Open Settings with <kbd>⌘,</kbd> / <kbd>Ctrl+,</kbd> or **Settings** in the me
     | ↳ **Line delay** | 100 ms (50 ms to 1.2 s) |
     | ↳ **Agent scripts** (defaults only) | On |
     | ↳ **Custom scripts** (defaults only; asks to confirm; see [Your own Agent scripts](/reading/custom-agent-scripts/)) | Off |
+    | ↳ **Native Mac games → Launch through Kimochi…** (macOS defaults only) | — |
     | **Text**: **Separate speaker names** | On |
     | ↳ **Repeated characters** | Undo automatically |
     | ↳ **Join split lines** | On |
     | ↳ **Remove script codes** | On (Off in languages that separate words with spaces) |
-    | A game's page: its name, **Session & Log** (its session and reading stats), the same settings, **Hook codes**, **Replacements**, **Dialogue thread**, **Card position** and **Delete** | — |
+    | A game's page: its name, **Session & Log** (its session and reading stats), the same settings, **Custom hook process** (**Process** + **Choose…**), **Hook codes**, **Replacements**, **Dialogue thread**, **Card position** and **Delete** | — |
 
     <Screenshot id="settings-texthooker" alt="Settings, Text Hooker: the games column, then the Text Hooker defaults with the card's preview." width={760} />
   </TabItem>
@@ -119,12 +120,13 @@ Open Settings with <kbd>⌘,</kbd> / <kbd>Ctrl+,</kbd> or **Settings** in the me
     | **Click through text to the game** | On | Always on while **Hover card appearance** is Transparent. |
     | **Exclude overlay from screen recording** | On | |
     | **Pause the game while reading** | Off | The sidebar's **Auto game pause**. Once it's on, **Resume paused game** starts a game that stayed frozen. |
+    | **Keep the mouse cursor visible in games** (Windows only) | Off | Opt-in: shows the pointer while moving it in games that hide it; avoid with online anti-cheat games. |
     | **Drop lines** | No Japanese | Named for [your language](/language/support/#text-in-your-language). The same setting as in Log & Sessions. |
     | **Overlay appearance**: **Highlight colour** / **Highlight opacity** / **Hover card appearance** | Indigo / 40% / Same as Kimochi | |
     | ↳ **Outline the word being looked up** | On | Only while a look is Transparent. |
     | ↳ **Dictionary opacity** | 100% | 10–100%, for every dictionary's pop-up. The same setting as in Dictionary. |
-    | **Text Hooker card** (Windows and Linux): a preview, **Card look**, and a button to the Text Hooker's card settings | Same as Kimochi | |
-    | **Radial menu** | Every action | As in Shortcuts & Controls, with the shortcut that opens the menu. |
+    | **Text Hooker card** (Windows, Linux and macOS): a preview, **Card look**, and a button to the Text Hooker's card settings | Same as Kimochi | |
+    | **Radial menu** | Up to 8 items | As in Shortcuts & Controls, with the shortcut that opens the menu. |
     | **Game Mode**: how Read along shows the dictionary | Pop-up | **Pop-up** beside the word, or **Full screen**: the scanned text across the top with the dictionary filling the space below, with any dictionary. The buttons Read along uses are in **Shortcuts & Controls**. |
     | **Read along bar**: **Show the bar** / **Position** / **Shortcut hints** | On / On / All | The bar Read along shows beside the text. It sits outside a game's window where there's room and never covers the line being read. **Shortcut hints**: **All**, **Basics** (moving, looking up and going back) or **None**. |
 
@@ -167,8 +169,8 @@ Open Settings with <kbd>⌘,</kbd> / <kbd>Ctrl+,</kbd> or **Settings** in the me
 
     | Setting | Default |
     | --- | --- |
-    | **Engine** | Yomitan (10ten for Japanese only; Hachidori for the languages it reads) |
-    | **Open … settings** | The engine's settings page (Yomitan, Hachidori, 10ten). |
+    | **Engine** | Yomitan (OwOtan experimental on Windows & macOS; 10ten for Japanese only; Hachidori for the languages it reads) |
+    | **Open … settings** | The engine's settings page (Yomitan, OwOtan, Hachidori, 10ten). When Hachidori's local port is blocked, **Move to a new port…** switches it. |
     | **Pop-up size** (10ten) | Compact (Medium and Large too) |
     | **API address** (Yomitan API) | `http://127.0.0.1:19633` |
     | **Pre-fetch lookups** (Yomitan API) | Off |
@@ -184,16 +186,18 @@ Open Settings with <kbd>⌘,</kbd> / <kbd>Ctrl+,</kbd> or **Settings** in the me
     | --- | --- |
     | **AnkiConnect** tab: status, **Address** | `http://127.0.0.1:8765` |
     | ↳ **API key** | Empty; not synced |
-    | **Mining** tab: **Open … Anki settings** (Yomitan, Hachidori) | The engine's Anki settings, AnkiConnect address and key included |
+    | **Mining** tab: **Open … Anki settings** (Yomitan, OwOtan, Hachidori) | The engine's Anki settings, AnkiConnect address and key included |
     | ↳ **Enable Mining** / **Deck** / **Note type** (Yomitan API) | Off / — / — |
     | ↳ **Detect from Anki** / **Import from Yomitan** / **Field mapping** (Yomitan API) | — |
-    | **Card enhancement** tab: **Enhance with sentence audio** | Off (turning it on in Japanese downloads the speech model) |
+    | **Card enhancement** tab: **Enhance with sentence audio** | Off (turning it on in Japanese downloads the speech model; records game-only window audio on macOS, Windows and Linux) |
     | ↳ **Audio hooking** (Windows and Linux) | On (takes each line's voice straight from a hooked game) |
     | ↳ **Audio field** | `SentenceAudio`, found in Anki when turned on |
     | ↳ **Advanced**: **Start offset** / **End offset** / **Seconds kept** | 0 ms / 0 ms / 30 |
     | **Card enhancement** tab: **Enhance with screenshot** | On |
     | ↳ **Picture field** | `Picture`, found in Anki when turned on |
-    | ↳ **Screenshot quality** | High (from Low to Highest) |
+    | ↳ **Crop black bars** | On (trims letterbox / pillarbox bars while leaving dark scenes whole) |
+    | ↳ **Screenshot quality** | High (5 steps: Low, Standard, High, Higher, Highest) |
+    | **Card enhancement** tab: **Bold the word** (Yomitan API) | On (bolds the looked-up word in the card's sentence as written) |
     | **Card enhancement** tab: **Add tags** / **Tags** | On / `kimochi, {{session-name}}` |
 
     10ten adds no cards, and an engine that isn't downloaded yet only offers **Go to Dictionary**.
@@ -214,24 +218,26 @@ Open Settings with <kbd>⌘,</kbd> / <kbd>Ctrl+,</kbd> or **Settings** in the me
 
     | Setting | Default |
     | --- | --- |
-    | **Scan** | <kbd>⇧⌘8</kbd> / <kbd>Shift+F8</kbd>, no gamepad button |
-    | **Quick Shot** | <kbd>⇧⌘9</kbd> / <kbd>Shift+F7</kbd>, no gamepad button |
-    | **Radial menu** | <kbd>⇧⌘Space</kbd> / <kbd>Shift+F9</kbd>, LS + RS (R4 on a Steam Deck) |
-    | **Lookup key** | Shift; or Ctrl, Alt, Command (Mac), or the middle, back or forward mouse button (not on Linux with Wayland). Only with **Click through text to the game** on |
-    | **Look up on hover** | Off (not in Gaming Mode; on Wayland, always on where Shift isn't reported) |
-    | **Radial menu**: its actions, in order, each with its own keys and controller button | Every action, no shortcuts |
-    | ↳ **Base colour** / **Accent colour** / **Base opacity** | Charcoal / the overlay's Highlight colour / 70% |
-    | **Gamepad**: **Enable gamepad support** | On |
+    | **Scan** (**Scan**, **Quick Shot**, **Scan & read along**, **Auto OCR**) | **Scan**: <kbd>⇧⌘8</kbd> / <kbd>Shift+F8</kbd>; **Quick Shot**: <kbd>⇧⌘9</kbd> / <kbd>Shift+F7</kbd>; others unbound |
+    | **Read** (**Read along**, **Recent text**, **Text Hooker**) | Unbound |
+    | **Pause** (**Pause game**, **Pause & scan**, **Pause & read along**) | Unbound |
+    | **Open** (**Radial menu**, **Kimochi**, **Settings**) | **Radial menu**: <kbd>⇧⌘Space</kbd> / <kbd>Shift+F9</kbd>, LS + RS (R4 on a Steam Deck); others unbound |
+    | **Look up**: **Lookup key** | Shift; or Ctrl, Alt, Command (Mac), or the middle, back or forward mouse button (not on Linux with Wayland). Only with **Click through text to the game** on |
+    | ↳ **Look up on hover** | Off (not in Gaming Mode; on Wayland, always on where Shift isn't reported) |
     | ↳ **Lookup button** | None (L4 on a Steam Deck) |
+    | **Global shortcuts on niri** (niri 25.11–26.04 without `xx-hotkey-v1`) | Writes `~/.config/niri/kimochi.kdl` and offers **Add to my niri config** |
+    | **Radial menu**: up to 8 items, in order, sharing the command shortcuts above | Default 6 items (can add **Quick Shot**, **Pause game**, **Pause & scan**, **Pause & read along**) |
+    | ↳ **Base colour** / **Accent colour** / **Base opacity** | Charcoal / the overlay's Highlight colour / 70% |
+    | **Controller**: **Use a controller** | On |
+    | **Menu buttons**: **Select** / **Back** | A / B (✕ / ○ on a PlayStation pad) |
+    | **Read along buttons**: **Word or character** / **Play audio** / **Previous definition** / **Next definition** / **Show all controls** | Y / X / LB / RB / View |
     | **Scan after a button press**: **Button** / **Delay** | None (off) / 500 ms |
-    | **Radial menu buttons**: **Select** / **Back** | A / B (✕ / ○ on a PlayStation pad) |
-    | **Reading**: **Word or character** / **Play audio** / **Previous definition** / **Next definition** / **Show all controls** | Y / X / LB / RB / View |
-    | **Connected gamepads** / **Button test** | — |
+    | **Connected controllers** / **Button test** (with **Raw input**) | — |
 
-    Scan and Radial menu can also be a middle,
-    back or forward mouse button; see [Mouse buttons](/reference/shortcuts/#mouse-buttons).
+    Global shortcuts can also be a middle, back or forward mouse button; see
+    [Mouse buttons](/reference/shortcuts/#mouse-buttons).
 
-    <Screenshot id="settings-radial-menu" alt="Settings, Shortcuts & Controls, Radial menu: the ring with its actions, then Base colour, Accent colour and Base opacity." width={760} />
+    <Screenshot id="settings-radial-menu" alt="Settings, Shortcuts & Controls, Radial menu: the ring with its actions, item count and Add item button, then Base colour, Accent colour and Base opacity." width={760} />
   </TabItem>
   <TabItem label="Command line">
     The `kimochi` command, to control Kimochi from a terminal and scripts. See
@@ -258,8 +264,8 @@ Open Settings with <kbd>⌘,</kbd> / <kbd>Ctrl+,</kbd> or **Settings** in the me
 
     | Section | What it has |
     | --- | --- |
-    | **Updates** | Your version, when it last checked, **What's new** and **Check for updates** (or the update's download and **Restart to update**). See [Updates](/install/#updates). |
-    | **Debug info** | For bug reports: **Copy debug info** (your version, system and displays, language, OCR engine, dictionary and recent errors, as text), **Save debug bundle** (the same with recent logs, as a zip) and **Verbose logging** (records extra detail until Kimochi quits). Tokens, keys, e-mail addresses and your user name are left out. See [Still stuck?](/help/troubleshooting/#still-stuck) |
+    | **Updates** | Your version, when it last checked, **What's new**, **Changelog** and **Check for updates** (or the update's download and **Restart to update**). See [Updates](/install/#updates). |
+    | **Debug info** | For bug reports: **Copy debug info** (your version, system and displays, language, OCR engine, dictionary and recent errors, as text), **Save debug bundle** (the same with recent logs — and on macOS the last three crash reports from the past 30 days — as a zip) and **Verbose logging** (stays on for a day, even across restarts, recording window focus, scans, memory and CPU). Tokens, keys, e-mail addresses and your user name are left out. See [Still stuck?](/help/troubleshooting/#still-stuck) |
     | **Links** | Website, Documentation, Discord and Source code. |
     | **Acknowledgements** | The open-source projects Kimochi is built on, with their licences. |
   </TabItem>

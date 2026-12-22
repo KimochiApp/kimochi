@@ -8,31 +8,44 @@ On macOS <kbd>⌘</kbd> is Command and <kbd>⇧</kbd> is Shift. In Kimochi's win
 
 ## Global shortcuts
 
-These work while another app (your source) is in front. Change them, give them a gamepad button, or
-turn them off in **Settings → Shortcuts & Controls → Shortcuts**.
+These work while another app (your source) is in front. **Settings → Shortcuts & Controls** lists
+every command together — grouped under **Scan**, **Read**, **Pause** and **Open** — each with its
+keyboard shortcut, controller button(s) and enable switch. The radial menu editor shares these same
+bindings.
 
-| Shortcut | macOS | Windows and Linux | What it does |
-| --- | --- | --- | --- |
-| **Scan** | <kbd>⇧⌘8</kbd> | <kbd>Shift+F8</kbd> | Scans the current source (or forces a rescan while Auto OCR is on). With no source chosen, starts a Quick Shot. |
-| **Quick Shot** | <kbd>⇧⌘9</kbd> | <kbd>Shift+F7</kbd> | Lets you draw an area anywhere on screen and reads it into the active session, whatever your source is. Pressed again, scans the area you drew (or closes Quick Shot if you haven't drawn one). |
-| **Radial menu** | <kbd>⇧⌘Space</kbd> | <kbd>Shift+F9</kbd> | Opens the [radial menu](/controller/#the-radial-menu) over the game (gamepad: LS + RS; R4 on a Steam Deck). |
-
-Each of the radial menu's items (Scan, Read along, Auto OCR, Text Hooker, Recent text, Kimochi,
-Settings) can have a shortcut of its own too, with no keys by default: click it in
-**Settings → Shortcuts & Controls → Radial menu**.
+| Group | Command | macOS | Windows and Linux | What it does |
+| --- | --- | --- | --- | --- |
+| **Scan** | **Scan** | <kbd>⇧⌘8</kbd> | <kbd>Shift+F8</kbd> | Scans the current source (or forces a rescan while Auto OCR is on). With no source chosen, starts a Quick Shot. |
+| **Scan** | **Quick Shot** | <kbd>⇧⌘9</kbd> | <kbd>Shift+F7</kbd> | Lets you draw an area anywhere on screen and reads it into the active session, whatever your source is. Pressed again, scans the area you drew (or closes Quick Shot if you haven't drawn one). |
+| **Scan** | **Scan & read along** | — | — | Scans and starts word-by-word reading at the first word (or opens the current hooked line when Text hooking is on). |
+| **Scan** | **Auto OCR** | — | — | Turns [Auto OCR](/reading/auto-ocr/) on or off. |
+| **Read** | **Read along** | — | — | Word-by-word reading of the last scan or hooked line. |
+| **Read** | **Recent text** | — | — | Opens your recent lines so you can pick one to read again. |
+| **Read** | **Text Hooker** | — | — | Opens the hooked text and card settings. |
+| **Pause** | **Pause game** | — | — | Freezes or resumes the game on demand (works even with Auto game pause off). |
+| **Pause** | **Pause & scan** | — | — | Pauses the game and runs a scan. |
+| **Pause** | **Pause & read along** | — | — | Pauses the game and starts word-by-word reading (one **Back** / <kbd>Esc</kbd> resumes). |
+| **Open** | **Radial menu** | <kbd>⇧⌘Space</kbd> | <kbd>Shift+F9</kbd> | Opens the [radial menu](/controller/#the-radial-menu) over the game (gamepad: LS + RS; R4 on a Steam Deck). |
+| **Open** | **Kimochi** | — | — | Shows the main window. |
+| **Open** | **Settings** | — | — | Opens Settings. |
 
 Windows and Linux use F-keys by default because many visual novels skip text while
 <kbd>Ctrl</kbd> is held.
 
 To change one, click it, press the new keys (<kbd>Esc</kbd> cancels, <kbd>Backspace</kbd> clears).
-A shortcut needs <kbd>⌘</kbd> / <kbd>Ctrl</kbd> or <kbd>Alt</kbd>, unless its key works on its own:
-an F-key, <kbd>Insert</kbd>, or on Windows and Linux <kbd>Pause</kbd> or <kbd>Scroll Lock</kbd>
-(each also with <kbd>Shift</kbd>).
+On most systems, a shortcut needs <kbd>⌘</kbd> / <kbd>Ctrl</kbd> or <kbd>Alt</kbd>, unless its key
+works on its own: an F-key, <kbd>Insert</kbd>, or on Windows and Linux <kbd>Pause</kbd> or
+<kbd>Scroll Lock</kbd> (each also with <kbd>Shift</kbd>).
+
+On Linux compositors that support **`xx-hotkey-v1`** (Hyprland 0.57+, niri after 26.04, FlakeWM),
+**any key** can be bound with or without modifiers — Pause, keypad keys, Print, media keys and more
+— with no portal dialog. If the compositor refuses a key, Settings shows its reason under that
+shortcut. See [Global shortcuts through `xx-hotkey-v1`](/install/linux/#global-shortcuts-through-xx-hotkey-v1).
 
 ### Mouse buttons
 
-The Scan, Quick Shot and Radial menu shortcuts can also be the **middle**, **back** or **forward** mouse
-button: click the shortcut, then press the button. A bound button goes only to Kimochi.
+Global shortcuts can also be the **middle**, **back** or **forward** mouse button: click the
+shortcut, then press the button. A bound button goes only to Kimochi.
 
 - **Windows:** works as is.
 - **macOS:** needs Kimochi to be allowed under **Accessibility**
@@ -45,11 +58,11 @@ button: click the shortcut, then press the button. A bound button goes only to K
 | --- | --- |
 | <kbd>Shift</kbd> + hover | Look up the word under the pointer |
 | <kbd>Shift</kbd> + click | Click scanned text instead of the game underneath (with **Click through text to the game** on, the default) |
-| <kbd>Shift</kbd> + drag | Move the [hooked line's card](/reading/text-hooker/#the-card-over-the-game) by its top bar, or resize it by its corner (Windows) |
+| <kbd>Shift</kbd> + drag | Move the [hooked line's card](/reading/text-hooker/#the-card-over-the-game) by its top bar, or resize it by its corner |
 
 Without <kbd>Shift</kbd>, clicks go through the overlay's text to the game. See
 [Clicking through to the game](/reading/overlay/#clicking-through-to-the-game). The key can be
-another modifier or a mouse button (**Settings → Shortcuts & Controls → Lookup key**), and with
+another modifier or a mouse button (**Settings → Shortcuts & Controls → Look up → Lookup key**), and with
 [Look up on hover](/reading/overlay/#look-up-on-hover) on, resting the pointer on a word is enough.
 
 ## Main window
@@ -75,6 +88,7 @@ another modifier or a mouse button (**Settings → Shortcuts & Controls → Look
 | <kbd>D</kbd> (hovering a line) | Delete the line |
 | <kbd>A</kbd> | Add a note at the end of the Log |
 | <kbd>⌘C</kbd> / <kbd>Ctrl+C</kbd> | Copy the selection |
+| <kbd>Esc</kbd> | Leave multi-line **Select** mode |
 
 A line's **⋯** menu (or a right-click on it) shows the same letters, and pressing one while the
 menu is open chooses it. The same goes for the Notebook and the Anki tab.

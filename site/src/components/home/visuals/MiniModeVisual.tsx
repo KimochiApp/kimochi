@@ -44,26 +44,26 @@ export function MiniModeVisual() {
                 <span className="flex-1 truncate font-semibold text-ink">STEINS;GATE</span>
               </div>
               <div className="grid grid-cols-2 gap-1">
-                <span className="flex h-5 items-center justify-center gap-1 rounded bg-press text-[10px] text-ink-2">
+                <span className="flex h-5 items-center justify-center gap-1 rounded bg-press text-[9.5px] text-ink-2">
                   <Crop size={9} aria-hidden />
                   Crop area
                 </span>
-                <span className="flex h-5 items-center justify-center gap-1 rounded bg-press text-[10px] text-ink-2">
+                <span className="flex h-5 items-center justify-center gap-1 rounded bg-press text-[9.5px] text-ink-2">
                   <ArrowLeftRight size={9} aria-hidden />
-                  Change
+                  Change source
                 </span>
               </div>
             </div>
           </div>
           <div className="divide-y divide-hairline rounded-md border border-hairline">
             <div className="flex h-7 items-center gap-2 px-2 text-ink-2">
-              <ScanText size={11} aria-hidden />
-              <span className="flex-1">Auto OCR</span>
+              <span className="size-[11px] rounded-full border border-current" aria-hidden />
+              <span className="flex-1">Overlay</span>
               <MiniSwitch on />
             </div>
             <div className="flex h-7 items-center gap-2 px-2 text-ink-2">
-              <span className="size-[11px] rounded-full border border-current" aria-hidden />
-              <span className="flex-1">Overlay</span>
+              <ScanText size={11} aria-hidden />
+              <span className="flex-1">Auto OCR</span>
               <MiniSwitch on />
             </div>
           </div>

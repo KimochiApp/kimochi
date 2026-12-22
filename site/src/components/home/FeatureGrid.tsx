@@ -1,7 +1,7 @@
 import { ArrowRight, Cloud } from 'lucide-react'
 import { Link } from 'react-router'
 import { features, type Feature } from './features'
-import { DeckMark, WindowsMark } from '../PlatformMarks'
+import { DeckMark } from '../PlatformMarks'
 import { docsUrl } from '../../lib/docs.js'
 
 const linkClass =
@@ -59,8 +59,8 @@ function FeatureTag({ tag }: { tag: NonNullable<Feature['tag']> }) {
   }
   return (
     <span className={`${CHIP} bg-hover text-ink-2`}>
-      {tag === 'windows' ? <WindowsMark className="size-3" /> : <DeckMark className="size-3.5" />}
-      {tag === 'windows' ? 'Windows games, also on Linux & Steam Deck' : 'Steam Deck'}
+      <DeckMark className="size-3.5" />
+      Steam Deck
     </span>
   )
 }
