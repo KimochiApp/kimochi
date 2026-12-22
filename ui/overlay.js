@@ -6712,6 +6712,7 @@ function applyOverlayStyle() {
     opacity: style.opacity,
     theme: resolveOverlayCardAppearance(style, setting('appearance'), systemDark.matches)
   })
+  notebook.setColor(style.color)
 }
 applyOverlayStyle()
 systemDark.addEventListener('change', applyOverlayStyle)

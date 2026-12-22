@@ -439,6 +439,7 @@ if (flag('notebook')) {
     listen: async (event: string, handler: (event: { payload: unknown }) => void) => void on.set(event, handler),
     log: (record: object) => void log.push(record)
   })
+  notebook.setColor(highlightColor)
 }
 
 /** The Text Hooker card's rows (hook-card scene), as overlay.js `hookCardUnits` reads them. */

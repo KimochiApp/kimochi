@@ -131,6 +131,16 @@ test('the full-screen dictionary keeps a term whole and marks it', () => {
   assert.equal(lines.flat().find((piece) => piece.text === 'マリエ').notebook, true)
 })
 
+test('the marks take the highlight colour, and fall back to the default for anything else', () => {
+  const style = new Map()
+  const layer = { style: { setProperty: (k, v) => style.set(k, v), removeProperty: (k) => style.delete(k) } }
+  const client = createNotebookTerms({ layer, emit: async () => {}, listen: async () => {}, log() {} })
+  client.setColor('#ffb224')
+  assert.equal(style.get('--ocr-hl-rgb'), '255, 178, 36')
+  client.setColor('nope')
+  assert.equal(style.has('--ocr-hl-rgb'), false)
+})
+
 // --- the card -----------------------------------------------------------------------------------
 
 function terms(t, { replaces = false } = {}) {

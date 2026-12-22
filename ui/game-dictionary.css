@@ -243,9 +243,9 @@
 .gd-word:hover {
   background-color: var(--gd-hover);
 }
-/* A Notebook term: underlined, its text left as it is (as over the game, overlay-text.css). */
+/* A Notebook term: underlined in the highlight colour, its text left as it is (as over the game, overlay-text.css). */
 .gd-notebook {
-  text-decoration: underline 2px rgb(142, 162, 255);
+  text-decoration: underline 2px rgb(var(--cm-hl-rgb, 62, 99, 221));
   text-underline-offset: 0.2em;
 }
 /* The lit word: Halo's outline (read-along's own, on the game's text), drawn without moving a

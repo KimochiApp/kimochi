@@ -13,6 +13,7 @@
  */
 import { findMatches, standsAlone } from './notebook-match.js'
 import { caretFromPoint, forwardRange } from './scan-text.js'
+import { hexToRgbTriplet } from './settings.js'
 import { spanRange, union, wordSegments } from './text-units.js'
 import { isWordText, runsOnInto, JAPANESE_WORDS } from './word-nav.js'
 
@@ -447,6 +448,13 @@ export function createNotebookTerms(context) {
   return {
     ready,
     refresh,
+    /** The marks in the reader's highlight colour, `#rrggbb` (Settings → Overlay → Overlay
+     * appearance); overlay-text.css draws them. */
+    setColor(color) {
+      const rgb = hexToRgbTriplet(color)
+      if (rgb) context.layer.style.setProperty('--ocr-hl-rgb', rgb)
+      else context.layer.style.removeProperty('--ocr-hl-rgb')
+    },
     tick,
     hover,
     scan,

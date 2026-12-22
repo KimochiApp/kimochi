@@ -467,8 +467,8 @@
 
 /* --- the Notebook's terms (notebook-terms.js) -------------------------------------------- */
 /* An underline beside the text (a line down its side, for vertical text), never a change to the text:
-   its colour is the game's, or the look's. Drawn in the Notebook's indigo with a dark edge, so it
-   shows on any ground. A solid line rather than a dotted one: over a game's picture dots are lost. */
+   its colour is the game's, or the look's. Drawn in the reader's highlight colour, solid whatever
+   the highlight's opacity, with a dark edge, so it shows on any ground. A solid line rather than a dotted one: over a game's picture dots are lost. */
 .notebook-mark {
   position: absolute;
   box-sizing: border-box;
@@ -484,7 +484,7 @@
   inset: auto 1px -3px;
   height: 2px;
   border-radius: 1px;
-  background: rgb(142, 162, 255);
+  background: rgb(var(--ocr-hl-rgb, 62, 99, 221));
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
   transition: height 0.12s ease;
 }
@@ -496,7 +496,7 @@
 /* Pointed at, or its card open: the whole term outlined, as one word. No fill: the mark is over the
    text, and would tint it. */
 .notebook-mark[data-lit] {
-  outline-color: rgb(142, 162, 255);
+  outline-color: rgb(var(--ocr-hl-rgb, 62, 99, 221));
 }
 .notebook-mark[data-lit]::after {
   height: 3px;
