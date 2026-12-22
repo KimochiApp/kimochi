@@ -50,7 +50,7 @@ export function activePadLayout(state) {
   return pad ? padLayoutOf(pad) : null
 }
 
-/** Xbox-style names, by standard index; the Steam Deck's own extras follow the standard 17. */
+/** Xbox-style names, by standard index; back buttons and other extras follow the standard 17. */
 const XBOX = [
   'A',
   'B',
@@ -69,8 +69,8 @@ const XBOX = [
   'Left',
   'Right',
   'Home',
-  // What only the Steam Deck has, read from its own controller (deck_input.rs): the back grips
-  // (upper L4 and R4, lower L5 and R5) and the trackpad clicks.
+  // Back buttons (upper L4 and R4, lower L5 and R5) and trackpad clicks: a Steam Deck's and a Steam
+  // Controller's, read from their own reports on Linux (steam_hid.rs), and other pads' back buttons.
   'L4',
   'R4',
   'L5',

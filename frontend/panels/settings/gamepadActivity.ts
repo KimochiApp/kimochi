@@ -44,11 +44,16 @@ export function gamepadLabel(device: GamepadDevice): string {
  * one's buttons are all outside the standard layout.
  */
 export function rawInputHint(gamepads: GamepadDevice[], activeIndex: number | null): string | null {
-  const elsewhere = gamepads.find((device) => device.index !== activeIndex && hasInput(device))
+  const active = gamepads.find((device) => device.index === activeIndex)
+  // Steam's virtual pad repeats a controller Kimochi reads directly, without its back buttons.
+  const repeats = (device: GamepadDevice) =>
+    device.vendor === '28de' &&
+    device.product === '11ff' &&
+    (active?.source?.endsWith('-hidraw') === true || (active?.buttons ?? 0) > 17)
+  const elsewhere = gamepads.find((device) => device.index !== activeIndex && hasInput(device) && !repeats(device))
   if (elsewhere) {
     return `Input is coming from ${gamepadLabel(elsewhere)}, which isn't the active controller. Choose Set as primary on it to use it.`
   }
-  const active = gamepads.find((device) => device.index === activeIndex)
   const buttons = active?.rawButtons ?? []
   if (buttons.length > 0 && buttons.every((button) => button.standard === null)) {
     return "This controller's buttons don't match a standard layout, so Kimochi can't use them yet. Please save a debug bundle (Settings → About) and send it with your report."

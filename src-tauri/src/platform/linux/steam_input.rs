@@ -53,6 +53,12 @@ fn identity(pid: u32) -> Option<String> {
 fn reads_hidraw(pid: u32) -> bool {
     procfs::open_files(pid).iter().any(|target| target.to_string_lossy().starts_with("/dev/hidraw"))
 }
+/// The hidraw devices this user's Steam client has open: the controllers it reads. Empty while
+/// Steam is not running.
+pub(super) fn open_controllers() -> Vec<std::path::PathBuf> {
+    let Some((pid, _)) = steam() else { return Vec::new() };
+    procfs::open_files(pid).into_iter().filter(|path| path.to_string_lossy().starts_with("/dev/hidraw")).collect()
+}
 fn threads(stat: &str) -> u32 {
     stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(17)?.parse().ok()).unwrap_or(0)
 }
@@ -237,7 +243,7 @@ pub fn run_watchdog() -> bool {
     let mut resume = None;
     // Do not depend on GTK, the webview, or the parent's polling thread to let
     // the Steam/QAM buttons escape a modal input guard.
-    let mut physical = super::deck_input::Reader::new();
+    let mut physical = super::steam_hid::Reader::new();
     loop {
         physical.poll();
         if STOP.load(Ordering::Relaxed)
@@ -285,7 +291,8 @@ pub fn run_watchdog() -> bool {
             let released = std::time::Instant::now();
             let mut clear = None;
             loop {
-                let held = physical.poll().map(|sample| sample.buttons.iter().any(|down| *down));
+                physical.poll();
+                let held = physical.held();
                 if physical.system_menu() || STOP.load(Ordering::Relaxed) {
                     break;
                 }

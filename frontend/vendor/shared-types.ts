@@ -199,6 +199,8 @@ export type GamepadDevice = {
   mappingSource?: string
   vendor?: string | null
   product?: string | null
+  /** How native reads it when not through the system: `steam-deck-hidraw`, `steam-controller-hidraw`. */
+  source?: string
   /** Buttons held, by raw code; `standard` is the index they read as, null when unmapped. */
   rawButtons?: { code: string; standard: number | null }[]
   /** Axes pushed past half way, by raw code, with gilrs's name for them when it has one. */
