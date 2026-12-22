@@ -69,6 +69,17 @@ test('input on a controller that is not the active one is pointed out', () => {
   assert.match(rawInputHint([pad(0, 'Silent'), hat], 0), /Generic/)
 })
 
+test("Steam's virtual pad repeating a controller read directly is not another controller", () => {
+  const steam = pad(0, 'Microsoft X-Box 360 pad 0', {
+    vendor: '28de',
+    product: '11ff',
+    rawButtons: [{ code: 'Button(1)', standard: 0 }]
+  })
+  assert.equal(rawInputHint([steam, pad(1, 'Steam Controller', { source: 'steam-controller-hidraw' })], 1), null)
+  assert.equal(rawInputHint([steam, pad(1, 'Xbox Elite', { buttons: 21 })], 1), null)
+  assert.match(rawInputHint([steam, pad(1, 'Silent')], 1), /Set as primary/)
+})
+
 test('an active controller whose presses have no standard button is pointed out', () => {
   const unmapped = pad(0, 'USB Joystick', {
     mappingSource: 'Driver',

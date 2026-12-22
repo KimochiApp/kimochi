@@ -9,6 +9,9 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 ## [Unreleased]
 
 - **Pre-fetch lookups** (Settings → Dictionary → Yomitan API) now works in Hook mode too: the words of a hooked line start loading as soon as the Text Hooker's card shows it, so their pop-ups open faster. Before, only text read with OCR was pre-fetched.
+- Linux and Steam Deck: the **Steam Controller**'s back buttons (**L4**, **R4**, **L5**, **R5**) and trackpad clicks can now be used for shortcuts, over Bluetooth, USB or its Puck. Before, Kimochi only saw the A, B, X or Y that Steam's layout turned them into. The original Steam Controller's two grips work too, by cable or its wireless receiver
+- Linux: back buttons on the Xbox Elite, DualSense Edge and Switch 2 controllers can be used for shortcuts where your Linux version reports them
+- Steam Deck Gaming Mode: opening the radial menu from an external controller no longer pauses the Steam input that controller depends on
 
 ## [1.5.3] - 2026-12-21
 

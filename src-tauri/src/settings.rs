@@ -546,7 +546,7 @@ pub fn default_hotkeys() -> Map<String, Value> {
     default_hotkeys_for(crate::steam_library::is_steam_deck())
 }
 
-/// R4: the Deck's buttons after the 17 standard ones (platform/linux/deck_input.rs).
+/// R4: the back buttons follow the 17 standard ones (platform/linux/steam_hid.rs).
 pub const DECK_MENU_BUTTON: usize = 18;
 /// L4, the upper left back grip: the Deck's default lookup button (`gamepadSettings.lookupButton`).
 pub const DECK_LOOKUP_BUTTON: usize = 17;

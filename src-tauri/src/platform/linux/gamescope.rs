@@ -29,14 +29,14 @@ fn owns_input(navigation: bool, controls: bool, yielding: bool, managed: bool) -
 /// External overlays need the watchdog because Steam reads HID directly.
 /// A registered ordinary Steam app uses Steam's own foreground routing, just
 /// like the session harness: do not suspend its launcher while using controls.
-/// Only while Kimochi reads the Deck's own controller: on other hardware its input comes
-/// through Steam's virtual pad, which a paused Steam stops sending.
+/// Only while the controller in use is one Kimochi reads itself (`steam_hid.rs`): any other's
+/// input comes through Steam's virtual pad, which a paused Steam stops sending.
 pub fn refresh_input_lease() -> Result<(), String> {
     let controls = CONTROL_OWNER.lock().unwrap_or_else(|e| e.into_inner()).is_some();
     let routed_here = super::gamescope_focus::owns_input(crate::flatpak::own_pid());
     super::steam_input::update(
         routed_here
-            && crate::gamepad::deck_controller_live()
+            && crate::gamepad::direct_controller_live()
             && owns_input(crate::gamepad::navigating(), controls, YIELDING.load(Ordering::SeqCst), managed()),
     )
 }
@@ -156,7 +156,7 @@ fn environment(
 pub fn nav_opened(lease: &Result<(), String>, input: &Result<(), String>) -> serde_json::Value {
     serde_json::json!({
         "check": "controller-nav-opened",
-        "deckControllerLive": crate::gamepad::deck_controller_live(),
+        "directControllerLive": crate::gamepad::direct_controller_live(),
         "steamPaused": super::steam_input::paused(),
         "leaseError": lease.as_ref().err(),
         "inputError": input.as_ref().err(),

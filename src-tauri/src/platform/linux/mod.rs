@@ -34,7 +34,6 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 mod controller_neutral;
-pub mod deck_input;
 pub mod dictionary_images;
 pub mod gamescope;
 mod gamescope_focus;
@@ -58,6 +57,7 @@ pub mod screens;
 pub mod shift;
 pub mod shortcuts;
 pub mod speech;
+pub mod steam_hid;
 pub mod steam_input;
 pub mod tracking;
 pub mod webkit_timers;
