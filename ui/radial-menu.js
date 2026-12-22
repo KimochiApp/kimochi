@@ -164,7 +164,9 @@ function icon(paths) {
 export class RadialMenu {
   /**
    * @param {HTMLElement} host
-   * @param {{onChoose: (id: string) => void, onClose: () => void}} hooks
+   * @param {{onChoose: (id: string) => void, onClose: () => void, wholeScreen?: () => boolean}} hooks
+   *   `wholeScreen`: whether the menu takes the mouse everywhere while it is open, not only over
+   *   the ring; a click outside the ring then closes it
    */
   constructor(host, hooks) {
     this.host = host
@@ -184,6 +186,7 @@ export class RadialMenu {
     /** Whether the stick is leaning far enough to steer the marker. */
     this.stickAiming = false
     this.span = 360
+    this.wholeScreen = false
   }
 
   get open() {
@@ -203,6 +206,15 @@ export class RadialMenu {
     const root = document.createElement('div')
     root.className = 'cm-root'
     root.innerHTML = '<div class="cm-vignette"></div>'
+    this.wholeScreen = Boolean(this.hooks.wholeScreen?.())
+    if (this.wholeScreen) {
+      root.classList.add('cm-whole-screen')
+      root.addEventListener('click', (event) => {
+        // The ring's own clicks (a segment, the hub) are theirs, and one between them is no click away.
+        if (this.open && Math.hypot(event.clientX - center.x, event.clientY - center.y) > OUTER + LIFT)
+          this.hooks.onClose()
+      })
+    }
     const ring = document.createElement('div')
     ring.className = 'cm-ring'
     ring.style.left = `${center.x}px`
@@ -473,9 +485,10 @@ export class RadialMenu {
     this.pointAtSelected()
   }
 
-  /** Where the ring is, in overlay coordinates, so the overlay can take clicks over it. */
+  /** Where the menu takes the mouse, in overlay coordinates: over the ring, or everywhere (`wholeScreen`). */
   bounds() {
     if (!this.open) return null
+    if (this.wholeScreen) return { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }
     const rect = this.ring.getBoundingClientRect()
     return {
       x: rect.left,
