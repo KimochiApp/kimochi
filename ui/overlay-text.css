@@ -484,6 +484,7 @@
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
   transition: height 0.12s ease;
 }
+/* Settings → Overlay → Underline Notebook entries, off. */
 #notebook-marks[data-no-underline] .notebook-mark::after {
   display: none;
 }
@@ -492,7 +493,8 @@
   width: 2px;
   height: auto;
 }
-/* Pointed at, or its card open: the underline thickens. */
+/* Pointed at, or its card open: the underline thickens. No box of its own: a term is marked as any
+   word is, by its lit card, or by the match outline on Transparent (overlay.js `syncMatchOutline`). */
 .notebook-mark[data-lit]::after {
   height: 3px;
 }

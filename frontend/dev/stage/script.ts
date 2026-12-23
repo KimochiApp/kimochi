@@ -54,11 +54,15 @@ export const DEFAULT_SCRIPT: StageScript = {
 }
 
 /** ?notebook=1: a game that says a name no dictionary has, and the Notebook entry for it. */
-export const NOTEBOOK_SCRIPT: Pick<StageScript, 'speaker' | 'lines'> = {
+export const NOTEBOOK_SCRIPT: Pick<StageScript, 'speaker' | 'lines' | 'bubbles'> = {
   speaker: 'レン',
   lines: [
     '今日《きょう》はマリエルと海《うみ》へ行《い》くんだ。',
     '君《きみ》も一緒《いっしょ》に散歩《さんぽ》しない？'
+  ],
+  bubbles: [
+    ['待《ま》って！', 'マリエルの話《はなし》は', '終《お》わってない'],
+    ['この剣《けん》で', '世界《せかい》を守《まも》る']
   ]
 }
 export const NOTEBOOK_ENTRY = {

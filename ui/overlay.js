@@ -6746,7 +6746,7 @@ function applyOverlayStyle() {
     theme: resolveOverlayCardAppearance(style, setting('appearance'), systemDark.matches)
   })
   notebook.setColor(style.color)
-  notebookMarks?.toggleAttribute('data-no-underline', native.getSetting('overlayNotebookUnderlines') === false)
+  notebook.setUnderlines(native.getSetting('overlayNotebookUnderlines') !== false)
 }
 applyOverlayStyle()
 systemDark.addEventListener('change', applyOverlayStyle)

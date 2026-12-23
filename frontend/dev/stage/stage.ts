@@ -61,7 +61,10 @@
  *                    in Anki, or Anki not set up
  *   ?notebook=1      the game says マリエル, who is in the Notebook: marked in the text, her card in
  *                    place of the pop-up (ui/notebook-terms.js), with Shift held over the name,
- *                    in the controller scenes and in hook-card
+ *                    in the controller scenes and in hook-card; ?underlines=0 without the underlines
+ *                    (Settings → Overlay → Underline Notebook entries)
+ *   ?outline=0       ?cards=transparent: no outline over the Notebook entry looked up (Settings → Overlay →
+ *                    Outline the word being looked up)
  *   ?read=1          controller-history: open the chosen entry's words
  *   ?crop=1          overlay-hover: the saved crop's outline too (default: the window outline only)
  *   ?initial=1       region-select: open with a box drawn, ready to adjust
@@ -118,6 +121,7 @@ import {
 } from './script'
 import { createNotebookTerms } from '@ui/notebook-terms.js'
 import { boxUnits } from '@ui/text-units.js'
+import { lineRects } from '@ui/word-nav.js'
 import { sampleFor } from '@ui/language-samples'
 import { createReadingPause } from '@ui/reading-pause'
 import '@ui/game-dictionary.css'
@@ -440,6 +444,7 @@ if (flag('notebook')) {
     log: (record: object) => void log.push(record)
   })
   notebook.setColor(highlightColor)
+  notebook.setUnderlines(params.get('underlines') !== '0')
 }
 
 /** The Text Hooker card's rows (hook-card scene), as overlay.js `hookCardUnits` reads them. */
@@ -631,6 +636,20 @@ window.addEventListener('mousemove', (event) => {
   notebook?.hover({ x: event.clientX, y: event.clientY })
   notebook?.scan(event.clientX, event.clientY, event.shiftKey)
 })
+// The open Notebook card's term, outlined on Transparent text as overlay.js `syncMatchOutline` does.
+if (notebook && params.get('cards') === 'transparent' && params.get('outline') !== '0')
+  setInterval(() => {
+    const range = notebook?.range
+    const vertical = Boolean(range?.startContainer.parentElement?.closest('.ocr-vertical'))
+    // Plain rectangles: `lineRects` copies them, and a DOMRect's sides are not its own properties.
+    const rects = [...(range?.getClientRects() ?? [])].map(({ left, top, width, height }) => ({
+      left,
+      top,
+      width,
+      height
+    }))
+    controller.outlineMatch(rects.length ? lineRects(rects, vertical) : null, vertical)
+  }, 100)
 words.addEventListener('mousemove', () => controller.mouseActivity())
 words.addEventListener('click', () => controller.mouseUsed())
 

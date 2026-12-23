@@ -456,6 +456,11 @@ export function createNotebookTerms(context) {
       if (rgb) context.layer.style.setProperty('--ocr-hl-rgb', rgb)
       else context.layer.style.removeProperty('--ocr-hl-rgb')
     },
+    /** Whether the terms are underlined (`overlayNotebookUnderlines`). Off, only the line goes: each
+     * term is still found, pointed at and looked up as one. */
+    setUnderlines(on) {
+      context.layer.toggleAttribute('data-no-underline', !on)
+    },
     tick,
     hover,
     scan,

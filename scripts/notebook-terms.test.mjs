@@ -142,6 +142,25 @@ test('the marks take the highlight colour, and fall back to the default for anyt
   assert.equal(style.has('--ocr-hl-rgb'), false)
 })
 
+test('underlines off: only the line goes, by an attribute the stylesheet hides it with', () => {
+  const attributes = new Set()
+  const layer = { toggleAttribute: (name, on) => void (on ? attributes.add(name) : attributes.delete(name)) }
+  const client = createNotebookTerms({ layer, emit: async () => {}, listen: async () => {}, log() {} })
+  client.setUnderlines(false)
+  assert.ok(attributes.has('data-no-underline'))
+  client.setUnderlines(true)
+  assert.equal(attributes.size, 0)
+  const css = readFileSync(new URL('../ui/overlay-text.css', import.meta.url), 'utf8')
+  assert.match(css, /#notebook-marks\[data-no-underline\] \.notebook-mark::after \{\s*display: none;/)
+})
+
+test('a term has no outline of its own, lit or not: the match outline setting has it', () => {
+  const css = readFileSync(new URL('../ui/overlay-text.css', import.meta.url), 'utf8')
+  const rules = [...css.matchAll(/([^{}]*\.notebook-mark[^{}]*)\{([^}]*)\}/g)]
+  assert.ok(rules.length)
+  for (const [, , body] of rules) assert.doesNotMatch(body, /outline|border:/)
+})
+
 // --- the card -----------------------------------------------------------------------------------
 
 function terms(t, { replaces = false } = {}) {
@@ -263,6 +282,14 @@ test('the controller scrolls the card and presses its button; there are no entri
 })
 
 // --- the overlay's own wiring (ui/overlay.js) -----------------------------------------------------
+
+test('the underline setting is on by default, and the overlay follows it as it changes', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const overlay = read('../ui/overlay.js')
+  assert.match(overlay, /setUnderlines\(native\.getSetting\('overlayNotebookUnderlines'\) !== false\)/)
+  assert.match(overlay, /if \([^)]*key === 'overlayNotebookUnderlines'[^)]*\) \{\s*applyOverlayStyle\(\)/)
+  assert.match(read('../src-tauri/src/settings.rs'), /"overlayNotebookUnderlines": true/)
+})
 
 test('the controller can step into the card, whatever the dictionary', () => {
   const overlay = readFileSync(new URL('../ui/overlay.js', import.meta.url), 'utf8')
