@@ -85,6 +85,18 @@
   pointer-events: none;
 }
 
+/* A Notebook entry's underline (ui/overlay-text.css `.notebook-mark`) over a preview's word. The
+   overlay's boxes hug their characters; a preview's word is a line box, with room under its text,
+   so the line is drawn that much higher. */
+.overlay-look-notebook {
+  inset: 0 0 0.125rem;
+  z-index: 3;
+}
+.hook-preview-notebook {
+  position: relative;
+  display: inline-block;
+}
+
 /* The dictionary pop-up over the hovered word, at its opacity: the game shows through it. */
 .overlay-look-popup {
   position: absolute;

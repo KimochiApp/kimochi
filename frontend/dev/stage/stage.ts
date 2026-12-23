@@ -502,6 +502,7 @@ const controller = createController({
   host: controllerHost,
   appearance: () => theme,
   highlightColor: () => highlightColor,
+  notebookUnderlines: () => params.get('underlines') !== '0',
   words,
   native,
   status: () => {

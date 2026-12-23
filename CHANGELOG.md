@@ -8,7 +8,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
-- New **Underline Notebook entries** setting in Settings → Overlay → Overlay appearance. Turn it off to hide the underlines on the overlay; pointing at a Notebook name or term still opens its card. Thanks to Hilichiu for the idea and the code!
+- New **Underline Notebook entries** setting in Settings → Overlay → Overlay appearance. Turn it off to hide the underlines on the overlay and in the full-screen dictionary; pointing at a Notebook name or term still opens its card. Thanks to Hilichiu for the idea and the code!
 - Pointing at a **Notebook** name or term on the overlay no longer draws a box around it. It's now marked like any other word: with Hover card appearance set to Transparent, it's outlined only while it's being looked up, and only if **Outline the word being looked up** is on. Thanks to Hilichiu for the report and the code!
 - Windows: leaving a lookup with the controller now gives the game its focus back more reliably. Sometimes the overlay closed but the game ignored the controller until you clicked it with the mouse, and every lookup after that ended the same way
 - Linux (Wayland): the mouse can now always reach what the radial menu opens: Recent text, the Text Hooker's settings and Read along with its dictionary pop-up. In games that keep the mouse inside their window, the pointer used to stop at their edges. Clicking outside them now closes them, and that click doesn't reach the game. Thanks to foob2483 for the report!

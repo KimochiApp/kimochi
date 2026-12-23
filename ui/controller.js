@@ -243,6 +243,8 @@ export function createController(context) {
     const highlight = hexTriplet(context.highlightColor?.())
     if (highlight) host.style?.setProperty?.('--cm-hl-rgb', highlight)
     else host.style?.removeProperty?.('--cm-hl-rgb')
+    // Its Notebook entries, underlined or not (Settings → Overlay → Underline Notebook entries).
+    host.toggleAttribute?.('data-no-notebook-underline', context.notebookUnderlines?.() === false)
     // And its base: the ring's colour behind the icons, how opaque, and the tone drawn on it.
     // (`ringBase`: ui/settings.ts `radialBaseVars`, worked out by the host page.)
     const base = context.ringBase?.()

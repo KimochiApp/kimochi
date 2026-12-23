@@ -291,6 +291,22 @@ test('the underline setting is on by default, and the overlay follows it as it c
   assert.match(read('../src-tauri/src/settings.rs'), /"overlayNotebookUnderlines": true/)
 })
 
+test('the full-screen dictionary follows the underline setting', () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  assert.match(
+    read('../ui/overlay.js'),
+    /notebookUnderlines: \(\) => native\.getSetting\('overlayNotebookUnderlines'\) !== false/
+  )
+  assert.match(
+    read('../ui/controller.js'),
+    /toggleAttribute\?\.\('data-no-notebook-underline', context\.notebookUnderlines\?\.\(\) === false\)/
+  )
+  assert.match(
+    read('../ui/game-dictionary.css'),
+    /\[data-no-notebook-underline\] \.gd-notebook \{\s*text-decoration: none;/
+  )
+})
+
 test('the controller can step into the card, whatever the dictionary', () => {
   const overlay = readFileSync(new URL('../ui/overlay.js', import.meta.url), 'utf8')
   const source = /\n {2}popupFocusable: (\(\) => \{[\s\S]*?\n {2}\}),\n/.exec(overlay)?.[1]

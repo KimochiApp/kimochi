@@ -128,7 +128,7 @@ export function OverlayTab(): ReactNode {
         <SettingsRow
           label="Underline Notebook entries"
           controlId="ocr-notebook-underlines"
-          description="Underlines names and terms from your Notebook in the game’s text and on the Text Hooker’s card. Off, they still open their Notebook card."
+          description="Underlines names and terms from your Notebook in the game’s text, on the Text Hooker’s card and in the full-screen dictionary. Off, they still open their Notebook card."
         >
           <Switch
             id="ocr-notebook-underlines"

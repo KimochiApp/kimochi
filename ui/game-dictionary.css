@@ -248,6 +248,10 @@
   text-decoration: underline 2px rgb(var(--cm-hl-rgb, 62, 99, 221));
   text-underline-offset: 0.2em;
 }
+/* Settings → Overlay → Underline Notebook entries, off (controller.js `applyAppearance`). */
+[data-no-notebook-underline] .gd-notebook {
+  text-decoration: none;
+}
 /* The lit word: Halo's outline (read-along's own, on the game's text), drawn without moving a
    character. */
 .gd-word.gd-lit {

@@ -177,17 +177,13 @@ test('word pieces: at spaces, or by the segmenter where a script has none', () =
   assert.ok(thai.length >= 2)
 })
 
-test('sample sentences: Japanese keeps its preview, each sample previews its own words', () => {
-  const ja = sampleFor('ja')
-  assert.deepEqual(ja.preview, ['今日は', 'いい', '天気', 'ですね'])
-  assert.equal(ja.lit, 2)
+test('sample sentences: each uses its own words, and its preview starts with a name and lights another word', () => {
   assert.equal(sampleFor('ka'), null)
   assert.ok(SAMPLE_LANGUAGES.length >= 19)
   for (const code of SAMPLE_LANGUAGES) {
     const sample = sampleFor(code)
-    assert.ok(sample.lit >= 0 && sample.lit < sample.preview.length, code)
-    if (code === 'ja') continue
-    for (const word of sample.preview) assert.ok(sample.sentence.includes(word), `${code}: ${word}`)
+    // The first word is the previews' Notebook entry; another is the one looked up.
+    assert.ok(sample.lit > 0 && sample.lit < sample.preview.length, code)
     for (const word of sample.highlights) assert.ok(sample.sentence.includes(word), `${code}: ${word}`)
   }
 })

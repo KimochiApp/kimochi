@@ -25,7 +25,8 @@ import {
 } from '@ui/settings'
 import { useSetting } from '../../bridge/useSetting'
 import { usePrefs } from '../../kit/appearance-state'
-import { PREVIEW_SURFACE, previewWord, usePreviewLine, type PreviewLine } from './overlayPreview'
+import { NOTEBOOK_WORD, PREVIEW_SURFACE, previewWord, usePreviewLine, type PreviewLine } from './overlayPreview'
+import { NotebookUnderline } from './NotebookUnderline'
 import { CardLookSelect, TransparentMark } from './CardLook'
 import { GridField } from '../../components/GridField'
 import { ColourSwatches } from './ColourSwatches'
@@ -46,6 +47,7 @@ function Preview({
   lit = line.lit,
   popupOpacity,
   outline = false,
+  underlines = false,
   onPoint
 }: {
   theme: ResolvedCardAppearance
@@ -61,6 +63,8 @@ function Preview({
    * (`overlayMatchOutline`, Read along's outline, ui/controller.css `.cm-word-match`).
    */
   outline?: boolean
+  /** The line's name is underlined as a Notebook entry (`overlayNotebookUnderlines`). */
+  underlines?: boolean
   /** The pointer came onto a word (its index), or left the line (null). */
   onPoint?: (index: number | null) => void
 }): ReactNode {
@@ -96,6 +100,7 @@ function Preview({
                 <span className="ocr-word-current">{previewWord(word, line.shape)}</span>
               </span>
             </span>
+            {underlines && index === NOTEBOOK_WORD && <NotebookUnderline lit={index === lit} />}
             {index === lit && outline && theme === 'transparent' && <span className="overlay-look-outline" />}
             {index === lit && (
               <span className="overlay-look-popup" style={{ opacity: popupOpacity / 100 }}>
@@ -112,7 +117,7 @@ function Preview({
       </span>
       {theme === 'transparent' && (
         <TransparentMark>
-          {/* With the highlight Off as well, nothing at all is drawn over the game. */}
+          {/* With the highlight Off as well, only a Notebook entry's underline is drawn over the game. */}
           {strength > 0 ? 'No hover card: only the highlight shows' : 'No hover card or highlight'}
         </TransparentMark>
       )}
@@ -136,6 +141,7 @@ export function OverlayLook(): ReactNode {
   const strength = highlightStrength(opacity)
   const [storedPopupOpacity] = useSetting<number>('dictionaryPopupOpacity', 100)
   const [matchOutline] = useSetting<boolean>('overlayMatchOutline', true)
+  const [notebookUnderlines] = useSetting<boolean>('overlayNotebookUnderlines', true)
   const popupOpacity = popupOpacityOf(storedPopupOpacity)
 
   useEffect(() => {
@@ -179,6 +185,7 @@ export function OverlayLook(): ReactNode {
           lit={lit}
           popupOpacity={popupOpacity}
           outline={matchOutline !== false}
+          underlines={notebookUnderlines !== false}
           onPoint={setPointed}
         />
       </div>

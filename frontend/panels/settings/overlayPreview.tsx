@@ -15,8 +15,9 @@ export const PREVIEW_SURFACE = { top: '#1b2033', bottom: '#151a2a', ink: 'light'
 
 /**
  * The line the previews read, a word each with one hovered, in the language being read: its sample
- * (ui/language-samples.ts; Japanese's is 今日は いい 天気 ですね, 天気 hovered), or, for a language
- * with none, glyph blocks shaped like its words.
+ * (ui/language-samples.ts; Japanese's is マリア は 神社 にいます, 神社 hovered), or, for a language
+ * with none, glyph blocks shaped like its words. Its first word is a name, underlined as a Notebook
+ * entry (NotebookUnderline.tsx).
  */
 export interface PreviewLine {
   /** Each word's text, or its length in blocks. */
@@ -42,6 +43,9 @@ export function usePreviewLine(): PreviewLine {
 /** A preview word: its text, or blocks in its shape. */
 export const previewWord = (word: string | number, shape: PreviewLine['shape']): ReactNode =>
   typeof word === 'string' ? word : <GlyphBlocks length={word} shape={shape} />
+
+/** The word of a preview line that is in the Notebook: the name it starts with. */
+export const NOTEBOOK_WORD = 0
 
 /** The overlay's lookup key (`overlayLookupKey`) as this platform names it, as Shortcuts & Controls does. */
 export function lookupKeyName(key: string | undefined, mac: boolean): string {

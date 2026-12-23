@@ -16,12 +16,13 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import { AArrowDown, AArrowUp, Ellipsis } from 'lucide-react'
 import { Kbd } from '@kit'
-import { DEFAULT_OVERLAY_STYLE, overlayStyleOf, type OverlayStyleSettings } from '@ui/settings'
+import { DEFAULT_OVERLAY_STYLE, hexToRgbTriplet, overlayStyleOf, type OverlayStyleSettings } from '@ui/settings'
 import { useSetting } from '../../bridge/useSetting'
 import { useLanguage } from '../../bridge/useLanguage'
 import { useCapabilities } from '../../bridge/capabilities'
 import { usePrefs } from '../../kit/appearance-state'
-import { lookupKeyName, PREVIEW_SURFACE, previewWord, usePreviewLine } from './overlayPreview'
+import { lookupKeyName, NOTEBOOK_WORD, PREVIEW_SURFACE, previewWord, usePreviewLine } from './overlayPreview'
+import { NotebookUnderline } from './NotebookUnderline'
 import { TransparentMark } from './CardLook'
 import { useLookupKey } from '../../bridge/useLookupKey'
 import { isLookupButton, lookupButtonFromEvent, lookupButtonsBit, lookupModifier, type LookupKey } from '@ui/lookup-key'
@@ -123,6 +124,7 @@ export function HookCardPreview({
 }): ReactNode {
   const [stored] = useSetting<OverlayStyleSettings>('overlayStyle', DEFAULT_OVERLAY_STYLE)
   const [clickThrough] = useSetting<boolean>('overlayClickThrough', true)
+  const [notebookUnderlines] = useSetting<boolean>('overlayNotebookUnderlines', true)
   const { os } = useCapabilities()
   const { resolved } = usePrefs()
   const [language] = useLanguage()
@@ -171,12 +173,21 @@ export function HookCardPreview({
   const transparent = theme === 'transparent'
   const fontPx = Math.round(textSize * PREVIEW_GAME_HEIGHT)
   const gap = language.spaces ? ' ' : ''
-  const text = line.words.map((word, index) => (
-    <span key={index}>
-      {index > 0 && gap}
-      {previewWord(word, line.shape)}
-    </span>
-  ))
+  // The card's copy has its Notebook entry underlined, as the overlay's card does; the game's has not.
+  const text = (underlined: boolean): ReactNode =>
+    line.words.map((word, index) => (
+      <span key={index}>
+        {index > 0 && gap}
+        {underlined && index === NOTEBOOK_WORD ? (
+          <span className="hook-preview-notebook">
+            {previewWord(word, line.shape)}
+            <NotebookUnderline />
+          </span>
+        ) : (
+          previewWord(word, line.shape)
+        )}
+      </span>
+    ))
 
   const startDrag =
     (kind: 'move' | 'resize') =>
@@ -259,7 +270,7 @@ export function HookCardPreview({
         data-aligned={autoAlign && !dragging ? '' : undefined}
         data-interactive={actions ? '' : undefined}
         data-armed={armed ? '' : undefined}
-        style={{ '--hook-preview-font': `${fontPx}px` } as CSSProperties}
+        style={{ '--hook-preview-font': `${fontPx}px`, '--ocr-hl-rgb': hexToRgbTriplet(look.color) } as CSSProperties}
         onPointerMove={actions ? track : undefined}
         onPointerDown={actions ? track : undefined}
         // A lookup button pressed here would start autoscroll (middle) or navigate (back, forward).
@@ -271,7 +282,7 @@ export function HookCardPreview({
         {/* The game's dialogue box and its own line, which an aligned card covers. */}
         <span className="hook-preview-dialogue" aria-hidden>
           <span className="hook-preview-game-text" lang={line.lang}>
-            {text}
+            {text(false)}
           </span>
         </span>
         <span
@@ -361,7 +372,7 @@ export function HookCardPreview({
             </span>
           )}
           <span className="hook-card-text" lang={line.lang} aria-hidden>
-            {text}
+            {text(notebookUnderlines !== false)}
           </span>
         </span>
         {transparent && <TransparentMark>The card is hidden; its text can still be looked up</TransparentMark>}
