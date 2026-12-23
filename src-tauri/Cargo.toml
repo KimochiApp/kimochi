@@ -90,6 +90,9 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSPanel", "NSApplication", "NSResponder"] }
 objc2-foundation = "0.3"
 block2 = "0.6"
+# The Switch Pro Controller's HID reports (gamepad_switch.rs). Already in the lock file via gilrs.
+objc2-core-foundation = "0.3"
+objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "libc", "hid"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 # Manga OCR on ONNX Runtime with DirectML (manga_ocr.rs); keep on the common line's rev.
 mangaocr = { git = "https://github.com/hamstu/kimochi-mangaocr", rev = "6a5dec4fd59977ca70a76255ca1ff4633aa790bd", features = ["directml"] }

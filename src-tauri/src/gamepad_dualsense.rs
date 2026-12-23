@@ -7,7 +7,8 @@
 //! .Input also delivers nothing while another app (the game) is in front. Reading the reports here
 //! works in both of the pad's modes, over USB and Bluetooth, whichever window has focus, and beside
 //! Steam: Windows lets several readers share a HID controller.
-use super::{pick_active, RawEventLog, Tick, RAW_AXIS_SHOWN, RAW_BUTTON_EVENTS, STANDARD};
+use super::slots::{active_slot, sources, Source};
+use super::{RawEventLog, Tick, RAW_AXIS_SHOWN, RAW_BUTTON_EVENTS, STANDARD};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -301,35 +302,6 @@ impl Pad {
     }
 }
 
-/// Keep the positions Settings uses for the primary controller. Replace each Windows.Gaming.Input
-/// copy in place, at most once per HID pad. A pad only visible through HID goes at the end.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Source {
-    Gilrs(usize),
-    Hid(usize),
-}
-
-fn sources(gilrs: impl Iterator<Item = (Option<u16>, Option<u16>)>, products: &[u16]) -> Vec<Source> {
-    let mut used = vec![false; products.len()];
-    let mut slots = Vec::new();
-    for (index, ids) in gilrs.enumerate() {
-        let hid = products.iter().enumerate().position(|(i, &product)| !used[i] && ids == (Some(SONY), Some(product)));
-        slots.push(if let Some(i) = hid {
-            used[i] = true;
-            Source::Hid(i)
-        } else {
-            Source::Gilrs(index)
-        });
-    }
-    slots.extend((0..used.len()).filter(|&i| !used[i]).map(Source::Hid));
-    slots
-}
-
-fn active_slot(slots: &[Source], preferred: Option<usize>, last: Option<Source>) -> Option<usize> {
-    let index = last.and_then(|source| slots.iter().position(|s| *s == source));
-    pick_active(preferred, slots.len(), index)
-}
-
 #[derive(Default)]
 pub struct Reader {
     pads: Vec<Pad>,
@@ -374,7 +346,7 @@ impl Reader {
     ) -> Tick {
         let pads: Vec<_> = gilrs.into_iter().flat_map(|g| g.gamepads()).collect();
         let products: Vec<_> = self.pads.iter().map(|p| p.model.0).collect();
-        let slots = sources(pads.iter().map(|(_, p)| (p.vendor_id(), p.product_id())), &products);
+        let slots = sources(pads.iter().map(|(_, p)| (p.vendor_id(), p.product_id())), SONY, &products);
         let mut pending: Vec<(usize, Value, bool)> = Vec::new();
         let states: Vec<State> = self.pads.iter().map(Pad::state).collect();
         for (index, &source) in slots.iter().enumerate() {
@@ -526,7 +498,7 @@ mod tests {
         let ds5 = (Some(SONY), Some(0x0ce6));
         // The same primary before and after WGI notices the new HID controller.
         for wgi in [vec![ds4], vec![ds4, ds5]] {
-            let slots = sources(wgi.into_iter(), &[0x0ce6]);
+            let slots = sources(wgi.into_iter(), SONY, &[0x0ce6]);
             assert_eq!(slots, [Gilrs(0), Hid(0)]);
             assert_eq!(active_slot(&slots, Some(0), Some(Hid(0))), Some(0));
             assert_eq!(active_slot(&slots, Some(1), Some(Gilrs(0))), Some(1));
@@ -534,10 +506,10 @@ mod tests {
             assert_eq!(active_slot(&slots, None, Some(Gilrs(0))), Some(0));
         }
         // Replacing a DualSense listed first must not renumber the DS4 either.
-        let slots = sources([ds5, ds4].into_iter(), &[0x0ce6]);
+        let slots = sources([ds5, ds4].into_iter(), SONY, &[0x0ce6]);
         assert_eq!(slots, [Hid(0), Gilrs(1)]);
         assert_eq!(active_slot(&slots, Some(1), Some(Hid(0))), Some(1));
-        assert_eq!(sources([ds4].into_iter(), &[]), [Gilrs(0)]);
+        assert_eq!(sources([ds4].into_iter(), SONY, &[]), [Gilrs(0)]);
     }
 
     #[test]
@@ -547,8 +519,8 @@ mod tests {
         let edge = (Some(SONY), Some(0x0df2));
         let other = (Some(0x045e), Some(0x0ce6));
         let wgi = [other, ds5, edge, ds5, (None, None)];
-        assert_eq!(sources(wgi.into_iter(), &[0x0df2, 0x0ce6]), [Gilrs(0), Hid(1), Hid(0), Gilrs(3), Gilrs(4)]);
-        assert_eq!(sources([ds5].into_iter(), &[0x0ce6, 0x0ce6]), [Hid(0), Hid(1)]);
+        assert_eq!(sources(wgi.into_iter(), SONY, &[0x0df2, 0x0ce6]), [Gilrs(0), Hid(1), Hid(0), Gilrs(3), Gilrs(4)]);
+        assert_eq!(sources([ds5].into_iter(), SONY, &[0x0ce6, 0x0ce6]), [Hid(0), Hid(1)]);
     }
 
     #[test]
