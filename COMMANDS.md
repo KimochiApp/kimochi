@@ -2786,13 +2786,13 @@ has no released section yet, the Unreleased section is shown under the running v
 dialog is never empty. Settings → About → Updates has **What's new** (the tour) and **Changelog**,
 and the tour's footer opens the changelog too; while an update is
 offered (`version` set; `available`, `downloading`, `ready` or `failed`) the offered release's
-`notes` from the manifest come first, as "Coming in Kimochi x.y.z". The main window also opens it
-once on the first launch of a new minor or major version (or a patch release with its own tour):
-the `lastSeenVersion` setting holds the version last announced; when it is unset (a fresh install,
-or the first build that has the setting), or when updating between patches in the same `major.minor`
-line that have no tour of their own (`1.5.0` → `1.5.1`), it is updated silently. When updating
-across minor lines directly to a patch (`1.4.0` → `1.5.1`), the dialog opens on that minor line's
-tour (`1.5.0`) and updates `lastSeenVersion`.
+`notes` from the manifest come first, as "Coming in Kimochi x.y.z". The main window also opens it once on the first launch of a new version: the `lastSeenVersion`
+setting holds the version last announced; when it is unset (a fresh install, or the first build
+that has the setting), it is updated silently. When updating to a patch in the same `major.minor`
+line that has no tour of its own (`1.5.0` → `1.5.1`), it opens the **Changelog** modal and updates
+`lastSeenVersion`. When updating across minor or major lines — even directly to a patch
+(`1.4.0` → `1.5.1`) — or to a patch with its own tour, it opens on that release line's **What's
+new** tour (`1.5.0`) and updates `lastSeenVersion`.
 
 ## App location (macOS)
 

@@ -2,13 +2,14 @@
  * What's new, in two views of one dialog:
  *
  * - **The tour** (WhatsNewTour.tsx): this release's slides, pictures and videos from the docs
- *   site (ui/whats-new.ts). What opens on the first launch of a new version
- *   (`useWhatsNewOnLaunch` in whatsNewOnLaunch.ts) and from Settings → About → Updates.
+ *   site (ui/whats-new.ts). Opens on the first launch of a new minor/major version (or a patch
+ *   with its own tour) via `useWhatsNewOnLaunch` in whatsNewOnLaunch.ts, and from Settings → About → Updates.
  * - **The changelog**: the release history built into this binary (`changelog`, CHANGELOG.md),
  *   newest first. The running version is marked; while no release has been cut yet the Unreleased
  *   section stands in for it (`whatsNewEntries` in ui/changelog.ts). While an update is offered, its
- *   notes from the manifest come first, as "Coming in Kimochi x.y.z". Opened from Settings and in the tour's place when this version has no tour. The tour's
- *   footer links to the release's full changelog on GitHub instead.
+ *   notes from the manifest come first, as "Coming in Kimochi x.y.z". Opened on launch for a patch
+ *   update within the same minor line, from Settings, and in the tour's place when this version has
+ *   no tour. The tour's footer links to the release's full changelog on GitHub instead.
  */
 import { useEffect, useMemo, useState, type JSX, type MouseEvent } from 'react'
 import { marked } from 'marked'

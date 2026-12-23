@@ -191,8 +191,8 @@ export default function MainPanel(): JSX.Element {
   // Outside Applications (macOS) the move is offered first, and What's new waits for a launch
   // from there; until the location is known, it waits too.
   const appLocation = useAppLocation()
-  // What's new opens on its own once, on the first launch of a new version.
-  const [whatsNew, setWhatsNew] = useWhatsNewOnLaunch(!appLocation || appLocation.needsMove)
+  // What's new (or the Changelog on a same-minor patch) opens once on the first launch of a new version.
+  const [whatsNew, closeWhatsNew] = useWhatsNewOnLaunch(!appLocation || appLocation.needsMove)
   // Keep Help mounted after its first opening so a half-written report survives closing.
   const [help, setHelp] = useState<boolean>()
 
@@ -421,7 +421,7 @@ export default function MainPanel(): JSX.Element {
             </div>
           </div>
         </div>
-        {whatsNew && <LazyWhatsNewDialog open={whatsNew} onOpenChange={setWhatsNew} />}
+        {whatsNew && <LazyWhatsNewDialog open view={whatsNew} onOpenChange={(open) => !open && closeWhatsNew()} />}
         {appLocation?.needsMove && !appLocation.dismissed && <LazyMoveToApplicationsDialog location={appLocation} />}
         {!inDemo() && flatpakOverlayBlocked(capabilities) && <LazyFlatpakLimitsDialog />}
         {!inDemo() && help !== undefined && <LazyHelpDialog open={help} onOpenChange={setHelp} />}
