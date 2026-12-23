@@ -36,6 +36,7 @@ export function OverlayTab(): ReactNode {
   const locked = clickThroughLocked(overlayStyle, 'words')
   const cardLocked = clickThroughLocked(overlayStyle, 'card')
   const [matchOutline, setMatchOutline] = useSetting<boolean>('overlayMatchOutline', true)
+  const [notebookUnderlines, setNotebookUnderlines] = useSetting<boolean>('overlayNotebookUnderlines', true)
   const [textOverlayGrouping, setTextOverlayGrouping] = useSetting<TextOverlayGroupingSettings>('textOverlayGrouping', {
     enabled: false,
     proximityThreshold: 50,
@@ -124,6 +125,17 @@ export function OverlayTab(): ReactNode {
         description="How scanned text is marked on your source, the card it turns into when you hover it, and the dictionary pop-up."
       >
         <OverlayLook />
+        <SettingsRow
+          label="Underline Notebook entries"
+          controlId="ocr-notebook-underlines"
+          description="Underlines matched Notebook names and terms on the overlay."
+        >
+          <Switch
+            id="ocr-notebook-underlines"
+            checked={notebookUnderlines !== false}
+            onCheckedChange={(checked) => void setNotebookUnderlines(checked)}
+          />
+        </SettingsRow>
         {(locked || cardLocked) && (
           <SettingsRow
             label="Outline the word being looked up"

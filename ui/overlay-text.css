@@ -488,6 +488,9 @@
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
   transition: height 0.12s ease;
 }
+#notebook-marks[data-no-underline] .notebook-mark::after {
+  display: none;
+}
 .notebook-mark[data-vertical]::after {
   inset: 1px -3px 1px auto;
   width: 2px;

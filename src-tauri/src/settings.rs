@@ -88,6 +88,8 @@ pub fn defaults() -> Value {
         // On text drawn Transparent, a faint outline over what the open pop-up's lookup matched
         // (ui/overlay.js `syncMatchOutline`).
         "overlayMatchOutline": true,
+        // Underline matched Notebook entries on the overlay (ui/overlay-text.css).
+        "overlayNotebookUnderlines": true,
         // The key held to look up through the overlay while click-through is on: "shift", "ctrl",
         // "alt" or "meta" (macOS only). Only modifiers: the pointer poll reads them globally.
         "overlayLookupKey": "shift",

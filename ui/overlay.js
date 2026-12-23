@@ -6746,6 +6746,7 @@ function applyOverlayStyle() {
     theme: resolveOverlayCardAppearance(style, setting('appearance'), systemDark.matches)
   })
   notebook.setColor(style.color)
+  notebookMarks?.toggleAttribute('data-no-underline', native.getSetting('overlayNotebookUnderlines') === false)
 }
 applyOverlayStyle()
 systemDark.addEventListener('change', applyOverlayStyle)
@@ -6796,7 +6797,7 @@ await native.watchSettings((key) => {
     syncHints()
     syncTentenBareHover()
   }
-  if (key === 'overlayStyle' || key === 'appearance') {
+  if (key === 'overlayStyle' || key === 'appearance' || key === 'overlayNotebookUnderlines') {
     applyOverlayStyle()
     // The hint bar shows only while something is drawn (the card follows in `draw`, below).
     syncHints()
