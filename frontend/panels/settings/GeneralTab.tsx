@@ -9,7 +9,6 @@ import { useReaderSettings } from './readerSettings'
 import { NumberField } from './fields'
 import { panel } from '../../bridge/tauri'
 import { useSetting } from '../../bridge/useSetting'
-import { useCapabilities } from '../../bridge/capabilities'
 import { INTERFACE_SCALES, type Appearance, type InterfaceScale } from '@ui/settings'
 import { playAudio, recordingAudio, setSoundVolume, volumeOf } from '@ui/sounds'
 
@@ -39,17 +38,11 @@ export function GeneralTab(): ReactNode {
   const [autoMini, setAutoMini] = useSetting<boolean>('autoMiniMode', false)
   const [hintsDismissed, setHintsDismissed] = useSetting<boolean>('overlayHintsDismissed', false)
   const { props: controller } = useController()
-  const { capture } = useCapabilities()
-  // Screen recording is a step only where it is granted in the system's settings.
-  const grantsCapture = capture.authorization === 'granted' || capture.authorization === 'denied'
 
   return (
-    <SettingsPage title="General" description="How Kimochi looks.">
+    <SettingsPage title="General">
       <SettingsSection title="Appearance">
-        <SettingsRow
-          label="Theme"
-          description={appearance === 'system' ? 'Follows your system setting.' : `Always ${appearance}.`}
-        >
+        <SettingsRow label="Theme">
           <Segmented
             aria-label="Theme"
             value={appearance}
@@ -57,7 +50,7 @@ export function GeneralTab(): ReactNode {
             options={APPEARANCES}
           />
         </SettingsRow>
-        <SettingsRow label="Interface size" description="Scales text, spacing and controls in every window.">
+        <SettingsRow label="Interface size" description="Applies to every window.">
           <Segmented
             aria-label="Interface size"
             value={scale}
@@ -68,11 +61,7 @@ export function GeneralTab(): ReactNode {
         <LogTextSizeRow />
       </SettingsSection>
       <SettingsSection title="Full-screen games">
-        <SettingsRow
-          label="Pin over full-screen games"
-          controlId="general-pin-fullscreen"
-          description="Keep Kimochi on top when the captured app goes full screen."
-        >
+        <SettingsRow label="Pin over full-screen games" controlId="general-pin-fullscreen">
           <Switch
             id="general-pin-fullscreen"
             checked={pinOverFullscreen}
@@ -95,11 +84,7 @@ export function GeneralTab(): ReactNode {
         <SettingsRow
           label="Sound effects"
           controlId="general-sound-effects"
-          description={
-            recording
-              ? 'Off while Sentence Audio records (Settings → Anki), so they stay out of its clips.'
-              : 'Turns every sound on or off.'
-          }
+          description={recording ? 'Off while Sentence Audio (Settings → Anki) records.' : undefined}
         >
           <Switch
             id="general-sound-effects"
@@ -113,7 +98,7 @@ export function GeneralTab(): ReactNode {
             <SettingsRow
               label="Scan sounds"
               controlId="general-sound-scans"
-              description="When a scan starts, adds lines to the Log or fails."
+              description="When a scan starts, adds lines or fails."
             >
               <Switch
                 id="general-sound-scans"
@@ -124,7 +109,7 @@ export function GeneralTab(): ReactNode {
             <SettingsRow
               label="Click sounds"
               controlId="general-sound-clicks"
-              description="When you click buttons, switches and menus."
+              description="For buttons, switches and menus."
             >
               <Switch
                 id="general-sound-clicks"
@@ -157,7 +142,7 @@ export function GeneralTab(): ReactNode {
         <SettingsRow
           label="Debug overlay"
           controlId="general-debug"
-          description="Marks the scanned text boxes over the source and opens the Diagnostics window."
+          description="Marks scanned text boxes and opens the Diagnostics window."
         >
           <Switch
             id="general-debug"
@@ -168,22 +153,12 @@ export function GeneralTab(): ReactNode {
       </SettingsSection>
       <SteamLibrarySection />
       <SettingsSection title="Help">
-        <SettingsRow
-          label="Welcome guide"
-          description={
-            grantsCapture
-              ? 'The first-run walkthrough: capture permission, OCR, dictionaries and reading basics.'
-              : 'The first-run walkthrough: OCR, dictionaries and reading basics.'
-          }
-        >
+        <SettingsRow label="Welcome guide" description="The first-run walkthrough.">
           <Button size="sm" onClick={() => void panel('welcome', 'show').catch(() => undefined)}>
             Open
           </Button>
         </SettingsRow>
-        <SettingsRow
-          label="Overlay hints"
-          description="The bar under the overlay's text that says how to look words up."
-        >
+        <SettingsRow label="Overlay hints" description="Lookup tips under the overlay's text.">
           <Button size="sm" disabled={!hintsDismissed} onClick={() => void setHintsDismissed(false)}>
             {hintsDismissed ? 'Show again' : 'Showing'}
           </Button>

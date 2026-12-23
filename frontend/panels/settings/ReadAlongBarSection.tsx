@@ -16,7 +16,7 @@ const HINTS: readonly SegmentOption<ReadAlongBarHints>[] = [
 ]
 
 const HINTS_DETAIL: Record<ReadAlongBarHints, string> = {
-  all: 'Every button Read along uses.',
+  all: 'Every button.',
   basic: 'Moving, looking up and going back.',
   none: 'No buttons, only what you’re doing.'
 }
@@ -28,20 +28,13 @@ export function ReadAlongBarSection(): ReactNode {
   const save = (change: Partial<ReadAlongBarSettings>): void => void setStored({ ...bar, ...change })
 
   return (
-    <SettingsSection
-      title="Read along bar"
-      description="The bar beside the text while you read along. It sits outside a game’s window when there’s room, and never covers the line you’re reading."
-    >
+    <SettingsSection title="Read along bar" description="Shows beside the text while you read along.">
       <SettingsRow label="Show the bar" controlId="read-along-bar-shown">
         <Switch id="read-along-bar-shown" checked={bar.shown} onCheckedChange={(checked) => save({ shown: checked })} />
       </SettingsRow>
       {bar.shown && (
         <>
-          <SettingsRow
-            label="Position"
-            controlId="read-along-bar-counter"
-            description="Which word you’re on, as in 9 / 13."
-          >
+          <SettingsRow label="Position" controlId="read-along-bar-counter" description="Such as 9 / 13.">
             <Switch
               id="read-along-bar-counter"
               checked={bar.counter}

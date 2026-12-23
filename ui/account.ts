@@ -275,9 +275,7 @@ export function planNotice(user: AccountUser | null | undefined, cloud: boolean)
       ? {
           tone: 'warn',
           title: 'Payment failed',
-          text: `Your last payment didn’t go through. Kimochi Cloud stays on ${
-            shortDate(b.graceEnd) ? `until ${shortDate(b.graceEnd)}` : 'for now'
-          }; update your card under Manage account to keep it.`
+          text: `Kimochi Cloud stays on ${shortDate(b.graceEnd) ? `until ${shortDate(b.graceEnd)}` : 'for now'}. Update your card under Manage account to keep it.`
         }
       : null
   }
@@ -287,26 +285,26 @@ export function planNotice(user: AccountUser | null | undefined, cloud: boolean)
       return {
         tone: 'neutral',
         title: 'Kimochi Cloud has ended',
-        text: 'Your subscription has ended, so cloud OCR, read aloud, translation, explanations and Sync are off. Your synced data is kept. Subscribe again on the website to turn them back on.'
+        text: 'Your synced data is kept. Subscribe again on the website.'
       }
     case 'unpaid':
     case 'past_due':
       return {
         tone: 'warn',
         title: 'Kimochi Cloud is paused',
-        text: 'Payments for your subscription failed, so Kimochi Cloud is off. Update your card under Manage account to turn it back on.'
+        text: 'Your payment failed. Update your card under Manage account.'
       }
     case 'paused':
       return {
         tone: 'warn',
         title: 'Kimochi Cloud is paused',
-        text: 'Your subscription is paused, so Kimochi Cloud is off. Add a payment method under Manage account to resume it.'
+        text: 'Add a payment method under Manage account to resume it.'
       }
     case 'incomplete':
       return {
         tone: 'warn',
         title: 'Payment not finished',
-        text: 'Your subscription’s first payment hasn’t gone through yet. Finish it under Manage account.'
+        text: 'Finish your first payment under Manage account.'
       }
     default:
       return null

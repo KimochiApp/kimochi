@@ -49,10 +49,7 @@ export function LogTab(): ReactNode {
   useSettingsTarget()
 
   return (
-    <SettingsPage
-      title="Log & Sessions"
-      description="How the transcript reads, which lines it keeps, and your sessions."
-    >
+    <SettingsPage title="Log & Sessions">
       <WithReaderSettings>
         {(settings) => (
           <div className="texthooker">
@@ -79,10 +76,7 @@ export function LogTab(): ReactNode {
                 </SettingsRow>
               )}
               {readAloud && (
-                <SettingsRow
-                  label="Voice model"
-                  description="Eleven v4 is newer and more expressive; v4 Turbo answers faster."
-                >
+                <SettingsRow label="Voice model" description="v4 is more expressive; v4 Turbo is faster.">
                   <Select
                     aria-label="Voice model"
                     value={audioSettings.model ?? 'eleven_v3'}
@@ -98,7 +92,7 @@ export function LogTab(): ReactNode {
               <SettingsRow
                 label="Skip repeats"
                 controlId="log-dedupe"
-                description="Drop a line that matches any of the last N lines."
+                description="Drops lines that match any of the last N."
               >
                 <NumberField
                   id="log-dedupe"
@@ -113,7 +107,7 @@ export function LogTab(): ReactNode {
               <SettingsRow
                 label="Merge streamed lines"
                 controlId="log-merge"
-                description="Replace the previous line when a new one starts with the same characters."
+                description="Replaces the last line when a new one starts the same."
               >
                 <Switch
                   id="log-merge"
@@ -126,7 +120,7 @@ export function LogTab(): ReactNode {
                   <SettingsRow
                     label="Characters to compare"
                     controlId="log-merge-len"
-                    description="How many leading characters must match."
+                    description="From the start of the line."
                   >
                     <NumberField
                       id="log-merge-len"
@@ -143,7 +137,7 @@ export function LogTab(): ReactNode {
               <SettingsRow
                 label="Keep at most"
                 controlId="log-max-lines"
-                description="Lines per session. The oldest are dropped past this."
+                description="Lines per session. Older ones are dropped."
               >
                 <NumberField
                   id="log-max-lines"
@@ -158,7 +152,7 @@ export function LogTab(): ReactNode {
               <SettingsRow
                 label="Images to retain"
                 controlId="log-images-kept"
-                description="Screenshots of the newest scans for the Log and Anki. Set to 0 to stop saving images."
+                description="The newest, for the Log and Anki. 0 saves none."
               >
                 <NumberField
                   id="log-images-kept"
@@ -173,7 +167,7 @@ export function LogTab(): ReactNode {
               <SettingsRow
                 label="Audio clips to retain"
                 controlId="log-audio-clips"
-                description="Clips of the newest lines for the Log and Anki. Set to 0 to stop saving clips."
+                description="The newest, for the Log and Anki. 0 saves none."
               >
                 <NumberField
                   id="log-audio-clips"
@@ -197,7 +191,7 @@ export function LogTab(): ReactNode {
               <SettingsRow
                 label="Show activity ticker"
                 controlId="log-activity-ticker"
-                description="Small notices when images are scanned, and other status events."
+                description="Shows scans and other events."
               >
                 <Switch
                   id="log-activity-ticker"
@@ -237,7 +231,7 @@ function SessionsSection(): ReactNode {
     <SettingsSection
       id={SESSIONS_SECTION}
       title="Sessions"
-      description="Click a name to rename it; drag a handle to reorder. Tick sessions to clear or delete them together."
+      description="Click a name to rename it, drag to reorder, or tick to clear or delete."
       actions={
         <Button variant="ghost" size="sm" onClick={() => void create()}>
           <Plus /> New session

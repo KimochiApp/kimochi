@@ -94,11 +94,7 @@ export function LocalAccountDialog({ edit, onClose }: { edit: LocalAccountEdit; 
       <DialogContent
         className="account-editor-dialog"
         title={creating ? 'Add a local account' : 'Edit account'}
-        description={
-          creating
-            ? 'Kept only on this computer, with its own sessions, notebook and preferences. Kimochi switches to it once it’s added.'
-            : undefined
-        }
+        description={creating ? 'Kept only on this computer.' : undefined}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           document.getElementById(`${id}-name`)?.focus()

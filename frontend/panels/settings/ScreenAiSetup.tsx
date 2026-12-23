@@ -41,8 +41,7 @@ export function ScreenAiSetup({ model, emphasis }: { model: ModelControls; empha
         <div className="engine-setting">
           <div className="engine-setting-text">
             <span className="k-description">
-              Or let Google Chrome fetch it: open chrome://components in Chrome, find Screen AI and choose Check for
-              update, then look again.
+              Or in Chrome, open chrome://components, choose Check for update under Screen AI, then look again.
             </span>
           </div>
           <div className="engine-setting-control">

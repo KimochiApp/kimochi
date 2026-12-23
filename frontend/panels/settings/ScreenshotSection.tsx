@@ -19,14 +19,14 @@ const DEFAULTS = SETTINGS_DEFAULTS.cardScreenshot
 
 /** The quality scale, with what each step saves (`Quality` in src-tauri/src/screenshots.rs). */
 const QUALITIES: readonly (StepOption<ScreenshotQuality> & { description: string })[] = [
-  { value: 'low', label: 'Low', description: 'Smallest files, up to 960 pixels wide.' },
-  { value: 'standard', label: 'Standard', description: 'Small files, up to 1280 pixels wide.' },
-  { value: 'high', label: 'High', description: 'Sharp, up to 1920 pixels wide.' },
-  { value: 'higher', label: 'Higher', description: 'Larger files, up to 2560 pixels wide.' },
+  { value: 'low', label: 'Low', description: 'Up to 960 pixels wide.' },
+  { value: 'standard', label: 'Standard', description: 'Up to 1280 pixels wide.' },
+  { value: 'high', label: 'High', description: 'Up to 1920 pixels wide.' },
+  { value: 'higher', label: 'Higher', description: 'Up to 2560 pixels wide.' },
   {
     value: 'highest',
     label: 'Highest',
-    description: 'Largest files, up to 2560 pixels wide, with the least compression.'
+    description: 'Up to 2560 pixels wide, least compressed.'
   }
 ]
 
@@ -69,7 +69,7 @@ export function ScreenshotSection(): ReactNode {
       <SettingsRow
         label="Enhance with screenshot"
         controlId="card-screenshot-enabled"
-        description="Adds a screenshot of your source, taken when the line was scanned, to every new card you make."
+        description="Adds the scan's screenshot to new cards."
       >
         <Switch
           id="card-screenshot-enabled"
@@ -85,8 +85,8 @@ export function ScreenshotSection(): ReactNode {
           <div className="settings-note">
             <Callout icon={<Info />}>
               <span>
-                Cards get your whole source. To send only part of it, open the source&apos;s <strong>Crop area</strong>{' '}
-                menu in the main window and choose <strong>Set Anki crop area</strong>.
+                To send only part of your source, choose <strong>Crop area</strong> →{' '}
+                <strong>Set Anki crop area</strong> in the main window.
               </span>
             </Callout>
           </div>
@@ -98,7 +98,7 @@ export function ScreenshotSection(): ReactNode {
           <SettingsRow
             label="Picture field"
             controlId="card-screenshot-field"
-            description="The field in your note that gets the screenshot."
+            description="The note field for the screenshot."
           >
             <FieldInput
               id="card-screenshot-field"
@@ -115,7 +115,7 @@ export function ScreenshotSection(): ReactNode {
           <SettingsRow
             label="Crop black bars"
             controlId="card-screenshot-crop-bars"
-            description="Cuts the black bars above, below or beside a game that doesn't fill your screen, such as a 4:3 or 3DS game. Dark scenes are left alone."
+            description="For games that don't fill the screen."
           >
             <Switch
               id="card-screenshot-crop-bars"

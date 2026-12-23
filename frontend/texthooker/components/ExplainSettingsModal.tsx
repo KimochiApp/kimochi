@@ -50,11 +50,7 @@ export function ExplainSettingsModal({ open, onOpenChange, settings }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        size="lg"
-        title="Explain settings"
-        description="The model that explains a line, and the prompt it gets."
-      >
+      <DialogContent size="lg" title="Explain settings">
         <div className="explain-settings">
           <div className="k-settings-group">
             <SettingsRow label="Provider">
@@ -75,7 +71,7 @@ export function ExplainSettingsModal({ open, onOpenChange, settings }: Props) {
                 label="Kimochi cloud"
                 description={
                   cloud
-                    ? "Runs on Kimochi's server within your Kimochi Cloud monthly explanations."
+                    ? 'Uses your Kimochi Cloud monthly explanations.'
                     : 'Needs Kimochi Cloud: see Settings → Account.'
                 }
               />
@@ -132,15 +128,15 @@ export function ExplainSettingsModal({ open, onOpenChange, settings }: Props) {
           />
           {language.code !== 'ja' && !isDefaultExplainPrompt(promptDraft) && (
             <p className="k-description">
-              Your prompt was written for Japanese, or is your own: it is sent as written. Reset to default for the
-              prompt that follows the language you&apos;re learning ({language.name}).
+              Your prompt is sent as written. Reset to default for one that follows the language you&apos;re learning ({' '}
+              {language.name}).
             </p>
           )}
           <p className="k-description">
-            <span className="k-mono">{'{{language}}'}</span> is replaced with the language you&apos;re learning (
-            {language.name}), <span className="k-mono">{'{{context}}'}</span> with the previous lines and{' '}
-            <span className="k-mono">{'{{sentence}}'}</span> with the line being explained. Cached explanations keep
-            their old text; use Regenerate in the Explain dialog after editing.
+            <span className="k-mono">{'{{language}}'}</span> is the language you&apos;re learning,{' '}
+            <span className="k-mono">{'{{context}}'}</span> the previous lines and{' '}
+            <span className="k-mono">{'{{sentence}}'}</span> the line. Regenerate saved explanations to use an edited
+            prompt.
           </p>
         </div>
       </DialogContent>

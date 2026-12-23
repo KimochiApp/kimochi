@@ -102,7 +102,7 @@ export function AccountTab(): ReactNode {
   return (
     <SettingsPage
       title="Account"
-      description="Settings, sessions and your notebook are saved per account. Local accounts stay on this computer; Kimochi Cloud accounts sync."
+      description="Each account has its own settings, sessions and notebook. Only Kimochi Cloud accounts sync."
     >
       {account.linking && <Linking code={account.linking.code} />}
       <AccountsSection account={account} />
@@ -141,7 +141,7 @@ function ServerSection({ account }: { account: AccountStatus }): ReactNode {
   return (
     <SettingsSection
       title="Developer"
-      description="Development build only: the Kimochi server new accounts sign in to."
+      description="Development builds only."
       grouped={open}
       actions={
         <Button
@@ -164,9 +164,7 @@ function ServerSection({ account }: { account: AccountStatus }): ReactNode {
           description={
             <>
               New accounts sign in at <span className="k-mono">{server?.url || 'unknown'}</span>.
-              {server?.forced
-                ? ' KIMOCHI_SERVER started this run here; choosing the other server, or switching to an account on it, takes over.'
-                : ''}
+              {server?.forced ? ' KIMOCHI_SERVER set this. Choosing the other server overrides it.' : ''}
             </>
           }
         >
@@ -189,9 +187,9 @@ function LinkOutcome(): ReactNode {
   if (!link) return null
   switch (link.status) {
     case 'denied':
-      return <Callout tone="warn">Sign-in was declined in the browser. Try again when you&apos;re ready.</Callout>
+      return <Callout tone="warn">Sign-in was declined in the browser.</Callout>
     case 'expired':
-      return <Callout tone="warn">The sign-in code expired before it was confirmed. Start again for a new one.</Callout>
+      return <Callout tone="warn">The sign-in code expired. Start again for a new one.</Callout>
     case 'error':
       return <Callout tone="danger">{link.message || 'Signing in failed. Try again.'}</Callout>
     default:
@@ -214,7 +212,7 @@ function CloudOffer(): ReactNode {
     <SettingsSection title="Kimochi Cloud">
       <SettingsRow
         label="Cloud subscription"
-        description="Kimochi Cloud needs an account. It adds cloud OCR, read aloud, translation, AI explanations and Sync. Try it free for 14 days."
+        description="Cloud OCR, read aloud, translation, AI explanations and Sync. Try it free for 14 days."
       >
         <Button variant="primary" size="sm" disabled={busy} onClick={start}>
           Sign in or create an account
@@ -230,7 +228,7 @@ function Linking({ code }: { code: string }): ReactNode {
   return (
     <SettingsSection
       title="Finish signing in in your browser"
-      description="Check that the browser shows this code, then confirm it there."
+      description="Check that the browser shows this code, then confirm."
     >
       <div className="account-code">
         <span className="k-description">Your code</span>
@@ -245,7 +243,7 @@ function Linking({ code }: { code: string }): ReactNode {
             Waiting for confirmation…
           </span>
         }
-        description="If the browser didn't open, or you closed it, open it again."
+        description="Browser didn't open?"
       >
         <Button size="sm" onClick={() => void accountLinkOpen().catch((caught: unknown) => setError(message(caught)))}>
           Open browser again
@@ -354,7 +352,7 @@ function AccountsSection({ account }: { account: AccountStatus }): ReactNode {
               onSelect={() => run(accountLinkStart)}
             >
               Cloud subscription
-              <span className="k-menu-item-description">Kimochi Cloud: Sync, cloud OCR and more.</span>
+              <span className="k-menu-item-description">Sync, cloud OCR and more.</span>
             </MenuItem>
           </MenuContent>
         </Menu>
@@ -430,7 +428,7 @@ function AccountsSection({ account }: { account: AccountStatus }): ReactNode {
         className={localActive ? 'account-row-active' : undefined}
         description={
           <AccountKind local language={localActive ? language.code : account.localLanguage}>
-            The default account Kimochi starts with.
+            The default account.
           </AccountKind>
         }
       >
@@ -488,8 +486,8 @@ function AccountsSection({ account }: { account: AccountStatus }): ReactNode {
         }
         description={
           removingLocal
-            ? "Deletes this account's sessions, notebook and preferences. A local account isn't stored anywhere else, so this can't be undone."
-            : "Signs out and deletes this account's sessions, notebook and preferences from this computer. What has synced stays in your account; anything not synced yet is lost."
+            ? "Permanently deletes its sessions, notebook and preferences. This can't be undone."
+            : 'Deletes its data from this computer. Synced data stays in your account; anything not synced yet is lost.'
         }
         confirmLabel={removingLocal ? 'Delete' : 'Remove'}
         tone="danger"
@@ -510,7 +508,7 @@ function NeedsSignIn({ summary }: { summary: AccountSummary }): ReactNode {
     <SettingsSection title="Signed out">
       <SettingsRow
         label={`Sign in to ${accountName(summary.user)} again`}
-        description="The sign-in was revoked or expired. Your data is still here; Sync and Kimochi cloud resume once you sign in again."
+        description="Your data is still here. Sign in to resume Sync and Kimochi cloud."
       >
         <Button
           variant="primary"
@@ -581,11 +579,7 @@ function SignedIn({ account }: { account: AccountStatus }): ReactNode {
             <strong>{notice.title}.</strong> {notice.text}
           </Callout>
         )}
-        {user?.status === 'suspended' && (
-          <Callout tone="warn">
-            This account is suspended, so Kimochi cloud services are unavailable. See Manage account for details.
-          </Callout>
-        )}
+        {user?.status === 'suspended' && <Callout tone="warn">This account is suspended. See Manage account.</Callout>}
         {error && <Callout tone="danger">{error}</Callout>}
       </SettingsSection>
 
@@ -594,7 +588,7 @@ function SignedIn({ account }: { account: AccountStatus }): ReactNode {
         <>
           <SettingsSection
             title="This month"
-            description={resetLine(account.usage) ?? 'Your allowances appear here once Kimochi cloud answers.'}
+            description={resetLine(account.usage) ?? 'Your monthly allowances.'}
             actions={
               <Button size="sm" variant="ghost" disabled={refreshing} onClick={refresh}>
                 <RefreshCw />
@@ -628,8 +622,8 @@ function SignedIn({ account }: { account: AccountStatus }): ReactNode {
             label={notice ? 'Not active' : 'Not on this account'}
             description={
               notice
-                ? 'Kimochi works as it does without an account until Kimochi Cloud is back on. Changes on the website show here within a few minutes, or press Refresh.'
-                : `Kimochi Cloud adds cloud OCR, read aloud, translation, AI explanations and Sync. ${trialAvailable ? 'Start a 14-day free trial' : 'Choose a plan'} on the website; Kimochi picks it up within a few minutes, or press Refresh.`
+                ? 'Cloud features are off. After a change on the website, press Refresh.'
+                : `Cloud OCR, read aloud, translation, AI explanations and Sync. ${trialAvailable ? 'Start a 14-day free trial' : 'Choose a plan'} on the website, then press Refresh.`
             }
           >
             <Button
@@ -649,10 +643,7 @@ function SignedIn({ account }: { account: AccountStatus }): ReactNode {
       )}
 
       <SettingsSection>
-        <SettingsRow
-          label="Sign out"
-          description="Kimochi switches to Local. This account's data stays on this computer, ready when you sign in again."
-        >
+        <SettingsRow label="Sign out" description="Switches to Local. This account's data stays on this computer.">
           <Button
             size="sm"
             onClick={() => {
@@ -740,7 +731,7 @@ function SyncSection(): ReactNode {
   return (
     <SettingsSection
       title="Sync"
-      description="Your sessions, notebook, presets and preferences sync with your other computers on this account. Keys and this computer's own settings don't."
+      description="Syncs sessions, notebook, presets and preferences, but not keys or this computer's own settings."
     >
       <SettingsRow label="Sync now" description={<span className="k-num">{syncStateLine(sync, now)}</span>}>
         {syncing && <Spinner label="Syncing" />}
@@ -781,15 +772,13 @@ function SyncSection(): ReactNode {
         label="Conflicts"
         badge={sync.conflicts.length > 0 ? <Badge tone="warn">{sync.conflicts.length}</Badge> : undefined}
         description={
-          sync.conflicts.length > 0
-            ? 'Changed on two computers at once. The newer change was kept; restore the other or dismiss it.'
-            : 'None.'
+          sync.conflicts.length > 0 ? 'The newer change was kept. Restore the other or dismiss it.' : 'None.'
         }
       />
       {sync.conflicts.map((conflict) => (
         <ConflictRow key={conflict.id} conflict={conflict} />
       ))}
-      <SettingsRow label="Sync log" description="A timestamped record of what Sync sent, received, merged and kept.">
+      <SettingsRow label="Sync log" description="What Sync did, and when.">
         <Button
           size="sm"
           onClick={() => void panel('sync-log', 'show').catch((caught: unknown) => setError(message(caught)))}
@@ -798,10 +787,7 @@ function SyncSection(): ReactNode {
           View sync log
         </Button>
       </SettingsRow>
-      <SettingsRow
-        label="Export your data"
-        description="Everything this account has synced, as a ZIP of plain JSON files and images. Also on the website, under Manage account."
-      >
+      <SettingsRow label="Export your data" description="A ZIP of everything synced.">
         {exporting && <Spinner label="Exporting" />}
         <Button size="sm" disabled={exporting} onClick={() => void exportData()}>
           <Download />

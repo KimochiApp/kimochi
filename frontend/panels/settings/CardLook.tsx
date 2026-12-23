@@ -91,9 +91,7 @@ export function HookCardLookRow({ shared }: { shared?: boolean }): ReactNode {
     <SettingsRow
       label="Card look"
       description={
-        look === 'transparent'
-          ? 'Nothing of the card shows over the game, even with the lookup key held. Pointing at its text still opens the dictionary pop-up.'
-          : `The card's style and colours.${shared ? ' The same for every game.' : ''}`
+        look === 'transparent' ? 'Its text can still be looked up.' : shared ? 'The same for every game.' : undefined
       }
     >
       <CardLookSelect label="Card look" className="hook-card-look-select" value={look} onChange={setLook} />

@@ -27,11 +27,7 @@ export function HoverLookupRow(): ReactNode {
       label="Look up on hover"
       controlId="overlay-hover-lookup"
       disabled={forced}
-      description={
-        forced
-          ? 'Always on here: this desktop doesn’t report Shift to the overlay, so hovering a word looks it up without a key.'
-          : 'Rest the pointer on a word to look it up, no key needed.'
-      }
+      description={forced ? 'Always on here: this desktop doesn’t report Shift to the overlay.' : 'No key needed.'}
     >
       <Switch
         id="overlay-hover-lookup"

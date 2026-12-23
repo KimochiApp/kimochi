@@ -175,7 +175,7 @@ export function extensionDownloadPrompt(status: ExtensionStatus): { title: strin
   const size = status.overallTotal > 0 ? `${formatBytes(status.overallTotal)} ` : ''
   return {
     title: `Download ${status.name}?`,
-    description: `Kimochi downloads ${status.name} ${status.version}, ${size}from its official release on github.com.`
+    description: `Version ${status.version}, ${size}from its official release on github.com.`
   }
 }
 
@@ -187,7 +187,7 @@ export const canRemoveExtension = (status: ExtensionStatus | null): boolean =>
 export function removePrompt(status: ExtensionStatus): { title: string; description: string } {
   return {
     title: `Remove ${status.name}?`,
-    description: `This frees ${formatBytes(status.overallTotal)} of program files. Your imported dictionaries and its settings are kept.`
+    description: `Frees ${formatBytes(status.overallTotal)}. Your dictionaries and its settings are kept.`
   }
 }
 

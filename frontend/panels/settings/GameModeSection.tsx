@@ -21,11 +21,7 @@ export function GameModeSection(): ReactNode {
   const view: GameDictionaryView = gameMode?.dictionaryView === 'fullscreen' ? 'fullscreen' : 'popup'
 
   return (
-    <SettingsSection
-      title="Game Mode"
-      description="How Read along shows the dictionary when you play with a controller."
-      grouped={false}
-    >
+    <SettingsSection title="Game Mode" description="Where Read along shows the dictionary." grouped={false}>
       <ToggleGroup.Root
         type="single"
         value={view}

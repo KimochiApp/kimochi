@@ -29,8 +29,8 @@ export function HachidoriPortNotice({ origin }: { origin: HachidoriOrigin }): Re
     <>
       <Callout tone="warn" className="hachidori-port-notice">
         <span>
-          Hachidori can’t start. {origin.reason ?? 'Its local port can’t be used'}. Restarting the computer often frees
-          it. If it doesn’t, move Hachidori to a new port.
+          Hachidori can’t start. {origin.reason ?? 'Its local port can’t be used'}. Restart the computer or, if that
+          doesn’t help, move Hachidori to a new port.
         </span>
         <div>
           <Button size="sm" onClick={() => setConfirming(true)} disabled={busy}>
@@ -45,7 +45,7 @@ export function HachidoriPortNotice({ origin }: { origin: HachidoriOrigin }): Re
           if (!busy) setConfirming(next)
         }}
         title="Move Hachidori to a new port?"
-        description="Hachidori keeps its dictionaries with its port, so on a new one it starts without them: run its setup again to download them. Your Hachidori settings are kept. Kimochi restarts to make the move."
+        description="Its dictionaries don’t move with it: run its setup again to download them. Its settings are kept. Kimochi restarts."
         confirmLabel="Move and restart"
         busy={busy}
         onConfirm={move}

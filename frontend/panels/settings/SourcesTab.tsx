@@ -38,26 +38,25 @@ const INPUT_SOURCES = [
     value: 'ocr',
     label: 'Window or screen',
     icon: <Camera />,
-    detail:
-      'Reads the window or screen chosen in the source menu: with OCR, from inside a game with Hook, or with Clipboard or WebSocket over it.'
+    detail: 'Reads the window or screen you choose in the source menu.'
   },
   {
     value: 'clipboard',
     label: 'Clipboard (text only)',
     icon: <Clipboard />,
-    detail: 'Picks up text copied to the clipboard, e.g. by a text hooker. No window.'
+    detail: 'Reads copied text, such as from a text hooker.'
   },
   {
     value: 'websocket',
     label: 'WebSocket (text only)',
     icon: <Radio />,
-    detail: 'Receives plain-text messages from a text source on your network. No window.'
+    detail: 'Receives text from a program on your network.'
   },
   {
     value: 'browser',
     label: 'Browser',
     icon: <Globe />,
-    detail: 'Reads pictures you pick on web pages with the Kimochi browser extension.'
+    detail: 'Reads pictures on web pages, with the Kimochi browser extension.'
   }
 ] as const satisfies readonly {
   value: Mode
@@ -149,7 +148,7 @@ export function SourcesTab(): ReactNode {
     })
   }
   return (
-    <SettingsPage title="Sources" description="Choose where Kimochi gets its text.">
+    <SettingsPage title="Sources" description="Where Kimochi gets its text.">
       <WithReaderSettings>
         {(settings) => {
           const mode = modeOf(settings)
@@ -189,7 +188,7 @@ export function SourcesTab(): ReactNode {
                 {mode === 'ocr' && hookable ? (
                   <SettingsRow
                     label="Text hooking"
-                    description="Turn it on for a game under its card in the sidebar. Here: the defaults for every game, and each game's own settings."
+                    description="Turn it on under a game's card in the sidebar. Its settings are here."
                   >
                     <Button size="sm" onClick={() => void openTextHookerSettings()}>
                       Open
@@ -204,11 +203,7 @@ export function SourcesTab(): ReactNode {
                   </SettingsRow>
                 ) : null}
                 {settings.inputSource === 'websocket' ? (
-                  <SettingsRow
-                    label="WebSocket URL"
-                    controlId="sources-ws-url"
-                    description="Used by WebSocket, text only or over a window."
-                  >
+                  <SettingsRow label="WebSocket URL" controlId="sources-ws-url">
                     <Input
                       id="sources-ws-url"
                       type="url"
@@ -223,11 +218,7 @@ export function SourcesTab(): ReactNode {
               </SettingsSection>
 
               <SettingsSection title="Sessions">
-                <SettingsRow
-                  label="Auto switch sessions by window name"
-                  controlId="sources-auto-match"
-                  description="Loads the session that matches the source window's name."
-                >
+                <SettingsRow label="Auto switch sessions by window name" controlId="sources-auto-match">
                   <Switch
                     id="sources-auto-match"
                     checked={settings.autoMatchSource}

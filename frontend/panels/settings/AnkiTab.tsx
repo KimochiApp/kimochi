@@ -242,10 +242,10 @@ function ConnectionSection({
 
   return (
     <SettingsSection
-      description="Kimochi's connection to Anki, through the AnkiConnect add-on."
+      description="Needs Anki's AnkiConnect add-on."
       footnote={
         ANKI_ROUTE[engine] === 'engine'
-          ? `${name} adds its cards with its own AnkiConnect address, set in its Anki settings under Mining.`
+          ? `${name} uses its own AnkiConnect address, in its Anki settings under Mining.`
           : undefined
       }
     >
@@ -273,7 +273,7 @@ function ConnectionSection({
         description={
           isLocalAddress(saved)
             ? undefined
-            : "Another computer's AnkiConnect must listen on your network: set its webBindAddress, and allow its port through that computer's firewall."
+            : "On that computer, set AnkiConnect's webBindAddress and allow its port through the firewall."
         }
       >
         <Input
@@ -298,7 +298,7 @@ function ConnectionSection({
           <Callout tone="danger">{urlError}</Callout>
         </div>
       )}
-      <SettingsRow label="API key" controlId="anki-key" description="Optional AnkiConnect apiKey.">
+      <SettingsRow label="API key" controlId="anki-key" description="Optional. AnkiConnect's apiKey.">
         <Input
           id="anki-key"
           type="password"
@@ -338,12 +338,7 @@ function CardsSection({
   if (route === 'kimochi') {
     return (
       <div className="texthooker anki-kimochi-sections">
-        <AnkiSetup
-          settings={settings}
-          connection={connection}
-          title={`Adding cards with the ${name}`}
-          description="Kimochi's pop-up adds the card."
-        />
+        <AnkiSetup settings={settings} connection={connection} title={`Adding cards with the ${name}`} />
       </div>
     )
   }

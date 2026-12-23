@@ -20,8 +20,8 @@ function blockedNote(setup: NiriShortcutSetup): ReactNode {
     case 'nix':
       return (
         <>
-          Your niri config is in the Nix store, so Kimochi can&rsquo;t add the line. If Home Manager or NixOS writes it,
-          add <code className="cli-inline">{setup.nixIncludeLine}</code> to the config there.
+          Kimochi can&rsquo;t change a config in the Nix store. In Home Manager or NixOS, add{' '}
+          <code className="cli-inline">{setup.nixIncludeLine}</code>.
         </>
       )
     case 'readOnly':
@@ -52,8 +52,8 @@ export function NiriShortcutsSection(): ReactNode {
       title="Global shortcuts on niri"
       description={
         <>
-          niri runs Kimochi&rsquo;s shortcuts from <code className="cli-inline">{setup.binds}</code>, which Kimochi
-          keeps up to date. Your niri config needs to include it once.
+          Your niri config needs to include <code className="cli-inline">{setup.binds}</code> once. Kimochi keeps that
+          file up to date.
         </>
       }
     >
@@ -69,11 +69,7 @@ export function NiriShortcutsSection(): ReactNode {
           )
         }
         description={
-          active
-            ? 'Your niri config includes Kimochi’s shortcuts.'
-            : unsupported
-              ? 'This niri can’t include another file. Update niri to 25.11 or later.'
-              : `Add the line below to ${setup.config}.`
+          active ? undefined : unsupported ? 'Update niri to 25.11 or later.' : `Add the line below to ${setup.config}.`
         }
       >
         {!active && !unsupported && !setup.blocked && (
@@ -89,8 +85,8 @@ export function NiriShortcutsSection(): ReactNode {
             active
               ? 'The line in your niri config.'
               : setup.blocked
-                ? 'Put it above your own binds if you want yours to win when a key is in both.'
-                : 'Kimochi adds it at the end of your config, after a backup. Put it above your own binds if you want yours to win when a key is in both.'
+                ? 'Put it above your own binds if yours should win.'
+                : 'Added at the end of your config, after a backup.'
           }
         >
           <CopyButton text={setup.includeLine} />

@@ -16,8 +16,8 @@ export function ExperimentalLanguageNote({ language }: { language: Language }): 
   return (
     <Callout>
       <span>
-        <strong>Heads up:</strong> Kimochi was originally made for Japanese, so not everything works perfectly in other
-        languages, and some features might be missing. If you have any issues,{' '}
+        <strong>Heads up:</strong> Kimochi was made for Japanese, so some features may be missing or work less well. If
+        you have issues,{' '}
         {inDemo() ? (
           'reach out for support'
         ) : (

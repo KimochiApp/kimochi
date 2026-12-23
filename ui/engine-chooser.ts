@@ -74,8 +74,8 @@ export function dictionaryUseAction(state: {
  */
 export function pendingSwitchLine(name: string, current: string | null): string {
   return current
-    ? `${name} keeps downloading in the background, and Kimochi switches to it once it’s ready. ${current} looks words up until then.`
-    : `${name} keeps downloading in the background, and Kimochi starts using it once it’s ready. You can carry on meanwhile.`
+    ? `Kimochi switches to ${name} once it’s downloaded. ${current} looks words up until then.`
+    : `Kimochi starts using ${name} once it’s downloaded. You can carry on meanwhile.`
 }
 
 /**

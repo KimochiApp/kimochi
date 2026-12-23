@@ -28,8 +28,8 @@ const list = (items: readonly string[]): string =>
 export function languageNotes(language: Pick<Language, 'scripts' | 'spaces' | 'vertical' | 'ruby'>): string[] {
   const notes = [`Written in ${list(language.scripts.map((script) => SCRIPT_NAMES[script]))}.`]
   notes.push(language.spaces ? 'Words are separated by spaces.' : 'Words are written without spaces between them.')
-  if (language.vertical) notes.push('Vertical text is looked for as well as horizontal.')
-  if (language.ruby) notes.push('Furigana, the small readings beside kanji, can be filtered out of scans.')
+  if (language.vertical) notes.push('Vertical text is read too.')
+  if (language.ruby) notes.push('Furigana can be filtered out of scans.')
   return notes
 }
 
@@ -40,6 +40,6 @@ export function languageNotes(language: Pick<Language, 'scripts' | 'spaces' | 'v
  */
 export function engineSwitchNote(from: string, to: string, languageName: string, fromReads: boolean): string {
   return fromReads
-    ? `Kimochi switched back to ${to}, the engine you last used for ${languageName}.`
-    : `Kimochi switched to ${to}, because ${from} can't read ${languageName}.`
+    ? `Switched back to ${to}, your last engine for ${languageName}.`
+    : `Switched to ${to}: ${from} can't read ${languageName}.`
 }

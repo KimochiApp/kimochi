@@ -180,8 +180,7 @@ export interface HelperAdvice {
   action: string | null
 }
 
-const WHY_KIMOCHI =
-  "It passes several lookups to Yomitan at once. With the official helper, every word you point at waits while Yomitan fetches the previous word's audio: seconds, with many dictionaries."
+const WHY_KIMOCHI = "With other helpers, each word waits for the previous word's audio."
 
 /**
  * Kimochi's helper over any other (the official one relays one request at a time), the current
@@ -194,7 +193,7 @@ export function helperAdvice(host: HostStatus | null, api: ApiStatus | null): He
     return {
       kind: 'replace',
       title: "Kimochi's helper makes lookups faster",
-      text: `${WHY_KIMOCHI} Installing it replaces ${host.method === 'official' ? 'the official helper' : 'this helper'} in every browser; restart your browser afterwards.`,
+      text: `${WHY_KIMOCHI} Installing it replaces ${host.method === 'official' ? 'the official helper' : 'this helper'} in every browser. Restart your browser afterwards.`,
       action: "Use Kimochi's helper"
     }
   }
@@ -202,7 +201,7 @@ export function helperAdvice(host: HostStatus | null, api: ApiStatus | null): He
     return {
       kind: 'update',
       title: "Update Kimochi's helper",
-      text: 'An older version is installed. The new one passes several lookups to Yomitan at once, so the words you point at no longer wait while it fetches audio. Restart your browser after updating.',
+      text: 'The new version makes lookups faster. Restart your browser after updating.',
       action: 'Update helper'
     }
   }
@@ -210,7 +209,7 @@ export function helperAdvice(host: HostStatus | null, api: ApiStatus | null): He
     return {
       kind: 'restart',
       title: 'Restart your browser',
-      text: "Kimochi's helper has been updated, but your browser is still running the old one. Quit and reopen it to use the new one.",
+      text: 'Quit and reopen it to use the updated helper.',
       action: null
     }
   }

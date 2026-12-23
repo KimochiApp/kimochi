@@ -41,7 +41,7 @@ export function ReplacementsEditor() {
   return (
     <SettingsSection
       title="Text replacements"
-      description="Pattern rules applied to incoming lines, top to bottom. Drag to reorder."
+      description="Applied to incoming lines, top to bottom."
       actions={
         <Button variant="ghost" size="sm" onClick={() => void addReplacement()}>
           <Plus /> Add replacement
@@ -49,7 +49,7 @@ export function ReplacementsEditor() {
       }
     >
       {rules.length === 0 ? (
-        <SettingsRow label="No replacements" description="Add one to strip stage directions, normalize quotes, etc." />
+        <SettingsRow label="No replacements" description="Add one to strip stage directions, for example." />
       ) : null}
 
       {rules.map((r, idx) => {

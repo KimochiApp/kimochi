@@ -218,8 +218,8 @@ function EngineDetail({
         <>
           {windows10 && (
             <p className="k-description">
-              Windows 10 needs three files from a recent Windows 11 Snipping Tool package: oneocr.dll, oneocr.onemodel
-              and onnxruntime.dll. Put a matching x64 or ARM64 set in your user folder under .config/oneocr.
+              Windows 10 needs oneocr.dll, oneocr.onemodel and onnxruntime.dll from a Windows 11 Snipping Tool package
+              (x64 or ARM64, to match your PC), in .config/oneocr in your user folder.
             </p>
           )}
           {!capability?.available && (

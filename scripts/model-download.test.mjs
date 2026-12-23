@@ -149,7 +149,7 @@ test('the download confirmation names the engine and its size', () => {
   const prompt = downloadPrompt(manga())
   assert.equal(prompt.title, 'Download Manga OCR?')
   assert.match(prompt.description, /about 539 MB/)
-  assert.match(prompt.description, /downloaded now/)
+  assert.match(prompt.description, /start once it’s downloaded/)
   assert.doesNotMatch(downloadPrompt(manga({ overallTotal: 0 })).description, /0 MB/)
 })
 

@@ -11,7 +11,7 @@ import { RadialMenuSection } from './RadialMenuSection'
 
 export function ControlsTab(): ReactNode {
   return (
-    <SettingsPage title="Shortcuts & Controls" description="Keys and controller buttons for every command.">
+    <SettingsPage title="Shortcuts & Controls">
       <ShortcutsSections />
       <RadialMenuSection />
       <GamepadSections />

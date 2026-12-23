@@ -98,13 +98,13 @@ export function describeAnkiStatus(status: AnkiConnectStatus | null): StatusText
       return {
         tone: 'warn',
         title: 'API key needed',
-        detail: 'AnkiConnect has an API key set. Enter the same key below.'
+        detail: "Enter AnkiConnect's API key below."
       }
     case 'keyRejected':
       return {
         tone: 'danger',
         title: 'Wrong API key',
-        detail: "AnkiConnect did not accept the API key. It must match the apiKey in AnkiConnect's config."
+        detail: "It must match the apiKey in AnkiConnect's config."
       }
     case 'notRunning':
       return status.suggestion
@@ -116,13 +116,13 @@ export function describeAnkiStatus(status: AnkiConnectStatus | null): StatusText
         : {
             tone: 'warn',
             title: 'Not running',
-            detail: `Nothing answers at ${status.url}. Open Anki, and check that the AnkiConnect add-on is installed and the port matches its webBindPort.`
+            detail: `Nothing answers at ${status.url}. Open Anki, and check that AnkiConnect is installed and its webBindPort matches.`
           }
     case 'timeout':
       return {
         tone: 'warn',
         title: 'Not answering',
-        detail: `AnkiConnect at ${status.url} did not answer in time. Anki may be busy (a dialog open, or syncing).`
+        detail: `AnkiConnect at ${status.url} did not answer in time. Anki may be syncing or have a dialog open.`
       }
     case 'notAnkiConnect':
       return {

@@ -34,10 +34,10 @@ const BUTTON_NOTES: Partial<Record<LookupButtonSupport, ReactNode>> = {
       <button type="button" className="k-link" onClick={() => showSettingsTab('sources')}>
         Sources
       </button>{' '}
-      to keep clicks on the overlay&rsquo;s text from the game.
+      to stop that on the overlay&rsquo;s text.
     </>
   ),
-  passthrough: 'On Linux its click also reaches the game, so pick a button the game doesn’t use.'
+  passthrough: 'Its click also reaches the game, so pick a button the game doesn’t use.'
 }
 
 /**
@@ -85,9 +85,9 @@ function LookupKeyRow(): ReactNode {
         description={
           clickThrough ? (
             hover ? (
-              'Hold to click text on the overlay, or to look a word up at once.'
+              'Hold to click overlay text or look a word up at once.'
             ) : (
-              `Hold to look up words on the overlay. A key${support === 'unsupported' ? '' : ' or a mouse button'}.`
+              'Hold to look up words on the overlay.'
             )
           ) : (
             <>
@@ -110,10 +110,7 @@ function LookupKeyRow(): ReactNode {
       </SettingsRow>
       {clickThrough && shared.length > 0 && (
         <div className="settings-note">
-          <Callout tone="warn">
-            {shared.join(', ')} {shared.length === 1 ? 'is' : 'are'} set to the same button and won&rsquo;t run while
-            it&rsquo;s the lookup key.
-          </Callout>
+          <Callout tone="warn">{shared.join(', ')} won&rsquo;t run while the lookup key uses the same button.</Callout>
         </div>
       )}
       {clickThrough && note && (
@@ -124,8 +121,7 @@ function LookupKeyRow(): ReactNode {
       {clickThrough && lookupModifier(key) !== 'shift' && (
         <div className="settings-note">
           <Callout tone="warn">
-            Your dictionary looks words up with Shift by default. Set its lookup key to {lookupKeyWord(key, mac)} as
-            well, in its own settings.
+            Set your dictionary&rsquo;s lookup key to {lookupKeyWord(key, mac)} too, in its own settings.
           </Callout>
         </div>
       )}
@@ -148,8 +144,8 @@ export function ShortcutsSections(): ReactNode {
       )}
       {hotkeyFailures.length > 0 && (
         <Callout tone="danger" className="settings-page-callout">
-          {hotkeyFailures.length === 1 ? 'This shortcut' : 'These shortcuts'} could not be registered, usually because
-          another application already owns the combination:{' '}
+          {hotkeyFailures.length === 1 ? 'This shortcut' : 'These shortcuts'} couldn&rsquo;t be registered. Another app
+          may already use the keys:{' '}
           {hotkeyFailures
             .map((failure) => {
               const name = commandLabel(failure.name, failure.name)

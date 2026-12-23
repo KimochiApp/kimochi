@@ -17,7 +17,7 @@ export function PopupFocusRow(): ReactNode {
     <SettingsRow
       label="Stop pop-up scrolling from advancing the game"
       controlId="popup-takes-focus"
-      description="For games that still advance when you scroll or click in a dictionary pop-up. The pop-up takes focus while the pointer is on it, so some games may pause, mute or minimize."
+      description="Some games may pause, mute or minimize."
     >
       <Switch id="popup-takes-focus" checked={enabled} onCheckedChange={(checked) => void setEnabled(checked)} />
     </SettingsRow>

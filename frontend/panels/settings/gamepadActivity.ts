@@ -52,11 +52,11 @@ export function rawInputHint(gamepads: GamepadDevice[], activeIndex: number | nu
     (active?.source?.endsWith('-hidraw') === true || (active?.buttons ?? 0) > 17)
   const elsewhere = gamepads.find((device) => device.index !== activeIndex && hasInput(device) && !repeats(device))
   if (elsewhere) {
-    return `Input is coming from ${gamepadLabel(elsewhere)}, which isn't the active controller. Choose Set as primary on it to use it.`
+    return `Input is coming from ${gamepadLabel(elsewhere)}, which isn't active. Choose Set as primary to use it.`
   }
   const buttons = active?.rawButtons ?? []
   if (buttons.length > 0 && buttons.every((button) => button.standard === null)) {
-    return "This controller's buttons don't match a standard layout, so Kimochi can't use them yet. Please save a debug bundle (Settings → About) and send it with your report."
+    return "Kimochi can't use this controller's layout yet. Please report it with a debug bundle (Settings → About)."
   }
   return null
 }

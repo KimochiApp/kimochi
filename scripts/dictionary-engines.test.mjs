@@ -235,6 +235,6 @@ test('each downloadable engine says it is downloaded when chosen, and how big (i
   for (const id of ['yomitan', 'hachidori', 'tenten']) {
     const { asset } = await readJson(`../extensions/${id}.source.json`)
     const mb = Math.round(asset.size / 1e6)
-    assert.match(DICTIONARY_ENGINES[id].requirements, new RegExp(`Downloaded .* \\(about ${mb} MB\\)`), id)
+    assert.match(DICTIONARY_ENGINES[id].requirements, new RegExp(`A download of about ${mb} MB\\b`), id)
   }
 })

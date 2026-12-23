@@ -25,7 +25,7 @@ export function DictionaryOpacityRow(): ReactNode {
     <SettingsRow
       label="Dictionary opacity"
       controlId="dictionary-popup-opacity"
-      description="Lower it to see your game through the dictionary pop-up, with every dictionary."
+      description="Lower it to see your game through the pop-up."
     >
       <div className="overlay-look-opacity-control dictionary-opacity-control">
         <Slider

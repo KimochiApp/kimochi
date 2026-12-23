@@ -27,11 +27,11 @@ import {
 const BUTTON_GROUPS: {
   title: string
   description: string
-  rows: { key: keyof ControllerButtons; label: string; description: string }[]
+  rows: { key: keyof ControllerButtons; label: string; description?: string }[]
 }[] = [
   {
     title: 'Menu buttons',
-    description: 'While the radial menu or a pop-up is open. The D-pad moves between items and words.',
+    description: 'While the radial menu or a pop-up is open.',
     rows: [
       { key: 'confirm', label: 'Select', description: 'Choose an item, or press a button in the pop-up.' },
       { key: 'back', label: 'Back', description: 'Close the menu or the pop-up.' }
@@ -39,13 +39,13 @@ const BUTTON_GROUPS: {
   },
   {
     title: 'Read along buttons',
-    description: 'The left stick looks up the character it rests on; the right stick scrolls the pop-up.',
+    description: 'The left stick looks up characters; the right stick scrolls the pop-up.',
     rows: [
-      { key: 'toggleUnit', label: 'Word or character', description: 'Step by word, or by character.' },
-      { key: 'playAudio', label: 'Play audio', description: "Play the word's audio." },
-      { key: 'previousDefinition', label: 'Previous definition', description: 'Jump to the definition before.' },
-      { key: 'nextDefinition', label: 'Next definition', description: 'Jump to the next definition.' },
-      { key: 'showControls', label: 'Show all controls', description: 'List every control over the game.' }
+      { key: 'toggleUnit', label: 'Word or character', description: 'What each step moves by.' },
+      { key: 'playAudio', label: 'Play audio' },
+      { key: 'previousDefinition', label: 'Previous definition' },
+      { key: 'nextDefinition', label: 'Next definition' },
+      { key: 'showControls', label: 'Show all controls', description: 'Over the game.' }
     ]
   }
 ]
@@ -84,7 +84,7 @@ export function LookupButtonRow({ disabled }: { disabled: boolean }): ReactNode 
       label="Lookup button"
       disabled={disabled}
       badge={shared.length > 0 ? <Badge tone="warn">Same as {shared.join(', ')}</Badge> : undefined}
-      description={`Hold it to look up words under the pointer, like ${name}.`}
+      description={`Hold it like ${name} to look up words.`}
     >
       <GamepadButtonCapture
         value={settings.lookupButton ?? undefined}
@@ -118,10 +118,7 @@ function ScanAfterButtonSection(): ReactNode {
   const update = (patch: Partial<AutoScanSettings>): void => void setSettings({ ...settings, ...patch })
 
   return (
-    <SettingsSection
-      title="Scan after a button press"
-      description="Scan when you press a game's button, such as the one that moves its text on."
-    >
+    <SettingsSection title="Scan after a button press" description="Such as the button that advances the game's text.">
       <SettingsRow label="Button" controlId="autoscan-enabled">
         <GamepadButtonCapture
           value={settings.gamepadButton}

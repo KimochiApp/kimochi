@@ -136,7 +136,7 @@ export function DictionaryTab(): ReactNode {
           <SettingsRow
             label="Pre-fetch lookups"
             controlId="dictionary-api-prefetch"
-            description="Starts looking up words in the background before you hover, to speed up the pop-up. May use more CPU."
+            description="Makes pop-ups faster. May use more CPU."
           >
             <Switch
               id="dictionary-api-prefetch"
@@ -151,7 +151,7 @@ export function DictionaryTab(): ReactNode {
   }
 
   return (
-    <SettingsPage title="Dictionary" description="The pop-up that shows definitions when you look up a word.">
+    <SettingsPage title="Dictionary" description="The pop-up that defines words.">
       <SettingsSection title="Engine" grouped={false}>
         <ConfirmDialog
           open={asking !== null}
@@ -175,7 +175,7 @@ export function DictionaryTab(): ReactNode {
             applyError ? (
               <Callout tone="danger">{applyError}</Callout>
             ) : waitingForImport ? (
-              <span role="status">Jitendex is still installing. Switching when it finishes.</span>
+              <span role="status">Switching once Jitendex is installed.</span>
             ) : reloading === 'self' ? (
               <span role="status">Switching to {DICTIONARY_ENGINES[active].name}…</span>
             ) : reloading === 'others' ? (
@@ -226,7 +226,7 @@ function ApiAddressRow({ value, onSave }: { value: string; onSave: (value: strin
         stacked
         label="API address"
         controlId="dictionary-api-url"
-        description={`Where the helper serves the Yomitan API. Leave it empty for the default, ${DEFAULT_YOMITAN_API_URL}.`}
+        description={`Leave empty for the default, ${DEFAULT_YOMITAN_API_URL}.`}
       >
         <div className="settings-url">
           <Input
@@ -286,11 +286,7 @@ function KimochiPopupSections({ settings }: { settings: Settings }): ReactNode {
       </SettingsSection>
 
       <SettingsSection title="Audio">
-        <SettingsRow
-          label="Fetch word audio"
-          controlId="dictionary-audio"
-          description="Pulls audio from the Yomitan API with each lookup."
-        >
+        <SettingsRow label="Fetch word audio" controlId="dictionary-audio" description="With each lookup.">
           <Switch
             id="dictionary-audio"
             checked={settings.audioEnabled}
@@ -346,15 +342,15 @@ function TentenPopupSize(): ReactNode {
   const [size, setSize] = useSetting<TentenSize>('tentenPopupSize', 'compact')
   const description =
     size === 'large'
-      ? '10ten’s default size: up to 600 pixels wide and as tall as the screen allows.'
+      ? 'Up to 600 pixels wide.'
       : size === 'medium'
-        ? 'Up to 480 × 400 pixels. Longer entries fade out; hover the pop-up to scroll.'
-        : 'Up to 400 × 250 pixels, the size of Yomitan’s. Longer entries fade out; hover the pop-up to scroll.'
+        ? 'Up to 480 × 400 pixels.'
+        : 'Up to 400 × 250 pixels.'
   return (
     <div className="dictionary-engine-action">
       <div className="engine-setting-text">
         <span className="engine-setting-label">Pop-up size</span>
-        <span className="k-description">{description} Text size is Font size in 10ten’s settings.</span>
+        <span className="k-description">{description} Set the text size in 10ten’s settings.</span>
       </div>
       <Segmented
         aria-label="Pop-up size"
@@ -372,8 +368,8 @@ function AnkiLink({ engine }: { engine?: DictionaryEngine }): ReactNode {
     engine === 'tenten'
       ? '10ten does not add Anki cards.'
       : engine
-        ? `How ${DICTIONARY_ENGINES[engine].name} adds Anki cards is in Settings → Anki.`
-        : 'Deck, note type and fields are in Settings → Anki.'
+        ? `Set up how ${DICTIONARY_ENGINES[engine].name} adds cards.`
+        : 'Deck, note type and fields.'
   const open = (): void => {
     setSetting('settingsActiveTab', 'anki').catch((error) =>
       console.error('Open Settings → Anki failed:', nativeError(error).message)

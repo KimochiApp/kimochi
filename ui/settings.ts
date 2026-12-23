@@ -627,11 +627,8 @@ export const OCR_MODES: Record<OcrMode, OcrModeInfo> = {
     tagline: 'Online, sent to Google',
     geometry: true,
     runs: 'online',
-    description: 'Sends each capture to Google Lens. The most accurate choice for games and manga. Free.',
-    strengths: [
-      'Accurate on game text, manga and busy backgrounds',
-      'Reads vertical and horizontal text, with line positions for the overlay'
-    ],
+    description: 'The most accurate for games and manga, and free. Sends each capture to Google.',
+    strengths: ['Accurate on busy backgrounds', 'Reads vertical and horizontal text'],
     requirements: 'Needs an internet connection.'
   },
   cloud: {
@@ -640,10 +637,9 @@ export const OCR_MODES: Record<OcrMode, OcrModeInfo> = {
     tagline: 'Online, via the Kimochi server',
     geometry: true,
     runs: 'online',
-    description:
-      'Sends each capture to the Kimochi server, which reads it with Google Cloud Vision. Part of Kimochi Cloud.',
-    strengths: ['Accurate across fonts, sizes and busy backgrounds', 'Word positions for overlay lookups'],
-    requirements: 'Needs an internet connection and Kimochi Cloud (free trial in Settings → Account).'
+    description: 'Sends each capture to the Kimochi server, which uses Google Cloud Vision.',
+    strengths: ['Accurate on busy backgrounds', 'Exact word positions'],
+    requirements: 'Needs internet and Kimochi Cloud (free trial in Settings → Account).'
   },
   meikiocr: {
     label: 'Local (MeikiOCR)',
@@ -651,9 +647,8 @@ export const OCR_MODES: Record<OcrMode, OcrModeInfo> = {
     tagline: 'For game text',
     geometry: true,
     runs: 'local',
-    description:
-      'A small OCR model tuned for Japanese game text. The best offline pick for games; for manga, choose Manga OCR.',
-    strengths: ['A scan takes a fraction of a second', 'Reads both horizontal and vertical text'],
+    description: 'The best offline pick for Japanese games.',
+    strengths: ['Scans in a fraction of a second', 'Reads horizontal and vertical text'],
     requirements: 'A one-time model download.'
   },
   mangaocr: {
@@ -662,10 +657,9 @@ export const OCR_MODES: Record<OcrMode, OcrModeInfo> = {
     tagline: 'For manga',
     geometry: true,
     runs: 'local',
-    description:
-      'A model trained on manga. The best offline choice for manga and printed vertical text; slower than MeikiOCR on game dialogue.',
-    strengths: ['Excellent on vertical text and hand-lettered dialogue', 'Reads text set over busy artwork'],
-    requirements: 'Uses the GPU if there is one (Metal on macOS, DirectML on Windows), else the CPU.'
+    description: 'The best offline pick for manga. Slower for games.',
+    strengths: ['Reads vertical and hand-lettered text', 'Reads text over busy artwork'],
+    requirements: 'Fastest with a GPU.'
   },
   ppocr: {
     label: 'Local (PaddleOCR)',
@@ -673,14 +667,9 @@ export const OCR_MODES: Record<OcrMode, OcrModeInfo> = {
     tagline: 'Fast and accurate',
     geometry: true,
     runs: 'local',
-    description:
-      "PaddleOCR's PP-OCRv6 model. Reads game dialogue, menus and vertical text, and keeps full-width characters as they appear on screen.",
-    strengths: [
-      'Fast on a graphics card (Core ML on a Mac, DirectML on Windows)',
-      'Accurate on horizontal and vertical text'
-    ],
-    requirements:
-      'A one-time model download of about 30 MB. Uses the GPU if there is one, else the CPU. On a Mac, the first start takes a few seconds while macOS prepares the model; later starts take about two.'
+    description: 'A good offline pick for game dialogue and menus.',
+    strengths: ['Fast on a graphics card', 'Reads horizontal and vertical text'],
+    requirements: 'A one-time download of about 30 MB.'
   },
   screenai: {
     label: 'Local (Screen AI)',
@@ -688,11 +677,9 @@ export const OCR_MODES: Record<OcrMode, OcrModeInfo> = {
     tagline: "Chrome's built-in OCR",
     geometry: true,
     runs: 'local',
-    description:
-      'The on-device OCR Google Chrome uses for scanned PDFs. Fast and very accurate on game text, horizontal or vertical, with a box for every character.',
-    strengths: ['Reads game dialogue, menus and vertical text accurately', 'Fast, with nothing sent anywhere'],
-    requirements:
-      "Uses Google Chrome's copy when Chrome has one. Otherwise Kimochi downloads it from Google once (about 80 MB)."
+    description: 'Fast and very accurate on game text.',
+    strengths: ['Reads horizontal and vertical text', 'Nothing you scan is sent anywhere'],
+    requirements: "Uses Chrome's copy, or downloads it from Google once (about 80 MB)."
   },
   vocr: {
     label: 'Local (VOCR6)',
@@ -700,13 +687,9 @@ export const OCR_MODES: Record<OcrMode, OcrModeInfo> = {
     tagline: 'Fastest, for VN dialogue boxes',
     geometry: true,
     runs: 'local',
-    description:
-      'A tiny model trained on visual-novel dialogue from PS Vita and PSP games. Very fast and accurate on dialogue boxes, but not a general OCR: busy screens, manga and vertical text read better with the other engines.',
-    strengths: [
-      'A scan takes about a hundredth of a second, on the CPU',
-      'Made for horizontal dialogue and speaker names in visual novels'
-    ],
-    requirements: 'A one-time model download of 3.6 MB. Reads horizontal text only.'
+    description: 'Very fast on visual-novel dialogue. Not for manga or busy screens.',
+    strengths: ['Scans in about a hundredth of a second', 'Reads dialogue and speaker names'],
+    requirements: 'A one-time download of 3.6 MB. Horizontal text only.'
   },
   livetext: {
     label: 'Local (Apple Live Text)',
@@ -714,8 +697,8 @@ export const OCR_MODES: Record<OcrMode, OcrModeInfo> = {
     tagline: 'Built into macOS',
     geometry: true,
     runs: 'local',
-    description: "Uses macOS's Live Text. A good all-round offline choice on a Mac.",
-    strengths: ['Fast, with no model to load', 'Handles vertical and horizontal text'],
+    description: 'A good all-round offline choice on a Mac.',
+    strengths: ['Fast, with nothing to download', 'Reads horizontal and vertical text'],
     requirements: 'Requires macOS 13 or later.'
   },
   oneocr: {
@@ -724,8 +707,8 @@ export const OCR_MODES: Record<OcrMode, OcrModeInfo> = {
     tagline: 'Via Snipping Tool',
     geometry: true,
     runs: 'local',
-    description: 'Uses the OCR engine in Microsoft Snipping Tool. A good all-round offline choice on Windows.',
-    strengths: ['Word positions for overlay lookups', 'Uses the Snipping Tool runtime already installed on Windows 11'],
+    description: 'A good all-round offline choice on Windows.',
+    strengths: ['Exact word positions', 'Built into Windows 11’s Snipping Tool'],
     requirements: 'Windows only. On Windows 11, install or update Microsoft Snipping Tool.'
   }
 }
@@ -790,9 +773,9 @@ export const DICTIONARY_ENGINES: Record<DictionaryEngine, DictionaryEngineInfo> 
     // a contradiction. The Yomitan API is the browser's Yomitan, so the two stay distinct.
     name: 'Yomitan',
     tagline: 'Runs inside Kimochi',
-    description: 'Yomitan, with its own dictionaries and settings, separate from any Yomitan in your browser.',
-    strengths: ['Imports any Yomitan dictionary or settings backup', 'Word audio and Anki mining'],
-    requirements: 'Downloaded when you choose it (about 15 MB). Needs at least one dictionary.',
+    description: 'Separate from the Yomitan in your browser.',
+    strengths: ['Imports Yomitan dictionaries and settings', 'Word audio and Anki mining'],
+    requirements: 'A download of about 15 MB. Needs at least one dictionary.',
     licence: 'GPL-3.0-or-later',
     upstream: 'https://github.com/yomidevs/yomitan',
     version: '26.11.25.0',
@@ -803,12 +786,8 @@ export const DICTIONARY_ENGINES: Record<DictionaryEngine, DictionaryEngineInfo> 
     name: 'Hachidori',
     tagline: 'Fast, with native dictionary indexes',
     description: 'Imports Yomitan dictionaries and MDict.',
-    strengths: [
-      'Quick, even with many large dictionaries',
-      'Recommended dictionaries on first run',
-      'Anki mining through AnkiConnect'
-    ],
-    requirements: 'Downloaded when you choose it (about 7 MB). Needs at least one dictionary.',
+    strengths: ['Quick, even with large dictionaries', 'Recommended dictionaries on first run', 'Anki mining'],
+    requirements: 'A download of about 7 MB. Needs at least one dictionary.',
     licence: 'GPL-3.0-or-later',
     upstream: 'https://github.com/bee-san/hachidori',
     version: '0.5.2',
@@ -824,8 +803,7 @@ export const DICTIONARY_ENGINES: Record<DictionaryEngine, DictionaryEngineInfo> 
     tagline: 'Lightweight, works straight away',
     description: '10ten Japanese Reader, with a bundled word dictionary.',
     strengths: ['Nothing to import', 'Kanji and name lookups'],
-    requirements:
-      'Downloaded when you choose it (about 18 MB), then fetches its full dictionaries in the background. No Anki mining.',
+    requirements: 'A download of about 18 MB, then its full dictionaries. No Anki mining.',
     licence: 'GPL-3.0-or-later',
     upstream: 'https://github.com/birchill/10ten-ja-reader',
     version: '1.29.0',
@@ -836,13 +814,13 @@ export const DICTIONARY_ENGINES: Record<DictionaryEngine, DictionaryEngineInfo> 
   'custom-api': {
     name: 'Yomitan API',
     tagline: 'The Yomitan in your browser',
-    description: 'Looks words up through the Yomitan in your browser, with its dictionaries and settings.',
+    description: 'Uses your browser’s dictionaries and settings.',
     strengths: [
       'Nothing to import again',
-      'Shift-hover lookups in the Log and over your source',
+      'Shift-hover lookups in the Log and overlay',
       'Anki card builder in Kimochi'
     ],
-    requirements: 'Needs Yomitan in your browser with its API on, and a small helper that Kimochi installs.',
+    requirements: 'Needs Yomitan’s API turned on, and a small helper.',
     licence: 'Part of Kimochi',
     upstream: 'https://github.com/yomidevs/yomitan-api',
     upstreamLabel: 'Yomitan API',
@@ -855,14 +833,9 @@ export const DICTIONARY_ENGINES: Record<DictionaryEngine, DictionaryEngineInfo> 
   owotan: {
     name: 'OwOtan',
     tagline: 'Yomitan with a faster dictionary store',
-    description:
-      'A fork of Yomitan that stores dictionaries with Hoshidicts: the same pop-up and settings, with faster imports and lookups and less disk space.',
-    strengths: [
-      'Imports Yomitan dictionaries quickly, using less disk space',
-      'Yomitan’s pop-up, word audio and Anki mining'
-    ],
-    requirements:
-      'Downloaded when you choose it (about 16 MB). Keeps its own dictionaries, separate from Yomitan’s: import them in OwOtan’s settings.',
+    description: 'A fork of Yomitan with the same pop-up and settings.',
+    strengths: ['Faster imports and lookups, less disk space', 'Word audio and Anki mining'],
+    requirements: 'A download of about 16 MB. Needs its own dictionaries.',
     licence: 'GPL-3.0-or-later',
     upstream: 'https://github.com/AuroraWright/owotan',
     version: '20261109.9',
@@ -876,7 +849,7 @@ export const DICTIONARY_ENGINES: Record<DictionaryEngine, DictionaryEngineInfo> 
 }
 
 /** What the "Experimental" badge says when pointed at. */
-export const EXPERIMENTAL_HINT = 'Experimental: a newer engine in Kimochi, which may have rough edges.'
+export const EXPERIMENTAL_HINT = 'Experimental: may have rough edges.'
 
 const ENGINE_OF: Record<PopupType, DictionaryEngine> = {
   builtin: 'yomitan',

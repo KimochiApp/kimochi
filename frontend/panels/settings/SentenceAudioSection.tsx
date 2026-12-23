@@ -69,8 +69,7 @@ function problem(status: SentenceAudioStatus | null): { tone: Tone; title: strin
       return {
         tone: 'warn',
         title: 'Needs Screen Recording',
-        detail:
-          'macOS records system audio under the Screen Recording permission. Allow Kimochi, then quit and reopen it.'
+        detail: 'Allow Kimochi, then quit and reopen it.'
       }
     case 'unavailable':
       return {
@@ -89,7 +88,7 @@ function problem(status: SentenceAudioStatus | null): { tone: Tone; title: strin
 
 /** What turning it on does. */
 const SWITCH_DESCRIPTION =
-  "Records the selected window's sound (all system audio for a screen) and adds each scanned line's clip to the new cards you make."
+  "Records the selected window's sound (all system audio for a screen) and adds each line's clip to new cards."
 
 /** The speech model's state once downloaded, when there is something to say. */
 function recogniserNote(status: SentenceAudioStatus | null): string | null {
@@ -185,15 +184,14 @@ export function SentenceAudioSection(): ReactNode {
         <>
           <div className="settings-note">
             <Callout tone="warn" icon={<FlaskConical />}>
-              Sentence audio is experimental; a clip can be wrong. Check the Anki tab in the main window to see which
-              cards get enhanced.
+              Experimental: a clip can be wrong.
             </Callout>
           </div>
           {voiceHookable && (
             <SettingsRow
               label="Audio hooking"
               controlId="sentence-audio-hook"
-              description="Take each line's voice straight from a Windows game with Text hooking on, also through Proton/Wine on Linux. Where it can't, system audio is recorded instead."
+              description="Takes voices straight from Windows games with Text hooking on."
             >
               <Switch
                 id="sentence-audio-hook"
@@ -205,8 +203,7 @@ export function SentenceAudioSection(): ReactNode {
           {!japanese && (
             <div className="settings-note">
               <p className="k-description">
-                For {language.name}, each line&apos;s clip is found by timing. Matching lines by their words, and word
-                audio, are for Japanese only for now.
+                For {language.name}, clips are matched by timing alone, without word audio.
               </p>
             </div>
           )}
@@ -217,10 +214,7 @@ export function SentenceAudioSection(): ReactNode {
           )}
           {japanese && !modelReady && (
             <div className="settings-note">
-              <p className="k-description">
-                Clean hooked clips work without this model. The fallback uses it to match words in system audio when a
-                game cannot provide clean clips.
-              </p>
+              <p className="k-description">Finds lines in system audio. Not needed for hooked clips.</p>
             </div>
           )}
           {japanese && modelReady && recogniserNote(status) && (
@@ -257,7 +251,7 @@ export function SentenceAudioSection(): ReactNode {
           <SettingsRow
             label="Audio field"
             controlId="sentence-audio-field"
-            description="The field in your note that gets the line's audio."
+            description="The note field for the line's audio."
           >
             <FieldInput
               id="sentence-audio-field"
@@ -290,7 +284,7 @@ export function SentenceAudioSection(): ReactNode {
                 <SettingsRow
                   label="Start offset"
                   controlId="sentence-audio-start"
-                  description="Milliseconds added to each clip's start. Negative starts it earlier."
+                  description="In milliseconds. Negative starts it earlier."
                 >
                   <NumberField
                     id="sentence-audio-start"
@@ -305,7 +299,7 @@ export function SentenceAudioSection(): ReactNode {
                 <SettingsRow
                   label="End offset"
                   controlId="sentence-audio-end"
-                  description="Milliseconds added to each clip's end. Negative ends it earlier."
+                  description="In milliseconds. Negative ends it earlier."
                 >
                   <NumberField
                     id="sentence-audio-end"
@@ -320,7 +314,7 @@ export function SentenceAudioSection(): ReactNode {
                 <SettingsRow
                   label="Seconds kept"
                   controlId="sentence-audio-seconds"
-                  description="How much audio is held in memory. A line's clip can only be cut while its audio is still held."
+                  description="Audio held in memory to cut clips from."
                 >
                   <NumberField
                     id="sentence-audio-seconds"

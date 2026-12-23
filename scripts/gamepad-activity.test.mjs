@@ -85,7 +85,7 @@ test('an active controller whose presses have no standard button is pointed out'
     mappingSource: 'Driver',
     rawButtons: [{ code: 'Button(300)', standard: null }]
   })
-  assert.match(rawInputHint([unmapped], 0), /standard layout/)
+  assert.match(rawInputHint([unmapped], 0), /can't use this controller's layout/)
   // One mapped button among them: the test lights up, nothing to explain.
   const mixed = pad(0, 'USB Joystick', {
     rawButtons: [

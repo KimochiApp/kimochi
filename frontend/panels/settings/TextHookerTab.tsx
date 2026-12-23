@@ -258,7 +258,7 @@ function HookSettingsSections({
               label="Auto align"
               controlId={id('align')}
               badge={badge('autoAlign')}
-              description="Finds the game's text with OCR as it changes, and keeps the card lined up with it at its size."
+              description="Keeps the card lined up with the game's text."
             >
               <Switch id={id('align')} checked={value.autoAlign} onCheckedChange={(on) => set('autoAlign', on)} />
             </SettingsRow>
@@ -290,15 +290,11 @@ function HookSettingsSections({
           label="Hook automatically"
           controlId={id('auto-hook')}
           badge={badge('autoHook')}
-          description="When the game starts, while Text hooking is on for it."
+          description="When a game with Text hooking on starts."
         >
           <Switch id={id('auto-hook')} checked={value.autoHook} onCheckedChange={(on) => set('autoHook', on)} />
         </SettingsRow>
-        <SettingsRow
-          label="Line delay"
-          badge={badge('flushMs')}
-          description="How long a line can pause before it counts as finished. Raise it if lines arrive in pieces."
-        >
+        <SettingsRow label="Line delay" badge={badge('flushMs')} description="Raise it if lines arrive in pieces.">
           <Select
             aria-label="Line delay"
             value={String(value.flushMs)}
@@ -313,7 +309,7 @@ function HookSettingsSections({
           label="Separate speaker names"
           controlId={id('speakers')}
           badge={badge('speakerNames')}
-          description="Tries to separate the speaker's name from their dialogue, where possible."
+          description="Splits names from dialogue, where possible."
         >
           <Switch id={id('speakers')} checked={value.speakerNames} onCheckedChange={(on) => set('speakerNames', on)} />
         </SettingsRow>
@@ -333,7 +329,7 @@ function HookSettingsSections({
           label="Join split lines"
           controlId={id('join')}
           badge={badge('joinLines')}
-          description="Tries to join lines that are split."
+          description="Where possible."
         >
           <Switch id={id('join')} checked={value.joinLines} onCheckedChange={(on) => set('joinLines', on)} />
         </SettingsRow>
@@ -341,7 +337,7 @@ function HookSettingsSections({
           label="Remove script codes"
           controlId={id('codes')}
           badge={badge('stripCodes')}
-          description="Asset and label names some engines leave in their text, such as chr01chr02 or $fx_shake."
+          description="Such as chr01chr02 or $fx_shake."
         >
           <Switch id={id('codes')} checked={value.stripCodes} onCheckedChange={(on) => set('stripCodes', on)} />
         </SettingsRow>
@@ -366,11 +362,7 @@ function HookCodes({ exe, game, hooked }: { exe: string; game: HookGame; hooked:
     if (hooked) await texthookInsert(code).catch((caught: unknown) => setError(String(caught)))
   }
   return (
-    <SettingsRow
-      stacked
-      label="Hook codes"
-      description="For games nothing useful hooks in. Added each time the game is hooked."
-    >
+    <SettingsRow stacked label="Hook codes" description="For games where hooking finds no text.">
       <div className="th-list">
         {codes.map((code) => (
           <div key={code} className="th-list-row">
@@ -429,11 +421,7 @@ function Replacements({ exe, game }: { exe: string; game: HookGame }): ReactNode
     }
   }
   return (
-    <SettingsRow
-      stacked
-      label="Replacements"
-      description="Applied to this game’s lines, in order, before they’re shown."
-    >
+    <SettingsRow stacked label="Replacements" description="Applied to this game’s lines, in order.">
       <div className="th-list">
         {rules.map((rule, index) => (
           <div key={index} className="th-list-row th-rule" data-off={rule.enabled === false || undefined}>
@@ -500,11 +488,7 @@ function Thread({ exe, hooked }: { exe: string; hooked: boolean }): ReactNode {
   return (
     <SettingsRow
       label="Dialogue thread"
-      description={
-        thread
-          ? 'Remembered for this game. Forget it to choose again from the screen.'
-          : 'Chosen from the screen when the game next shows text.'
-      }
+      description={thread ? 'Forget it to choose again.' : 'Chosen when the game next shows text.'}
     >
       {thread && (
         <>
@@ -625,7 +609,7 @@ function SessionRow({ game, manifest }: { game: HookGame; manifest: SessionsMani
     return (
       <SettingsRow
         label="No session yet"
-        description="With Auto switch sessions on (Sources), the game gets one when it’s next hooked."
+        description="Made when it’s next hooked, with Auto switch sessions (Sources) on."
       />
     )
   const current = manifest.activeId === session.id
@@ -753,7 +737,7 @@ function GamePage({ gameId, game, onDeleted }: { gameId: string; game: HookGame;
           ),
           text: <Replacements exe={exe} game={game} />,
           card: game.box ? (
-            <SettingsRow label="Card position" description="Where you dragged it, used with Auto align off.">
+            <SettingsRow label="Card position" description="Used with Auto align off.">
               <Button
                 size="sm"
                 onClick={() =>
@@ -828,7 +812,7 @@ function GamesRail({ open, onOpen }: { open: string | null; onOpen: (key: string
           <span className="k-row-label">Defaults</span>
         </button>
         <div className="th-rail-label">Games</div>
-        {list.length === 0 && <p className="th-rail-empty">Games you hook show up here, each with its own settings.</p>}
+        {list.length === 0 && <p className="th-rail-empty">Games you hook show up here.</p>}
         {named.map(({ key, name, exe }) => {
           // Games of the same name (two copies, or one engine's exe) show where each one is.
           const twins = named.filter((other) => other.name.toLowerCase() === name.toLowerCase())
@@ -887,9 +871,9 @@ function ShowCardRow({
   const { os } = useCapabilities()
   const key = lookupKeyName(lookupKey, os === 'macos')
   const descriptions: Record<HookCardShow, string> = {
-    always: 'Each hooked line shows on the card as it comes in.',
-    hold: `Hidden until you hold ${key} to read or look up the line. The key is set in Shortcuts & Controls.`,
-    never: 'Lines only go to the Log. Auto align doesn’t read the screen.'
+    always: 'Shows each line as it comes in.',
+    hold: `Hidden until you hold ${key}. Change the key in Shortcuts & Controls.`,
+    never: 'Lines only go to the Log.'
   }
   return (
     <SettingsRow label="Show card" badge={badge} description={descriptions[value]}>
@@ -919,7 +903,7 @@ function AgentScriptsRow(): ReactNode {
       controlId="th-agent-scripts"
       description={
         <>
-          Enables support for Agent scripts to help hook known games.{' '}
+          Help hook known games.{' '}
           <button type="button" className="th-inline-link" onClick={() => void openUrl(AGENT_SCRIPTS_URL)}>
             Browse all scripts
             <ArrowUpRight aria-hidden />
@@ -984,11 +968,7 @@ function CustomScriptsRows(): ReactNode {
   const scripts = found?.scripts.filter((s) => !s.helper) ?? []
   return (
     <SettingsSubgroup>
-      <SettingsRow
-        label="Custom scripts"
-        controlId="th-custom-scripts"
-        description="Enable this to use custom scripts files on your system."
-      >
+      <SettingsRow label="Custom scripts" controlId="th-custom-scripts" description="Use your own script files.">
         <Switch
           id="th-custom-scripts"
           checked={enabled}
@@ -1083,7 +1063,7 @@ function CustomScriptsRows(): ReactNode {
         open={confirming}
         onOpenChange={setConfirming}
         title="Turn on custom scripts?"
-        description="An Agent script runs code inside your game, with everything the game can reach on your computer. Kimochi only runs scripts you put in your scripts folder, and never downloads them. Only use scripts you wrote or trust."
+        description="A script runs code inside your game and can reach everything on your computer that the game can. Only use scripts you wrote or trust."
         confirmLabel="Turn on"
         onConfirm={() => {
           setConfirming(false)
@@ -1119,10 +1099,7 @@ function NativeAgentLaunchRow(): ReactNode {
   return (
     <SettingsRow
       label="Native Mac games"
-      description={
-        message ||
-        'Launch a game with an indexed Agent script. Close it first. Clearing the source unloads the hook and leaves the game running.'
-      }
+      description={message || 'Starts a game that has an Agent script. Close the game first.'}
     >
       <Button size="sm" disabled={busy} onClick={() => void launch()}>
         {busy ? 'Launching…' : 'Launch through Kimochi…'}
@@ -1150,7 +1127,7 @@ export function TextHookerTab(): ReactNode {
                 key="defaults"
                 className="th-page"
                 title="Text Hooker defaults"
-                description="Every game uses these unless it changes them. Choose a game to change its own."
+                description="For every game. Choose a game to change its own."
               >
                 <HookSettingsSections
                   scope={{ kind: 'defaults' }}
@@ -1163,7 +1140,7 @@ export function TextHookerTab(): ReactNode {
                       </>
                     ),
                     text: (
-                      <SettingsRow label="Replacements" description="Manage replacements in Log & Sessions.">
+                      <SettingsRow label="Replacements">
                         <Button size="sm" onClick={() => showSettingsTab('log')}>
                           Log & Sessions
                         </Button>

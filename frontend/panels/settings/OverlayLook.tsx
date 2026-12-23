@@ -225,7 +225,7 @@ export function OverlayLook(): ReactNode {
             onChange={(appearance) => void setStored({ ...look, appearance })}
           />
           {look.appearance === 'transparent' && (
-            <span className="overlay-look-note">Clicks on scanned text always go through to the game.</span>
+            <span className="overlay-look-note">Clicks always go to the game.</span>
           )}
         </div>
       </div>

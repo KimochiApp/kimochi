@@ -43,7 +43,7 @@ export function SmallTextFilter({
       <SettingsRow
         label="Filter out furigana and small text"
         controlId="ocr-filter-small"
-        description="Removes text much smaller than the main text."
+        description="Skips text much smaller than the rest."
       >
         {enabled && (
           <IconButton

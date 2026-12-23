@@ -188,7 +188,7 @@ function Picker({ onOpenChange, sourceId, app, appLabel, reason, onChoose }: Pro
         >
           {filter.trim()
             ? 'Try another name, or clear the filter.'
-            : 'This list excludes the window’s own program. Start another game and select Refresh, or Browse for its program.'}
+            : 'Start the game and select Refresh, or Browse for its program.'}
         </EmptyState>
       ) : (
         <div className="hp-list" role="listbox" aria-label="Running programs">

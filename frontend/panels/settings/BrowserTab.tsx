@@ -115,7 +115,7 @@ export function BrowserTab(): ReactNode {
         <div className="browser-hero-text">
           <h2 className="browser-hero-title">Read Japanese in pictures on the web</h2>
           <p className="browser-hero-summary">
-            Kimochi&rsquo;s OCR in Chrome, Edge, Brave, Arc and other Chromium browsers. Kimochi has to be running.
+            For Chrome, Edge and other Chromium browsers. Kimochi has to be running.
           </p>
         </div>
       </header>
@@ -123,15 +123,12 @@ export function BrowserTab(): ReactNode {
         <figure className="browser-demo">
           <BrowserDemoArt />
           <figcaption className="browser-demo-caption">
-            Click Kimochi in the toolbar, then a picture. Hold Shift over the text to look words up.
+            Click Kimochi in the toolbar, then a picture. Hold Shift to look words up.
           </figcaption>
         </figure>
         <Callout tone="warn" className="browser-needs">
           <p className="browser-needs-title">Your browser needs its own pop-up dictionary</p>
-          <p className="browser-needs-text">
-            The extension turns pictures into text on the page, and a dictionary extension in your browser looks the
-            words up. Any of these works:
-          </p>
+          <p className="browser-needs-text">It looks up the words Kimochi reads. Any of these works:</p>
           <span className="browser-needs-links">
             {DICTIONARIES.map((dictionary) => (
               <button
@@ -174,11 +171,7 @@ export function BrowserTab(): ReactNode {
         <SettingsRow
           label="Chrome Web Store"
           badge={STORE_LIVE ? undefined : <Badge tone="warn">Pending approval</Badge>}
-          description={
-            STORE_LIVE
-              ? 'Updates itself. Works in Chrome, Edge, Brave, Arc, Vivaldi and Opera.'
-              : 'The extension is waiting for Google to approve it. Until then, install it by hand below.'
-          }
+          description={STORE_LIVE ? 'Updates itself.' : 'Until Google approves it, install it by hand below.'}
         >
           {STORE_LIVE ? (
             <Button size="sm" variant="primary" onClick={() => visit(STORE_URL)}>
@@ -200,9 +193,9 @@ export function BrowserTab(): ReactNode {
 
       <SettingsSection
         title="Install by hand"
-        description="Load the extension from Kimochi's folder."
+
         grouped={false}
-        footnote="Kimochi refreshes the folder when it updates. After an update, click the reload arrow on Kimochi's card on the extensions page."
+        footnote="After Kimochi updates, click the reload arrow on its card on the extensions page."
       >
         <ol className="browser-steps k-settings-group">
           <Step n={1} title="Open your browser's extensions page">
@@ -212,9 +205,7 @@ export function BrowserTab(): ReactNode {
             <CopyValue value="chrome://extensions" label="address" />
           </Step>
           <Step n={2} title="Turn on Developer mode">
-            <span className="browser-step-detail">
-              The switch at the top right of the page (in Edge, in the left sidebar).
-            </span>
+            <span className="browser-step-detail">At the top right (in Edge, in the left sidebar).</span>
           </Step>
           <Step n={3} title="Click Load unpacked and choose this folder">
             {folder ? (
@@ -236,7 +227,7 @@ export function BrowserTab(): ReactNode {
           </Step>
           <Step n={4} title="Pin Kimochi and try it">
             <span className="browser-step-detail">
-              Pin it from the puzzle-piece menu, then click it (or press Alt+K) and click a picture with Japanese in it.
+              Pin it from the puzzle-piece menu, click it (or press Alt+K), then click a picture.
             </span>
           </Step>
         </ol>

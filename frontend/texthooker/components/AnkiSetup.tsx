@@ -270,11 +270,7 @@ export function AnkiSetup({ settings, connection, title, description }: Props) {
   return (
     <>
       <SettingsSection title={title ?? 'Cards from the pop-up'} description={description}>
-        <SettingsRow
-          label="Enable Mining"
-          controlId="anki-enabled"
-          description='Shows the "+" button in the lookup pop-up.'
-        >
+        <SettingsRow label="Enable Mining" controlId="anki-enabled" description='Adds a "+" button to the pop-up.'>
           <Switch
             id="anki-enabled"
             checked={settings.ankiEnabled}
@@ -312,15 +308,12 @@ export function AnkiSetup({ settings, connection, title, description }: Props) {
             options={withSaved(models, settings.ankiModelName).map((m) => ({ value: m, label: m }))}
           />
         </SettingsRow>
-        <SettingsRow label="Detect from Anki" description="Reads your Anki mining setup and fills in these settings.">
+        <SettingsRow label="Detect from Anki" description="Fills these in from your Anki setup.">
           <Button size="sm" onClick={() => void handleDetectClick()} disabled={detecting}>
             {detecting ? 'Detecting…' : 'Detect'}
           </Button>
         </SettingsRow>
-        <SettingsRow
-          label="Import from Yomitan"
-          description="Deck, note type and field mappings from a Yomitan settings export. Its tags join Card enhancement's."
-        >
+        <SettingsRow label="Import from Yomitan" description="From a Yomitan settings export.">
           <Button size="sm" onClick={() => void handleImportClick()}>
             Import…
           </Button>
@@ -438,18 +431,15 @@ export function AnkiSetup({ settings, connection, title, description }: Props) {
           title="Field mapping"
           description={
             <>
-              Type a Yomitan marker, <span className="k-mono">(sentence)</span>,{' '}
-              {japanese ? (
+              Type text, a Yomitan marker or <span className="k-mono">(sentence)</span>. With Sentence Audio on, also{' '}
+              <span className="k-mono">(sentence audio)</span>{' '}
+              {japanese && (
                 <>
-                  <span className="k-mono">(sentence audio)</span> or <span className="k-mono">(word audio)</span> (with
-                  Sentence Audio on, below), or
-                </>
-              ) : (
-                <>
-                  <span className="k-mono">(sentence audio)</span> (with Sentence Audio on, below), or
+                  {' '}
+                  or <span className="k-mono">(word audio)</span>{' '}
                 </>
               )}{' '}
-              literal text.
+              .
             </>
           }
         >

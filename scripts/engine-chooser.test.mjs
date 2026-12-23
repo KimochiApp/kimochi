@@ -155,10 +155,10 @@ test('every engine has a picture, and every picture file exists', async () => {
 test('a switch waiting for its download says the download goes on, and what looks words up meanwhile', async () => {
   const { pendingSwitchLine } = await load('engine-chooser.ts')
   const line = pendingSwitchLine('Hachidori', 'Built-in Yomitan')
-  assert.match(line, /^Hachidori keeps downloading in the background/)
+  assert.match(line, /^Kimochi switches to Hachidori once it’s downloaded\./)
   assert.match(line, /Built-in Yomitan looks words up until then\.$/)
   const first = pendingSwitchLine('Built-in Yomitan', null)
-  assert.match(first, /starts using it once it’s ready/)
+  assert.match(first, /starts using Built-in Yomitan once it’s downloaded/)
   assert.doesNotMatch(first, /until then/, 'a first run has no engine to fall back on')
 })
 

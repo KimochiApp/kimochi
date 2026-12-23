@@ -81,7 +81,7 @@ export function DebugInfoSection(): ReactNode {
   return (
     <SettingsSection
       title="Debug info"
-      description="Include this when you report a problem. Tokens, keys, e-mail addresses and your user name are left out."
+      description="For problem reports. Tokens, keys, e-mail addresses and your user name are left out."
       footnote={
         outcome && (
           <span role="status" className={outcome.tone === 'danger' ? 'about-debug-error' : undefined}>
@@ -90,19 +90,13 @@ export function DebugInfoSection(): ReactNode {
         )
       }
     >
-      <SettingsRow
-        label="Copy debug info"
-        description="Kimochi's version, your system and displays, the OCR engine and dictionary, Kimochi's windows and recent errors, as text."
-      >
+      <SettingsRow label="Copy debug info" description="Your system, Kimochi's setup and recent errors, as text.">
         <Button size="sm" disabled={busy !== null} onClick={() => void copy()}>
           {copied ? <Check /> : <ClipboardCopy />}
           {busy === 'copy' ? 'Gathering…' : copied ? 'Copied' : 'Copy'}
         </Button>
       </SettingsRow>
-      <SettingsRow
-        label="Save debug bundle"
-        description="The same, with Kimochi's recent logs, in a zip file to attach to a GitHub issue."
-      >
+      <SettingsRow label="Save debug bundle" description="The same with recent logs, as a zip for a GitHub issue.">
         <Button size="sm" disabled={busy !== null} onClick={() => void save()}>
           <FileArchive />
           {busy === 'save' ? 'Saving…' : 'Save…'}
@@ -111,7 +105,7 @@ export function DebugInfoSection(): ReactNode {
       <SettingsRow
         label="Verbose logging"
         controlId="about-verbose-logging"
-        description="Records more detail, such as window focus changes, every scan, and memory and CPU use every few seconds. Stays on for a day, even if Kimochi or the computer restarts. Turn it on, make the problem happen, then save a bundle."
+        description="Logs more for a day, such as every scan and window focus change. Turn it on, make the problem happen, then save a bundle."
       >
         <Switch id="about-verbose-logging" checked={verbose} onCheckedChange={toggleVerbose} />
       </SettingsRow>

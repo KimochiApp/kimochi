@@ -169,7 +169,7 @@ test('a lapsed or failing subscription is explained; a healthy one, a grant or l
   assert.match(
     planNotice({ billing: { source: 'subscription', status: 'past_due', graceEnd: '2026-12-07T09:00:00Z' } }, true)
       .text,
-    /stays on until Dec 7;/
+    /stays on until Dec 7\./
   )
   assert.equal(planNotice(sub('canceled', null), false).title, 'Kimochi Cloud has ended')
   assert.equal(planNotice(sub('incomplete_expired', null), false).title, 'Kimochi Cloud has ended')

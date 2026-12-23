@@ -64,7 +64,7 @@ export function DictionaryProfileSection(): ReactNode {
     <SettingsSection title="Dictionaries">
       <SettingsRow
         label={inUse ? `Yomitan profile: ${inUse.name} (${profileLanguageName(inUse.language)})` : 'Yomitan profile'}
-        description="Each account looks words up with its own Yomitan profile. Choose it in Settings → Account."
+        description="Each account has its own."
       >
         <Button size="sm" onClick={() => showSettingsTab('account')}>
           Account settings
@@ -85,9 +85,7 @@ export function AccountDictionaryProfile(): ReactNode {
     <div className="account-inset">
       <div className="account-inset-box">
         <p className="account-inset-note">
-          {profiles
-            ? 'Lookups use this Yomitan profile while this account is in use.'
-            : 'The Yomitan profile shows once Yomitan has started.'}
+          {profiles ? 'Used for this account’s lookups.' : 'Shows once Yomitan has started.'}
         </p>
         <div className="account-inset-line">
           <DictionaryEngineIcon engine="yomitan" className="account-inset-icon" />
@@ -113,8 +111,8 @@ export function AccountDictionaryProfile(): ReactNode {
         </div>
         {mismatch && (
           <Callout tone="warn">
-            {mismatch.name} looks words up in {profileLanguageName(mismatch.language)}, and you’re learning{' '}
-            {language.name}. Choose another profile, or change its language in Yomitan’s settings.
+            {mismatch.name} looks words up in {profileLanguageName(mismatch.language)}, but you’re learning{' '}
+            {language.name}. Choose another profile, or change its language in Yomitan.
           </Callout>
         )}
         {error && <Callout tone="danger">{error}</Callout>}

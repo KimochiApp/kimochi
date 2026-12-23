@@ -475,10 +475,7 @@ export function RadialMenuSection({ withShortcut = false }: { withShortcut?: boo
   )
 
   return (
-    <SettingsSection
-      title="Radial menu"
-      description={`What the radial menu holds, clockwise from the top: up to ${RADIAL_MENU_MAX} items.`}
-    >
+    <SettingsSection title="Radial menu" description={`Up to ${RADIAL_MENU_MAX} items, clockwise from the top.`}>
       <RadialPreview
         items={shown}
         selected={selected}

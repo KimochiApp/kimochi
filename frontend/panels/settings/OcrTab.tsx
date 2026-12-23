@@ -63,12 +63,12 @@ function watcherName(watcher: Watcher): string {
 function autoOcrDescription(ocrMode: OcrMode, watcher: Watcher): string {
   const reader = OCR_MODES[ocrMode]?.name ?? 'the selected engine'
   if (watcher.kind === 'text' && watcher.because === 'selected') {
-    return `Reads the screen again whenever its text changes. ${reader} watches for new text and reads it.`
+    return `${reader} watches for new text and reads it.`
   }
   if (watcher.kind === 'image') {
-    return `Reads the screen again whenever it changes. With no local text engine here, Kimochi watches for the picture changing, then ${reader} reads it. Download PaddleOCR in the engine list above to watch for text instead.`
+    return `${reader} reads the screen whenever the picture changes. Download PaddleOCR above to watch for text instead.`
   }
-  return `Reads the screen again whenever its text changes. ${watcherName(watcher)} watches for new text, then ${reader} reads it once it settles.`
+  return `${watcherName(watcher)} watches for new text, then ${reader} reads it.`
 }
 
 export function OcrTab(): ReactNode {
@@ -132,10 +132,7 @@ export function OcrTab(): ReactNode {
           <SettingsSubgroup>
             <div id={advancedPanel}>
               {watcherChoiceApplies(ocrMode, engines, language.code) && (
-                <SettingsRow
-                  label="Watch the screen with"
-                  description="The local engine that notices new text before the selected engine reads it. Automatic picks the best one."
-                >
+                <SettingsRow label="Watch the screen with" description="Notices new text to read.">
                   <Select
                     aria-label="Watch the screen with"
                     value={watcherOptions.some((o) => o.value === watcherChoice) ? watcherChoice : 'auto'}
@@ -147,7 +144,7 @@ export function OcrTab(): ReactNode {
               <SettingsRow
                 label="Adaptive polling"
                 controlId="ocr-adaptive"
-                description="Looks more often while text is moving and backs off once it settles."
+                description="Checks more often while text is moving."
               >
                 <Switch
                   id="ocr-adaptive"
@@ -155,10 +152,7 @@ export function OcrTab(): ReactNode {
                   onCheckedChange={(checked) => updateAutoOCR({ adaptivePollingEnabled: checked })}
                 />
               </SettingsRow>
-              <SettingsRow
-                label="Settle after"
-                description="Identical readings in a row before the text is recognised."
-              >
+              <SettingsRow label="Settle after" description="Identical readings in a row before text is read.">
                 <Select
                   aria-label="Settle after"
                   value={autoOCRSettings.stableObservations.toString()}
@@ -166,10 +160,7 @@ export function OcrTab(): ReactNode {
                   options={SETTLE_OPTIONS}
                 />
               </SettingsRow>
-              <SettingsRow
-                label="Give up waiting after"
-                description="Text that never stops animating is recognised anyway after this long."
-              >
+              <SettingsRow label="Give up waiting after" description="Then reads text that is still animating.">
                 <Select
                   aria-label="Give up waiting after"
                   value={autoOCRSettings.maxCandidateAgeMs.toString()}
@@ -179,7 +170,7 @@ export function OcrTab(): ReactNode {
               </SettingsRow>
               <SettingsRow
                 label="Minimum time between requests"
-                description="A floor on how often an online engine is called. Only the latest line is kept. Local engines that watch the screen themselves aren't limited."
+                description="For online engines. Only the latest line is kept."
               >
                 <Select
                   aria-label="Minimum time between requests"
@@ -188,10 +179,7 @@ export function OcrTab(): ReactNode {
                   options={MIN_SPACING_OPTIONS}
                 />
               </SettingsRow>
-              <SettingsRow
-                label="Base poll interval"
-                description="How often to check for screen changes. With adaptive polling, the starting interval."
-              >
+              <SettingsRow label="Base poll interval" description="How often to check for screen changes.">
                 <Select
                   aria-label="Base poll interval"
                   value={autoOCRSettings.pollInterval.toString()}

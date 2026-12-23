@@ -36,7 +36,7 @@ export function GameCursorRow(): ReactNode {
   const description =
     enabled && status?.error
       ? status.error
-      : 'For games that hide the pointer even while it moves: loads a small helper into the selected game window. Avoid it with online games that use anti-cheat.'
+      : 'Loads a small helper into the game. Avoid it with online games that use anti-cheat.'
   return (
     <SettingsRow label="Keep the mouse cursor visible in games" controlId="game-cursor" description={description}>
       <Switch id="game-cursor" checked={enabled} onCheckedChange={(checked) => void setEnabled(checked)} />

@@ -38,13 +38,13 @@ const LINKS = [
   },
   {
     label: 'Documentation',
-    description: 'Guides for every source, OCR engine and dictionary.',
+    description: 'Guides and setup help.',
     url: 'https://docs.kimochiapp.com',
     icon: <BookOpen />
   },
   {
     label: 'Discord',
-    description: 'Ask questions, share setups and suggest features.',
+    description: 'Questions, setups and ideas.',
     url: 'https://discord.gg/vdMge6TBZQ',
     icon: <MessagesSquare />
   },
@@ -106,10 +106,7 @@ export function AboutTab(): ReactNode {
         <div className="about-identity">
           <h2 className="about-name">Kimochi</h2>
           {version && <p className="about-version k-num">Version {version}</p>}
-          <p className="about-summary">
-            Read and play in Japanese: on-screen OCR, pop-up dictionaries and a reading log, beside any game or visual
-            novel.
-          </p>
+          <p className="about-summary">Read and play games and visual novels in Japanese.</p>
         </div>
       </header>
 

@@ -64,9 +64,9 @@ export function LanguageTab(): ReactNode {
       : null
 
   return (
-    <SettingsPage title="Language" description="Choose the language you're learning and scanning with Kimochi.">
+    <SettingsPage title="Language" description="The language you're learning.">
       <SettingsSection>
-        <SettingsRow label="Language" description="Kimochi reads and looks up text in this language.">
+        <SettingsRow label="Language">
           <LanguagePicker
             value={language.code}
             onValueChange={(code) => {
@@ -91,7 +91,7 @@ export function LanguageTab(): ReactNode {
 
       {!currentReads && (
         <Callout tone="warn">
-          {ocrModeInfo(ocrMode).name}, the OCR engine in use, can&apos;t read {language.name}.
+          {ocrModeInfo(ocrMode).name}can&apos;t read {language.name}.
           <Button size="sm" onClick={() => showSettingsTab('ocr')}>
             Choose another engine
           </Button>
@@ -100,11 +100,7 @@ export function LanguageTab(): ReactNode {
 
       <SettingsSection
         title="Supported OCR engines"
-        description={
-          switchNote
-            ? `These are the engines that work with ${language.name}. ${switchNote}`
-            : `These are the engines that work with ${language.name}.`
-        }
+        description={switchNote}
         footnote={others.length > 0 ? `Can't read ${language.name}: ${names(others)}.` : undefined}
       >
         {readers.map((mode) => {

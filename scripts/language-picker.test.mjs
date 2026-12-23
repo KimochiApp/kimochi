@@ -44,8 +44,8 @@ test('the notes come from the traits, and Japanese reads as before', () => {
   assert.deepEqual(languageNotes(languageOf('ja')), [
     'Written in kanji and kana.',
     'Words are written without spaces between them.',
-    'Vertical text is looked for as well as horizontal.',
-    'Furigana, the small readings beside kanji, can be filtered out of scans.'
+    'Vertical text is read too.',
+    'Furigana can be filtered out of scans.'
   ])
   assert.deepEqual(languageNotes(languageOf('es')), [
     'Written in the Latin alphabet.',
@@ -105,10 +105,10 @@ test('the welcome guide asks for the language straight after the intro', async (
 test('the Language page names the engine Kimochi switched to', () => {
   assert.equal(
     engineSwitchNote('MeikiOCR', 'Google Lens', 'Thai', false),
-    "Kimochi switched to Google Lens, because MeikiOCR can't read Thai."
+    "Switched to Google Lens: MeikiOCR can't read Thai."
   )
   assert.equal(
     engineSwitchNote('OneOCR', 'MeikiOCR', 'Japanese', true),
-    'Kimochi switched back to MeikiOCR, the engine you last used for Japanese.'
+    'Switched back to MeikiOCR, your last engine for Japanese.'
   )
 })

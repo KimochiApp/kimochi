@@ -181,11 +181,11 @@ export function downloadPrompt(status: ModelStatus): { title: string; descriptio
   if (status.engine === 'screenai')
     return {
       title: 'Download Screen AI from Google?',
-      description: `No browser on this computer has Screen AI, so Kimochi will download it from Google (${size}). It runs on this computer; nothing you scan is sent anywhere.`
+      description: `The download is ${size}. It runs on this computer; nothing you scan is sent anywhere.`
     }
   return {
     title: `Download ${status.name}?`,
-    description: `${status.name} needs its model, which is ${size}. It will be downloaded now; scans with ${status.name} start once it finishes.`
+    description: `Its model is ${size}. Scans with ${status.name} start once it’s downloaded.`
   }
 }
 

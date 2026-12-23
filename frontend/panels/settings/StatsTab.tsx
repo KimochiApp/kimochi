@@ -52,21 +52,15 @@ export interface StatsApiStatus {
 
 export function StatsTab(): ReactNode {
   return (
-    <SettingsPage
-      title="Stats"
-      description="How reading time is counted, and a local API other apps can send reading sessions to."
-    >
+    <SettingsPage title="Stats">
       <WithReaderSettings>
         {(settings) => (
           <div className="texthooker">
-            <SettingsSection
-              title="Reading time"
-              footnote="Choose which stats the Log's footer shows from the Log's ⋯ menu."
-            >
+            <SettingsSection title="Reading time" footnote="Choose the Log footer's stats in the Log's ⋯ menu.">
               <SettingsRow
                 label="Max time per line"
                 controlId="log-afk"
-                description="The maximum amount of time Kimochi will count for you reading a single line."
+                description="Longer pauses count only up to this."
               >
                 <NumberField
                   id="log-afk"
@@ -81,7 +75,7 @@ export function StatsTab(): ReactNode {
               <SettingsRow
                 label="Ignore skipped lines"
                 controlId="log-skip-fast"
-                description="Lines that flash by under a second apart don't count."
+                description="Lines under a second apart don't count."
               >
                 <Switch
                   id="log-skip-fast"
@@ -89,7 +83,7 @@ export function StatsTab(): ReactNode {
                   onCheckedChange={(v) => void updateSettings({ skipFastLines: v })}
                 />
               </SettingsRow>
-              <SettingsRow label="Day starts at" description="Reading before this hour counts toward the day before.">
+              <SettingsRow label="Day starts at" description="Earlier reading counts toward the day before.">
                 <Select
                   aria-label="Day starts at"
                   value={String(settings.dayStartHour)}
@@ -147,14 +141,11 @@ function LocalApiSection(): ReactNode {
   const noKeyOnLan = api.lan && !api.apiKey
 
   return (
-    <SettingsSection
-      title="Local API"
-      description="Other apps can send reading sessions to Kimochi and read your stats, like AnkiConnect does for Anki."
-    >
+    <SettingsSection title="Local API" description="For apps that add reading sessions or show your stats.">
       <SettingsRow
         label="Let other apps send and read stats"
         controlId="stats-api-enabled"
-        description="Runs a small server while it is on. Off by default."
+        description="Runs a small server on this computer."
       >
         <Switch id="stats-api-enabled" checked={api.enabled} onCheckedChange={(enabled) => update({ enabled })} />
       </SettingsRow>
@@ -165,12 +156,12 @@ function LocalApiSection(): ReactNode {
               <Callout tone="danger">{status.error}</Callout>
             </div>
           ) : status?.running && address ? (
-            <SettingsRow label="Address" description="Running. Apps send their requests here.">
+            <SettingsRow label="Address" description="Running.">
               <code className="cli-command">{address}</code>
               <CopyButton text={address} />
             </SettingsRow>
           ) : null}
-          <SettingsRow label="Port" controlId="stats-api-port" description="From 1024 to 65535. The default is 4649.">
+          <SettingsRow label="Port" controlId="stats-api-port" description="1024 to 65535. Default: 4649.">
             <NumberField
               id="stats-api-port"
               value={api.port}
@@ -192,13 +183,13 @@ function LocalApiSection(): ReactNode {
                   value: 'local',
                   icon: <Monitor />,
                   label: 'This computer only',
-                  detail: 'Apps running on this computer.'
+                  detail: 'Only apps running here.'
                 },
                 {
                   value: 'lan',
                   icon: <Wifi />,
                   label: 'Devices on my network',
-                  detail: 'Phones, tablets and other computers on your local network too.'
+                  detail: 'Phones, tablets and other computers too.'
                 }
               ]}
             />
@@ -207,15 +198,15 @@ function LocalApiSection(): ReactNode {
             <div className="settings-note">
               <Callout tone={noKeyOnLan ? 'danger' : 'warn'}>
                 {noKeyOnLan
-                  ? 'Anyone on your network can read your stats and add to them. Set a key so only your apps can.'
-                  : 'Devices on your network can reach Kimochi on this port. Only those with the key can use it.'}
+                  ? 'Anyone on your network can read and add to your stats. Set a key to stop that.'
+                  : 'Devices on your network can connect with the key.'}
               </Callout>
             </div>
           )}
           <SettingsRow
             label="API key"
             controlId="stats-api-key"
-            description="Optional. When set, every request must send Authorization: Bearer <key>."
+            description="Optional. Apps send it as Authorization: Bearer <key>."
           >
             <Input
               id="stats-api-key"
@@ -252,7 +243,7 @@ function LocalApiSection(): ReactNode {
           )}
         </SettingsSubgroup>
       )}
-      <SettingsRow label="API reference" description="Every endpoint, with curl examples: docs.kimochiapp.com">
+      <SettingsRow label="API reference" description="docs.kimochiapp.com">
         <IconButton
           label="Open the stats API reference"
           size="sm"

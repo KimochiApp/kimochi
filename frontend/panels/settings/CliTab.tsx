@@ -36,12 +36,12 @@ const PASTE: Record<Os, string> = {
 
 function examples(os: Os): { command: string; what: string }[] {
   return [
-    { command: 'kimochi status', what: 'What Kimochi is reading, with which engine, and the open session.' },
-    { command: 'kimochi scan --wait', what: 'Scan the source now and print the text it read.' },
-    { command: 'kimochi log --follow', what: 'Print every new line of the Log as it comes in.' },
-    { command: 'kimochi session switch "Persona 5"', what: 'Open another session by name.' },
+    { command: 'kimochi status', what: 'The source, engine and open session.' },
+    { command: 'kimochi scan --wait', what: 'Scan now and print the text.' },
+    { command: 'kimochi log --follow', what: 'Print new Log lines as they come in.' },
+    { command: 'kimochi session switch "Persona 5"', what: 'Open a session by name.' },
     { command: 'kimochi ocr meikiocr', what: 'Switch the OCR engine.' },
-    { command: PASTE[os], what: "Add the clipboard's text to the Log as a line." }
+    { command: PASTE[os], what: "Add the clipboard's text to the Log." }
   ]
 }
 
@@ -73,7 +73,7 @@ function describe(status: CliStatus | null, os: Os): string {
   if (!status) return 'Checking…'
   if (status.builtIn) return `It came with this install: ${status.path}.`
   if (status.installed) return `Installed at ${status.path}.`
-  if (status.stale) return `${status.path} runs another copy of Kimochi. Install it again to use this one.`
+  if (status.stale) return `${status.path} runs another copy of Kimochi. Install again to use this one.`
   if (os === 'macos') return "Adds a link at /usr/local/bin/kimochi. macOS asks for an administrator's password."
   if (os === 'windows') return 'Adds a kimochi command to your user PATH.'
   return 'Adds a link at ~/.local/bin/kimochi.'
@@ -122,10 +122,7 @@ export function CliTab(): ReactNode {
   })()
 
   return (
-    <SettingsPage
-      title="Command line"
-      description="Drive Kimochi from a terminal or a script. The command starts Kimochi when it isn't running."
-    >
+    <SettingsPage title="Command line" description="Control Kimochi from a terminal or script.">
       <SettingsSection title="The kimochi command" grouped={false}>
         <div className="k-settings-group">
           <SettingsRow
@@ -147,16 +144,7 @@ export function CliTab(): ReactNode {
         {status?.installed && os === 'windows' && !status.note && <Callout>Open a new terminal to use it.</Callout>}
       </SettingsSection>
 
-      <SettingsSection
-        title="Examples"
-        description="Add --json to any command for output a script can read."
-        footnote={
-          <>
-            Every command, the events <code className="cli-inline">kimochi watch</code> streams, and scripting recipes
-            are in the guide.
-          </>
-        }
-      >
+      <SettingsSection title="Examples" description="Add --json for output a script can read.">
         {examples(os).map(({ command, what }) => (
           <SettingsRow key={command} label={<code className="cli-command">{command}</code>} description={what}>
             <CopyButton text={command} />

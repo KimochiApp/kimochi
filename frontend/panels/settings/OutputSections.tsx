@@ -10,7 +10,7 @@ export function OutputSections() {
     webSocketUrl: 'ws://localhost:6677'
   })
   return (
-    <SettingsSection title="Output" description="Send OCR scans and hooked lines to other tools.">
+    <SettingsSection title="Output" description="Send text to other tools.">
       <SettingsRow label="Copy scans to clipboard" controlId="texthooker-out-clipboard">
         <Switch
           id="texthooker-out-clipboard"
@@ -20,7 +20,7 @@ export function OutputSections() {
       </SettingsRow>
       <SettingsRow
         label="Copy hooked lines to clipboard"
-        description="Each new line from the Text Hooker, after the Log's line filter and duplicate check."
+        description="Only lines the Log keeps."
         controlId="texthooker-out-hook-clipboard"
       >
         <Switch

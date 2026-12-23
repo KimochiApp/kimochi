@@ -40,7 +40,7 @@ export function TextHookerCardSection(): ReactNode {
       <HookCardLookRow />
       {/* A Transparent card has nothing more to set (Text Hooker → Card style hides it too). */}
       {!alignLocked && (
-        <SettingsRow label="Auto align, text size and opacity are set in Text Hooker settings">
+        <SettingsRow label="Auto align, text size and opacity">
           <Button size="sm" onClick={open}>
             Text Hooker settings
           </Button>

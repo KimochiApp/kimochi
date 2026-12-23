@@ -291,7 +291,7 @@ function DictionaryDetail({
         <Callout tone="warn" id={reasonId}>
           {unsupported}{' '}
           {dictionaryEngineRunsOn(engine)
-            ? 'Yomitan and the Yomitan API look up words in every language Kimochi reads.'
+            ? 'Yomitan and the Yomitan API work with every language.'
             : 'Yomitan has the same pop-up, settings and Anki mining.'}
         </Callout>
       )}
@@ -440,14 +440,13 @@ export function DictionaryChooser({
           <Callout tone="neutral">
             {dictionaryEngineRunsOn(standIn) ? (
               <>
-                {DICTIONARY_ENGINES[standIn].name} is chosen on this computer, but it doesn’t read {language.name}, so{' '}
-                {DICTIONARY_ENGINES[active].name} looks words up while you learn it. {DICTIONARY_ENGINES[standIn].name}{' '}
-                comes back when you switch to a language it reads.
+                {DICTIONARY_ENGINES[standIn].name} doesn’t read {language.name}, so {DICTIONARY_ENGINES[active].name} is
+                used until you switch to a language it reads.
               </>
             ) : (
               <>
-                {DICTIONARY_ENGINES[standIn].name} is chosen on this computer, but it doesn’t run on this system yet, so{' '}
-                {DICTIONARY_ENGINES[active].name} looks words up in its place.
+                {DICTIONARY_ENGINES[standIn].name} doesn’t run on this system yet, so {DICTIONARY_ENGINES[active].name}{' '}
+                is used instead.
               </>
             )}
           </Callout>

@@ -46,13 +46,13 @@ export function OverlayTab(): ReactNode {
   const filterSmallText = textOverlayGrouping.filterSmallText ?? true
 
   return (
-    <SettingsPage title="Overlay" description="What Kimochi draws over your source, and how it looks.">
+    <SettingsPage title="Overlay" description="What Kimochi draws over your source.">
       <SettingsSection title="Overlay">
         {!gaming && (
           <SettingsRow
             label="Overlay enabled"
             controlId="ocr-live-overlay"
-            description="Draws scanned text over your source, to look its words up where they are."
+            description="Look up words right on your source."
           >
             <Switch
               id="ocr-live-overlay"
@@ -61,11 +61,7 @@ export function OverlayTab(): ReactNode {
             />
           </SettingsRow>
         )}
-        <SettingsRow
-          label="Group text into regions"
-          controlId="ocr-grouping"
-          description="Marks nearby lines with one shared box to hover, instead of a box for each line."
-        >
+        <SettingsRow label="Group text into regions" controlId="ocr-grouping" description="One box for nearby lines.">
           <Switch
             id="ocr-grouping"
             checked={textOverlayGrouping.enabled}
@@ -89,11 +85,11 @@ export function OverlayTab(): ReactNode {
           disabled={locked}
           description={
             locked
-              ? 'Always on while Hover card appearance is Transparent: you can’t see the text, so it never takes your clicks. Hold Shift to look words up.'
+              ? 'Always on while Hover card appearance is Transparent. Hold Shift to look words up.'
               : (clickThrough
-                  ? 'Clicks on scanned text go to the game. Hold Shift to light up text, look words up and click them.'
-                  : 'Scanned text lights up as you hover it and takes your clicks. Hold Shift to look words up.') +
-                (cardLocked ? ' The Text Hooker’s card lets clicks through while its look is Transparent.' : '')
+                  ? 'Hold Shift to look words up or click them.'
+                  : 'Scanned text takes your clicks. Hold Shift to look words up.') +
+                (cardLocked ? ' The Text Hooker’s card lets clicks through while Transparent.' : '')
           }
         >
           <Switch
@@ -106,7 +102,7 @@ export function OverlayTab(): ReactNode {
         <SettingsRow
           label="Exclude overlay from screen recording"
           controlId="ocr-exclude-capture"
-          description="Hides the overlay and pop-ups from captures, so Kimochi doesn't read its own text."
+          description="So Kimochi doesn't read its own text."
         >
           <Switch
             id="ocr-exclude-capture"
@@ -120,10 +116,7 @@ export function OverlayTab(): ReactNode {
         <JapaneseFilterRow />
       </SettingsSection>
 
-      <SettingsSection
-        title="Overlay appearance"
-        description="How scanned text is marked on your source, the card it turns into when you hover it, and the dictionary pop-up."
-      >
+      <SettingsSection title="Overlay appearance">
         <OverlayLook />
         <SettingsRow
           label="Underline Notebook entries"
@@ -140,7 +133,7 @@ export function OverlayTab(): ReactNode {
           <SettingsRow
             label="Outline the word being looked up"
             controlId="ocr-match-outline"
-            description="Only for Transparent: shows a faint outline over the word being looked up, as Read along does."
+            description="Only for Transparent."
           >
             <Switch
               id="ocr-match-outline"

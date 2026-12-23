@@ -22,26 +22,21 @@ export function BoldWordSection(): ReactNode {
 
   return (
     <SettingsSection>
-      <SettingsRow
-        label="Bold the word"
-        controlId="card-bold-word"
-        description="Makes the word you looked up bold in the card's sentence, just where you found it."
-      >
+      <SettingsRow label="Bold the word" controlId="card-bold-word" description="In the card's sentence.">
         <Switch id="card-bold-word" checked={enabled} onCheckedChange={(on) => void save(on)} />
       </SettingsRow>
       {enabled && ownNotes && (
         <div className="settings-note">
           <Callout>
             <span>
-              {DICTIONARY_ENGINES[engine].name} fills in its own cards, so this only applies to cards added from the
-              Yomitan API pop-up.{' '}
+              Only for cards from the Yomitan API pop-up.{' '}
               {yomitanTemplates ? (
                 <>
-                  To bold the word in {DICTIONARY_ENGINES[engine].name}&apos;s cards, set the sentence field to{' '}
+                  For {DICTIONARY_ENGINES[engine].name}, set the sentence field to{' '}
                   <code>{'{cloze-prefix}<b>{cloze-body}</b>{cloze-suffix}'}</code> in its Anki settings.
                 </>
               ) : (
-                <>Bold the word with {DICTIONARY_ENGINES[engine].name}&apos;s own Anki settings instead.</>
+                <>For {DICTIONARY_ENGINES[engine].name}, use its own Anki settings.</>
               )}
             </span>
           </Callout>

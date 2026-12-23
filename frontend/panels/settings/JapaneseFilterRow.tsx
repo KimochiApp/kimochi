@@ -34,8 +34,8 @@ function filterWording(language: Pick<Language, 'name' | 'scripts'>): Wording {
       off: 'Every line is kept.',
       noJapanese: `Lines without ${what} are dropped.`,
       mostlyNonJapanese: letters
-        ? 'Also drops lines that are mostly numbers and symbols, like OCR noise.'
-        : `Also drops lines with only a little ${what}, like OCR noise.`
+        ? 'Also drops lines of mostly numbers and symbols.'
+        : `Also drops lines with only a little ${what}.`
     }
   }
 }
