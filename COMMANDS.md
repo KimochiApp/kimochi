@@ -805,7 +805,7 @@ mouse button on macOS is the exception, above).
 **Gamepad is owned by Rust, not the webview.** Emits `gamepad`
 `{gamepads, activeGamepadIndex, buttonStates, axisStates, overlayNavigation, backend}` in the shape of
 `src/renderer/src/hooks/useGamepad.ts`; `backend` names what reads the controllers
-(`windows-gaming-input`, `dualsense-hid`, `xinput`, `iokit` or `evdev`). The active controller is
+(`windows-gaming-input`, `dualsense-hid`, `xinput`, `iokit`, `switch-hid` or `evdev`). The active controller is
 `gamepadSettings.preferredGamepadIndex` while that one is connected, else the one a button was last
 pressed on, else the first (`pick_active`), so a silent virtual pad listed first (Steam Input,
 DS4Windows, ViGEm) does not hide the real one. Each of `gamepads` also carries what it sends right
@@ -833,6 +833,15 @@ The primary index and last press apply across the combined list. The event's `ba
 the active pad. The connection log includes `bus` (`usb` or `bluetooth`) for HID pads.
 Their `buttonStates` has 25 slots. Positions 17–22 stay false (reserved for Steam Deck controls),
 23 is the touchpad click and 24 is the mic button. Short Bluetooth reports have no mic bit.
+
+**macOS: Switch Pro Controller.** `gamepad_switch.rs` reads the Nintendo Switch Pro Controller
+(`057e:2009`) from its HID input reports, on its own IOKit thread; every other pad stays with
+gilrs. macOS puts the pad in its full report (`0x30`), whose contents its HID descriptor does not
+describe: gilrs got nothing over Bluetooth and the report's counter as buttons 1 to 8 over USB.
+The simple Bluetooth report (`0x3f`) is read too, and nothing is written to the pad. It takes
+gilrs's place in the list as the DualSense does on Windows (`gamepad_slots.rs`), and gilrs's events
+for it are dropped. Buttons go by position, so the lower one (B on the pad) is index 0. Capture is
+not reported. Where the sticks rest is learned from the reports.
 
 **Unverified:**
 gilrs reads HID through IOKit, and whether events arrive on a plain polling thread

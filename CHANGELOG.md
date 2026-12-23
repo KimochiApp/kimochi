@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- macOS: the **Nintendo Switch Pro Controller** now works, over Bluetooth and USB-C. Before, Kimochi listed it but saw no presses over Bluetooth, and random ones over USB-C. Thanks to Hilichiu for the report!
+
 ## [1.5.5] - 2026-12-23
 
 - **Settings** is quicker to read: descriptions on every page are much shorter and to the point. Nothing about how the settings work has changed

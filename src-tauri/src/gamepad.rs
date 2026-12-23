@@ -44,6 +44,14 @@ mod xinput;
 #[path = "gamepad_dualsense.rs"]
 mod dualsense;
 
+#[cfg(target_os = "macos")]
+#[path = "gamepad_switch.rs"]
+mod switch_pro;
+
+#[cfg(any(windows, target_os = "macos"))]
+#[path = "gamepad_slots.rs"]
+mod slots;
+
 /// What one tick read from the controllers, whichever backend read them.
 struct Tick {
     backend: &'static str,
@@ -102,6 +110,10 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
         // has switched it to its full Bluetooth report.
         #[cfg(windows)]
         let mut dualsense = dualsense::Reader::default();
+        // A Switch Pro Controller is read from its HID reports (gamepad_switch.rs): gilrs reads
+        // nothing from one over Bluetooth and noise over USB.
+        #[cfg(target_os = "macos")]
+        let mut switch_pro = switch_pro::Reader::start();
         // Without gilrs there is nothing to read. (On Windows the poll runs anyway: an XInput
         // controller can still connect.)
         #[cfg(not(windows))]
@@ -174,13 +186,21 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
             let timeout = IDLE_TICK;
             #[cfg(windows)]
             let timeout = if dualsense.connected() { POLL_TICK } else { timeout };
+            #[cfg(target_os = "macos")]
+            let timeout = if switch_pro.connected() { POLL_TICK } else { timeout };
             if let Some(gilrs) = gilrs.as_mut() {
                 // Wake as soon as input arrives rather than on a fixed frame, so a stick sweeping
                 // the controller menu is reported the moment it moves. The timeout keeps hotplug
                 // and settings current while nothing is pressed; MIN_TICK lets a burst of events
                 // settle into one tick instead of one tick each.
                 if let Some(event) = gilrs.next_event_blocking(Some(timeout)) {
-                    raw.note(gilrs, &event);
+                    #[cfg(target_os = "macos")]
+                    let read_here = switch_pro.reads(gilrs, &event);
+                    #[cfg(not(target_os = "macos"))]
+                    let read_here = false;
+                    if !read_here {
+                        raw.note(gilrs, &event);
+                    }
                 }
                 let since = last_tick.elapsed();
                 if since < MIN_TICK {
@@ -189,6 +209,10 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
                 last_tick = Instant::now();
                 // Drain the queue so connect/disconnect and button state stay current.
                 while let Some(event) = gilrs.next_event() {
+                    #[cfg(target_os = "macos")]
+                    if switch_pro.reads(gilrs, &event) {
+                        continue;
+                    }
                     raw.note(gilrs, &event);
                 }
             } else {
@@ -208,6 +232,8 @@ pub fn start(app: &tauri::AppHandle, service: &Shared) {
                 _ if xinput.is_none() && dualsense.connected() => {
                     dualsense.read(gilrs.as_ref(), &mut raw, preferred, &mut logged_pads)
                 }
+                #[cfg(target_os = "macos")]
+                Some(gilrs) if switch_pro.connected() => switch_pro.read(gilrs, &mut raw, preferred, &mut logged_pads),
                 Some(gilrs) => read_gilrs(gilrs, &mut raw, preferred, &mut logged_pads),
                 #[cfg(windows)]
                 None => match xinput.as_mut() {
