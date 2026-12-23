@@ -283,6 +283,11 @@ pub fn update_mouse_guard(app: &tauri::AppHandle, service: &Service) {
     update_hover_focus(app);
 }
 
+/// Whether the pointer on one of our windows has the foreground for now (`update_hover_focus`).
+pub fn hover_leased() -> bool {
+    HOVER_LEASE.load(Ordering::Relaxed)
+}
+
 /// Follows the `popupTakesFocus` setting (the cursor poll reads it).
 pub fn set_popup_takes_focus(on: bool) {
     CARDS_TAKE_FOCUS.store(on, Ordering::Relaxed);

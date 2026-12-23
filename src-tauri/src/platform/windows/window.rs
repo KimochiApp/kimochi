@@ -623,6 +623,13 @@ fn is_panel(hwnd: HWND) -> bool {
     PANELS.lock().unwrap().contains(&(hwnd.0 as usize))
 }
 
+/// Whether the foreground is with one of the overlay's windows (which the reader never puts there
+/// by hand, unlike the main window), or with nobody.
+pub fn overlay_in_front() -> bool {
+    let foreground = unsafe { GetForegroundWindow() };
+    foreground.is_invalid() || is_panel(foreground)
+}
+
 fn editing(hwnd: HWND) -> bool {
     EDITING.lock().unwrap().contains(&(hwnd.0 as usize))
 }

@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- Windows: leaving a lookup with the controller now gives the game its focus back more reliably. Sometimes the overlay closed but the game ignored the controller until you clicked it with the mouse, and every lookup after that ended the same way
+
 ## [1.5.4] - 2026-12-22
 
 - **Notebook** names and terms now show in the overlay: they're underlined, in your highlight colour, in the game's text and on the Text Hooker's card, and each one is looked up as a single word, even if no dictionary has it. Point at one with your lookup key, or step to it with a controller, and its Notebook card opens instead of the dictionary pop-up. It works with every dictionary, and in the full-screen dictionary too

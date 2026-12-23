@@ -1065,9 +1065,7 @@ fn pending_return() -> std::sync::MutexGuard<'static, Option<(u32, Instant)>> {
 
 fn reactivate(app: &tauri::AppHandle, pid: u32) {
     if !crate::game_pause::paused() {
-        let _ = app.run_on_main_thread(move || {
-            let _ = crate::platform::activate_process(pid);
-        });
+        activate(app, pid);
         return;
     }
     // Paused by the reader (Pause game): the game is to stay paused, so it is not resumed to take its focus
@@ -1088,10 +1086,93 @@ fn reactivate(app: &tauri::AppHandle, pid: u32) {
             );
             return;
         }
-        let _ = app.run_on_main_thread(move || {
-            let _ = crate::platform::activate_process(pid);
-        });
+        activate(&app, pid);
     });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn activate(app: &tauri::AppHandle, pid: u32) {
+    let _ = app.run_on_main_thread(move || {
+        let _ = crate::platform::activate_process(pid);
+    });
+}
+
+/// The game a hand-back is under way for, or did not reach: still the one to return to if the
+/// controls open again meanwhile, with the overlay in front.
+#[cfg(target_os = "windows")]
+static UNRETURNED: Mutex<Option<u32>> = Mutex::new(None);
+
+#[cfg(target_os = "windows")]
+fn unreturned() -> std::sync::MutexGuard<'static, Option<u32>> {
+    UNRETURNED.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// When the foreground is looked at after a hand-back, each from the one before: the game is
+/// activated again if the overlay still has it, or took it back.
+#[cfg(target_os = "windows")]
+const RETURN_CHECKS: [Duration; 4] =
+    [Duration::from_millis(100), Duration::from_millis(150), Duration::from_millis(300), Duration::from_millis(600)];
+
+/// Windows can refuse a foreground change, and the overlay left in front keeps the controller and
+/// the keyboard from the game until the reader clicks it. So the hand-back is checked, and tried
+/// again for as long as the overlay (or nothing) is in front: never over another application or
+/// Kimochi's own ordinary windows, which the reader opened, nor once the controls are open again.
+#[cfg(target_os = "windows")]
+fn activate(app: &tauri::AppHandle, pid: u32) {
+    *unreturned() = Some(pid);
+    let attempt = move |app: &tauri::AppHandle| {
+        let _ = app.run_on_main_thread(move || {
+            if !navigating() {
+                let _ = crate::platform::activate_process(pid);
+            }
+        });
+    };
+    attempt(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut tries = 1;
+        for (index, wait) in RETURN_CHECKS.iter().enumerate() {
+            std::thread::sleep(*wait);
+            // Opened again: that open has taken the game over from here.
+            if navigating() {
+                return;
+            }
+            if crate::platform::overlay_in_front() {
+                // The mouse on a pop-up took it, and gives it back by itself.
+                if crate::platform::hover_leased() {
+                    break;
+                }
+                if index + 1 < RETURN_CHECKS.len() {
+                    attempt(&app);
+                    tries += 1;
+                }
+            } else if crate::platform::frontmost_pid() != Some(pid) {
+                break;
+            }
+        }
+        let returned = crate::platform::frontmost_pid() == Some(pid);
+        if !crate::platform::overlay_in_front() {
+            unreturned().take();
+        }
+        // The usual case says nothing.
+        if !returned || tries > 1 {
+            crate::debug_report::record_now(json!({
+                "check": "controller-nav-return", "returned": returned, "tries": tries,
+                "overlayInFront": crate::platform::overlay_in_front(),
+            }));
+        }
+    });
+}
+
+/// The application to hand focus back to when the controls open with no other one in front: with
+/// the overlay there (`overlay`), the game it was not handed back to, else the source's. With one
+/// of Kimochi's ordinary windows in front, none: the reader was there, not in the game.
+#[cfg(any(target_os = "windows", test))]
+fn return_without_front(overlay: bool, unreturned: Option<u32>, source: Option<u32>, ours: u32) -> Option<u32> {
+    if !overlay {
+        return None;
+    }
+    unreturned.or(source).filter(|pid| *pid != ours)
 }
 
 /// The game the menu would have handed focus back to while the reader had it paused: it gets it
@@ -1229,6 +1310,16 @@ pub fn set_navigation(app: &tauri::AppHandle, active: bool, take_focus: bool) ->
             if let Some(pid) = crate::platform::frontmost_pid().filter(|pid| *pid != ours) {
                 *remembered = Some(pid);
             }
+            #[cfg(target_os = "windows")]
+            {
+                let late = unreturned().take();
+                if remembered.is_none() {
+                    let selection = app.state::<Shared>().selection.lock().unwrap().clone();
+                    let source =
+                        selection.as_deref().and_then(kimochi_capture::SourceId::parse).and_then(|id| id.pid());
+                    *remembered = return_without_front(crate::platform::overlay_in_front(), late, source, ours);
+                }
+            }
             let handle = app.clone();
             // The overlay is what takes focus, never the main window: the menu is drawn
             // over the game, and the reader's other windows stay behind it.
@@ -1306,8 +1397,9 @@ pub fn set_navigation(app: &tauri::AppHandle, active: bool, take_focus: bool) ->
 pub fn release_if_elsewhere(app: &tauri::AppHandle, front: Option<u32>, source: Option<u32>) {
     // The reader went somewhere else while the game waited for a button to come up: leave
     // them there.
-    if front.is_some_and(|front| front != crate::flatpak::own_pid()) {
-        pending_return().take();
+    // The game itself in front is no such move: Kimochi's own activation may still be on its way.
+    if let Some(front) = front.filter(|front| *front != crate::flatpak::own_pid()) {
+        pending_return().take_if(|(pid, _)| *pid != front);
     }
     if !navigating() {
         return;
@@ -1657,6 +1749,15 @@ mod tests {
         assert!(!rising_edges(&deck, &deck)[17]);
         assert_eq!(rising_edges(&[true, false], &[false, false, true]), [true, false]);
     }
+    #[test]
+    fn opening_with_the_overlay_in_front_still_knows_the_game_to_return_to() {
+        assert_eq!(return_without_front(true, Some(7), Some(8), 1), Some(7), "the hand-back that did not arrive");
+        assert_eq!(return_without_front(true, None, Some(8), 1), Some(8), "else the source's game");
+        assert_eq!(return_without_front(true, None, Some(1), 1), None, "never Kimochi itself");
+        assert_eq!(return_without_front(true, None, None, 1), None, "a display source names no game");
+        assert_eq!(return_without_front(false, Some(7), Some(8), 1), None, "an ordinary Kimochi window is in front");
+    }
+
     #[test]
     fn panel_focus_transfer_ignores_late_blur_from_previous_window() {
         let mut owner = None;

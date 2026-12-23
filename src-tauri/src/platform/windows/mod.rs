@@ -56,7 +56,7 @@ mod workspace;
 pub use cli::run_cli;
 pub use icon::app_icon_png;
 pub use magpie::{report as scaler_report, watch as watch_scaler, Change as ScalerChange};
-pub use mouseguard::{set_keyboard_guard, set_popup_takes_focus, sync_mouse_buttons};
+pub use mouseguard::{hover_leased, set_keyboard_guard, set_popup_takes_focus, sync_mouse_buttons};
 pub use mouseguard::{start_mouse_guard, stop_mouse_guard, update_mouse_guard};
 pub use sources::{
     front_window, frontmost_app, frontmost_pid, picker_sources, scaled_full_screen, shown_frame_info, source_spaces,
@@ -64,7 +64,8 @@ pub use sources::{
 };
 pub use window::{
     activate_process, activate_self, activate_window, bounds, ignore_key_menu, inspect, make_panel, order_front,
-    panel_cursor, panel_pointer, place, promote_to_key, raise_over_fullscreen, start_fullscreen_watch,
+    overlay_in_front, panel_cursor, panel_pointer, place, promote_to_key, raise_over_fullscreen,
+    start_fullscreen_watch,
 };
 pub use workspace::observe_workspace;
 

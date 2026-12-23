@@ -2133,6 +2133,43 @@ try {
       assert.equal((await truth()).page, before + 1, 'Space advanced the game')
       return true
     })
+    // The controller's lookup and menu take the foreground and hand it back as they close.
+    const nav = (active) => invoke(overlay, 'controller_nav', { active })
+    const front = () => JSON.parse(desktop('windows')).find((x) => x.foreground)
+    const overlayWindow = () =>
+      JSON.parse(desktop('windows')).find((x) => x.pid === app && x.title === 'Kimochi OCR Overlay')
+    await check('controller-opened-over-the-overlay-returns-to-the-game', async () => {
+      await focusGame()
+      desktop('focus', overlayWindow().hwnd)
+      await until(async () => front()?.hwnd === overlayWindow().hwnd, 2000)
+      const { previousPid } = await nav(true)
+      await sleep(300)
+      await nav(false)
+      await until(async () => front()?.hwnd === t.hwnd, 2500)
+      return { previousPid }
+    })
+    await check('controller-hand-back-is-tried-again', async () => {
+      await focusGame()
+      await nav(true)
+      await until(async () => front()?.hwnd === overlayWindow().hwnd, 2000)
+      const { hwnd } = overlayWindow()
+      await nav(false)
+      // The overlay in front again at once, as when Windows refuses the change.
+      desktop('focus', hwnd)
+      await until(async () => front()?.hwnd === t.hwnd, 2500)
+      return true
+    })
+    await check('controller-hand-back-leaves-kimochi-in-front', async () => {
+      await focusGame()
+      await nav(true)
+      await sleep(300)
+      await nav(false)
+      await activateMain()
+      await sleep(1500)
+      assert.equal(front()?.title, 'Kimochi', 'the main window the reader opened stays in front')
+      await focusGame()
+      return true
+    })
     const chatDir = path.join(root, 'chat')
     await check('keys-typed-into-another-app-do-not-reach-the-game', async () => {
       spawn(path.join(root, 'Desktop.exe'), ['game', chatDir, 'Kimochi E2E Chat'], {

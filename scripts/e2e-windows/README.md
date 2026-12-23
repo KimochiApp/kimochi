@@ -148,7 +148,7 @@ afterwards, like the game is left open; Alt+Shift+A (or Q) with the game in fron
 | `scroll` | With any dictionary engine: the wheel, and the scrollbar's arrows, track and thumb, scroll the pop-up, also with Windows sending the wheel to the focused window. By default the game stays in front and only its raw input may hear them; with `KIMOCHI_E2E_POPUP_FOCUS=on` (the `popupTakesFocus` setting) nothing reaches it | #488 |
 | `auto`, `windows` | Auto OCR follows text; move/resize then fresh alignment; long minimise waits; restore resumes; closing stops it | #29 |
 | `quickshot` | Open, Esc with a game focused, second press, draw + Enter reads only the game | #32 |
-| `focus` | A hover leaves the game in front; Space after a lookup reaches the game; Ctrl/Space typed into a second window ("Kimochi E2E Chat") don't move a game that reads keys while it believes it is active | #38 (#27) |
+| `focus` | A hover leaves the game in front; Space after a lookup reaches the game; Ctrl/Space typed into a second window ("Kimochi E2E Chat") don't move a game that reads keys while it believes it is active; the controller's hand-back reaches the game when the overlay already had the focus or takes it again, and never covers a Kimochi window the reader opened | #38 (#27) |
 | `keys` | The bound shortcut's key-down never reaches the game; how many pages an (unbound) Ctrl chord would skip, for #16 | #16, #19 |
 | `alt` | A lone Alt on the main window starts no menu loop (`GetGUIThreadInfo`) and WebView2 still answers | #36 |
 | `selfocr` | A display scan draws no overlay text over Kimochi's own main window | #35 |
