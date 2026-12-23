@@ -1475,7 +1475,7 @@ async fn linux_window_geometry(
 
 /// Route Escape and Return to the region editor while it is open; see `hotkeys::set_region_keys`.
 #[tauri::command]
-fn region_keys(app: tauri::AppHandle, on: bool) -> Reply<()> {
+fn region_keys(app: tauri::AppHandle, on: bool) -> Reply<Value> {
     game_pause::send(if on {
         game_pause::Input::Hold(game_pause::Reason::RegionEditor)
     } else {
@@ -1486,9 +1486,11 @@ fn region_keys(app: tauri::AppHandle, on: bool) -> Reply<()> {
     #[cfg(target_os = "linux")]
     if platform::wayland_layer_overlay() || platform::gamescope::active() {
         let window = app.get_webview_window("overlay").ok_or("overlay unavailable")?;
-        return platform::region_keyboard(&window, on);
+        platform::region_keyboard(&window, on)?;
+        return Ok(json!({ "page": platform::gamescope::settled_page(on) }));
     }
-    hotkeys::set_region_keys(&app, on)
+    hotkeys::set_region_keys(&app, on)?;
+    Ok(Value::Null)
 }
 
 /// Open (`true`) or close the controller menu's navigation mode; see
@@ -1510,7 +1512,12 @@ fn controller_nav(app: tauri::AppHandle, active: bool, take_focus: Option<bool>)
         if opening || (active && result.is_err()) {
             debug_report::record_now(platform::gamescope::nav_opened(&lease, &result));
         }
-        return json!({"previousPid": previous, "gamescopeInput": result.is_ok(), "error": result.err()});
+        return json!({
+            "previousPid": previous,
+            "gamescopeInput": result.is_ok(),
+            "error": result.err(),
+            "page": platform::gamescope::settled_page(active),
+        });
     }
     let previous = gamepad::set_navigation(&app, active, take_focus.unwrap_or(true));
     json!({ "previousPid": previous })

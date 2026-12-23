@@ -38,6 +38,7 @@ pub mod dictionary_images;
 pub mod gamescope;
 mod gamescope_focus;
 mod gamescope_handoff;
+mod gamescope_output;
 mod gamescope_touch;
 pub mod gaming_launch;
 pub mod gaming_sources;

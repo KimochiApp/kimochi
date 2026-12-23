@@ -195,6 +195,9 @@ the current mode. Compact bounds and the forced pin are not saved to settings.
 Selecting a full-screen source or entering full screen switches to Mini mode once
 the source is visible and settled. Expanding manually lasts until a new full-screen
 transition or a different source; leaving full screen does not force expansion.
+In Gaming Mode, `controller_nav(true)` and `region_keys(true)` also answer `page: {window, viewport}` (CSS
+pixels) when taking the input resizes the overlay (a 4K output); `ui/native.js` waits for the page to
+measure that before anything is laid out on it (`ui/viewport-settled.ts`).
 On Windows, `region_keys(true)` hides the main window; `false` restores it only
 if it was visible when editing began. Windows modal navigation intercepts its
 keyboard input and takes focus on the overlay, returning focus on close. Hovering

@@ -525,8 +525,12 @@ pub mod desktop {
             Ok(Self { conn, screen, root, atoms })
         }
 
-        /// The root window's size, root pixels.
+        /// The root window's size now, root pixels. The connection's own setup only has the size
+        /// it had when Kimochi connected, which a dock or a resolution change leaves behind.
         pub fn root_rect(&self) -> PxRect {
+            if let Some(now) = self.conn.get_geometry(self.root).ok().and_then(|c| c.reply().ok()) {
+                return PxRect::new(0, 0, i32::from(now.width), i32::from(now.height));
+            }
             let s = &self.conn.setup().roots[self.screen];
             PxRect::new(0, 0, i32::from(s.width_in_pixels), i32::from(s.height_in_pixels))
         }

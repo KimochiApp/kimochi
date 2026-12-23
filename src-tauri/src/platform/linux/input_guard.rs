@@ -93,11 +93,12 @@ pub fn run_watchdog(xid: u32) {
 }
 fn clear(xid: u32) -> Result<(), String> {
     let (conn, _) = x11rb::connect(None).map_err(|e| e.to_string())?;
-    for name in [&b"STEAM_INPUT_FOCUS"[..], b"STEAM_OVERLAY"] {
+    // An overlay without the claim is Gamescope's external overlay again (`gamescope::claim`).
+    for (name, value) in [(&b"STEAM_INPUT_FOCUS"[..], 0), (b"GAMESCOPE_EXTERNAL_OVERLAY", 1), (b"STEAM_OVERLAY", 0)] {
         let atom = conn.intern_atom(false, name).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?.atom;
         // The window may already be gone with Kimochi; then there is nothing to clear.
         let _ = conn
-            .change_property32(PropMode::REPLACE, xid, atom, AtomEnum::CARDINAL, &[0])
+            .change_property32(PropMode::REPLACE, xid, atom, AtomEnum::CARDINAL, &[value])
             .map_err(|e| e.to_string())?
             .check();
     }

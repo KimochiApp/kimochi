@@ -12,6 +12,7 @@
 
 import { SETTINGS_DEFAULTS, withDefaults } from './settings.js'
 import { fallbackCapabilities, normalizeCapabilities } from './capabilities.js'
+import { viewportSettled } from './viewport-settled.js'
 
 const tauri = globalThis.__TAURI__
 const core = tauri?.core
@@ -249,18 +250,23 @@ export const placeOverlay = (rect) => invoke('place_overlay', { rect })
 export const pointerDisplay = () => invoke('pointer_display')
 /** The pointer in desktop points and the display under it: `{x, y, display}`, or null. */
 export const pointerLocation = () => optional('pointer_location', {}, null)
+/** `result`, once the page has the size it says the overlay takes with the input (`page`). */
+async function settled(result) {
+  await viewportSettled(window, result?.page)
+  return result
+}
 /**
  * Escape and Return as global shortcuts while the region editor is open (`region-key` events):
  * the overlay never holds the keyboard, so this is how they reach it.
  */
-export const regionKeys = (on) => optional('region_keys', { on })
+export const regionKeys = async (on) => settled(await optional('region_keys', { on }))
 /**
  * Controller mode on or off. On: native stops dispatching gamepad bindings and reports raw
  * input as `controller-nav` events, reports the arrow keys, Return and Escape as
  * `controller-key` events, and takes focus from the game. Off: all of that is undone and the
  * game gets its focus back.
  */
-export const controllerNav = (active) => invoke('controller_nav', { active })
+export const controllerNav = async (active) => settled(await invoke('controller_nav', { active }))
 /**
  * "Pause the game while reading": the reasons the overlay holds the game paused right now
  * (`lookup`, `navigation`, `regionEditor`). Sent every 500 ms while any is held and once with

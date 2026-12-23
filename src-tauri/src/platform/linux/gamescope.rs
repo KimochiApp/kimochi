@@ -169,6 +169,7 @@ pub fn nav_opened(lease: &Result<(), String>, input: &Result<(), String>) -> ser
 /// on every change, and again every few seconds for a window that has (re)loaded since. A
 /// managed main window stays mapped behind the game, so WebKit calls it visible and keeps
 /// painting its animations at the display's rate; the main window pauses them while false.
+/// The same thread notices the output changing (`refit`).
 pub fn watch_shown(app: &tauri::AppHandle) {
     if !active() {
         return;
@@ -177,7 +178,14 @@ pub fn watch_shown(app: &tauri::AppHandle) {
     let spawned = std::thread::Builder::new().name("kimochi-gamescope-shown".into()).spawn(move || {
         let mut last = None;
         let mut since = 0u32;
+        let mut output = overlay_fit(false);
         loop {
+            let fits = overlay_fit(false);
+            if fits != output {
+                output = fits;
+                let target = app.clone();
+                let _ = app.run_on_main_thread(move || refit(&target));
+            }
             let now = shown();
             since += 1;
             if last != Some(now) || since >= 20 {
@@ -315,16 +323,7 @@ fn input(window: &tauri::WebviewWindow, on: bool) -> Result<(), String> {
         // minimum (Yomitan: 720x480) otherwise forces compositor rescaling while
         // XWayland still reports the larger viewport, offsetting touch targets.
         window.set_min_size(Some(tauri::LogicalSize::new(1., 1.))).map_err(|e| e.to_string())?;
-        if let Some(monitor) = super::x11::monitors().first() {
-            let scale = super::x11::scale();
-            let rect = monitor.rect;
-            window
-                .set_position(tauri::LogicalPosition::new(f64::from(rect.x) / scale, f64::from(rect.y) / scale))
-                .map_err(|e| e.to_string())?;
-            window
-                .set_size(tauri::LogicalSize::new(f64::from(rect.width) / scale, f64::from(rect.height) / scale))
-                .map_err(|e| e.to_string())?;
-        }
+        fill_screen(window)?;
     }
     if managed_controls(window) {
         prepare_control(window)?;
@@ -337,12 +336,7 @@ fn input(window: &tauri::WebviewWindow, on: bool) -> Result<(), String> {
     }
     window.set_focusable(on).map_err(|e| e.to_string())?;
     if window.label() == "overlay" {
-        // Guarded before it is claimed, so a claim is never left without its guard.
-        if on {
-            super::input_guard::renew(super::window::xid(window)?);
-        } else {
-            super::input_guard::release();
-        }
+        return claim(window, on);
     }
     property(window, b"STEAM_OVERLAY", u32::from(on))?;
     property(window, b"STEAM_INPUT_FOCUS", u32::from(on))?;
@@ -350,6 +344,153 @@ fn input(window: &tauri::WebviewWindow, on: bool) -> Result<(), String> {
         super::gamescope_touch::show(window.app_handle());
     }
     Ok(())
+}
+
+/// The overlay holds Gamescope's input (`claim`).
+static CLAIMED: AtomicBool = AtomicBool::new(false);
+/// Released, but still painted as the Steam overlay until its window has the new size.
+static SETTLING: AtomicBool = AtomicBool::new(false);
+/// How long the overlay's window gets to redraw at a new size before Gamescope paints it another way.
+const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Take or release Gamescope's input for the overlay.
+///
+/// Gamescope paints an external overlay and the Steam overlay separately: the first unscaled, the
+/// second scaled to fill the output. A window that is both is drawn twice, and unless it is
+/// exactly the output's size the two copies differ in size and place. So it is only ever one of
+/// them: the Steam overlay while it holds input (which only that one can), else the external one.
+fn claim(window: &tauri::WebviewWindow, on: bool) -> Result<(), String> {
+    // Guarded before it is claimed, so a claim is never left without its guard.
+    if on {
+        super::input_guard::renew(super::window::xid(window)?);
+    } else {
+        super::input_guard::release();
+    }
+    let was = CLAIMED.swap(on, Ordering::SeqCst);
+    if on {
+        property(window, b"STEAM_OVERLAY", 1)?;
+        property(window, b"STEAM_INPUT_FOCUS", 1)?;
+        property(window, b"GAMESCOPE_EXTERNAL_OVERLAY", 0)?;
+        return fit_overlay(window);
+    }
+    property(window, b"STEAM_INPUT_FOCUS", 0)?;
+    let resized = overlay_fit(true) != overlay_fit(false);
+    fit_overlay(window)?;
+    if SETTLING.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    if was && resized {
+        SETTLING.store(true, Ordering::SeqCst);
+        // Still scaled to fit until it has its new size: unscaled, the old one is a small copy
+        // in the output's corner.
+        let window = window.clone();
+        glib::timeout_add_once(RESIZE_SETTLE, move || {
+            SETTLING.store(false, Ordering::SeqCst);
+            if !CLAIMED.load(Ordering::SeqCst) {
+                if let Err(error) = unclaimed(&window) {
+                    eprintln!("Gamescope overlay: {error}");
+                }
+            }
+        });
+        return Ok(());
+    }
+    unclaimed(window)
+}
+fn unclaimed(window: &tauri::WebviewWindow) -> Result<(), String> {
+    property(window, b"GAMESCOPE_EXTERNAL_OVERLAY", 1)?;
+    property(window, b"STEAM_OVERLAY", 0)
+}
+
+/// The overlay window's size in X pixels and its page zoom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct OverlayFit {
+    width: u32,
+    height: u32,
+    zoom: f64,
+}
+/// The Steam overlay is scaled to the output, and the pointer and touch reach it in X pixels, so
+/// it is the X screen's size. The external overlay is not scaled: it is the output's size, zoomed
+/// so that the page still measures the X screen and every coordinate in it stays the same.
+fn fit(screen: (u32, u32), output: Option<(u32, u32)>, claimed: bool) -> OverlayFit {
+    let (width, height) = output.filter(|_| !claimed).unwrap_or(screen);
+    OverlayFit { width, height, zoom: f64::from(width) / f64::from(screen.0.max(1)) }
+}
+fn overlay_fit(claimed: bool) -> Option<OverlayFit> {
+    let rect = super::x11::monitors().first()?.rect;
+    let screen = (rect.width.max(1) as u32, rect.height.max(1) as u32);
+    Some(fit(screen, super::gamescope_output::size(screen), claimed))
+}
+/// What the overlay's page measures once it holds input, for the page to wait for before it lays
+/// anything out (`ui/viewport-settled.ts`). None where taking the input does not resize it.
+pub fn settled_page(on: bool) -> Option<serde_json::Value> {
+    if !on || !active() {
+        return None;
+    }
+    let claimed = overlay_fit(true)?;
+    if overlay_fit(false)? == claimed {
+        return None;
+    }
+    let width = f64::from(claimed.width) / super::x11::scale();
+    Some(serde_json::json!({ "window": width, "viewport": width / claimed.zoom }))
+}
+/// Size the overlay for the output as it is now.
+fn fit_overlay(window: &tauri::WebviewWindow) -> Result<(), String> {
+    static APPLIED: Mutex<Option<OverlayFit>> = Mutex::new(None);
+    let Some(fit) = overlay_fit(CLAIMED.load(Ordering::SeqCst)) else { return Ok(()) };
+    if APPLIED.lock().unwrap_or_else(|e| e.into_inner()).replace(fit) == Some(fit) {
+        return Ok(());
+    }
+    let scale = super::x11::scale();
+    window.set_zoom(fit.zoom).map_err(|e| e.to_string())?;
+    window.set_position(tauri::LogicalPosition::new(0., 0.)).map_err(|e| e.to_string())?;
+    window
+        .set_size(tauri::LogicalSize::new(f64::from(fit.width) / scale, f64::from(fit.height) / scale))
+        .map_err(|e| e.to_string())?;
+    crate::debug_report::record_now(serde_json::json!({
+        "check": "gamescope-overlay-fit",
+        "width": fit.width,
+        "height": fit.height,
+        "zoom": fit.zoom,
+        "claimed": CLAIMED.load(Ordering::SeqCst),
+    }));
+    Ok(())
+}
+/// The overlay's place in desktop units: the whole screen, whatever its window measures.
+pub fn overlay_bounds(window: &tauri::WebviewWindow) -> Option<kimochi_capture::Rect> {
+    if !active() || window.label() != "overlay" {
+        return None;
+    }
+    Some(super::x11::monitors().first()?.rect.to_desktop(super::x11::scale()))
+}
+/// Place the overlay, which always covers the screen. False for any other window.
+pub fn place_overlay(window: &tauri::WebviewWindow) -> Result<bool, String> {
+    if !active() || window.label() != "overlay" {
+        return Ok(false);
+    }
+    fit_overlay(window).map(|()| true)
+}
+/// Fit every full-screen window to the output again: the Deck was docked or undocked, or the
+/// display's resolution changed.
+fn refit(app: &tauri::AppHandle) {
+    for window in app.webview_windows().into_values() {
+        let result = if window.label() == "overlay" {
+            fit_overlay(&window)
+        } else if controls(&window) && window.is_visible().unwrap_or(false) {
+            fill_screen(&window)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = result {
+            eprintln!("Gamescope output change: {}: {error}", window.label());
+        }
+    }
+}
+/// Cover the X screen, for a window Gamescope scales to the output.
+fn fill_screen(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let Some(monitor) = super::x11::monitors().into_iter().next() else { return Ok(()) };
+    let rect = monitor.rect.to_desktop(super::x11::scale());
+    window.set_position(tauri::LogicalPosition::new(rect.x, rect.y)).map_err(|e| e.to_string())?;
+    window.set_size(tauri::LogicalSize::new(rect.width, rect.height)).map_err(|e| e.to_string())
 }
 fn hide_controls(window: &tauri::WebviewWindow) -> Result<(), String> {
     for other in window.app_handle().webview_windows().into_values() {
@@ -384,19 +525,8 @@ fn property(window: &tauri::WebviewWindow, name: &[u8], value: u32) -> Result<()
 
 pub fn make_overlay(window: &tauri::WebviewWindow) -> Result<(), String> {
     property(window, b"GAMESCOPE_EXTERNAL_OVERLAY", 1)?;
-    // Gamescope renders one full-output external overlay. Keep its geometry
-    // independent from the source stream's pixel dimensions and ordinary panels.
-    if let Some(monitor) = super::x11::monitors().first() {
-        let scale = super::x11::scale();
-        let r = monitor.rect;
-        window
-            .set_position(tauri::LogicalPosition::new(f64::from(r.x) / scale, f64::from(r.y) / scale))
-            .map_err(|e| e.to_string())?;
-        window
-            .set_size(tauri::LogicalSize::new(f64::from(r.width) / scale, f64::from(r.height) / scale))
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    // Its geometry follows the output, not the source stream's pixel dimensions or ordinary panels.
+    fit_overlay(window)
 }
 
 /// Explicit editor/controller reading mode owns input until closed. Passive
@@ -521,6 +651,21 @@ pub fn yield_to_steam(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod input_tests {
     use super::*;
+    #[test]
+    fn the_external_overlay_covers_a_4k_output_and_keeps_its_page_size() {
+        let (screen, output) = ((1920, 1080), Some((3840, 2160)));
+        assert_eq!(fit(screen, output, false), OverlayFit { width: 3840, height: 2160, zoom: 2. });
+        // Scaled by Gamescope while it holds input, so the pointer's X pixels are its own.
+        assert_eq!(fit(screen, output, true), OverlayFit { width: 1920, height: 1080, zoom: 1. });
+    }
+    #[test]
+    fn the_overlay_is_the_screens_size_where_the_output_matches_or_is_unknown() {
+        let deck = OverlayFit { width: 1280, height: 800, zoom: 1. };
+        for claimed in [false, true] {
+            assert_eq!(fit((1280, 800), Some((1280, 800)), claimed), deck);
+            assert_eq!(fit((1280, 800), None, claimed), deck);
+        }
+    }
     #[test]
     fn the_gaming_mode_environment_names_the_distribution_and_machine() {
         let vars = |key: &str| match key {

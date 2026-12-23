@@ -55,6 +55,9 @@ pub fn place(w: &tauri::WebviewWindow, r: Rect) -> Result<(), String> {
     if w.label() == "overlay" {
         crate::debug_report::count("overlay-placed");
     }
+    if super::gamescope::place_overlay(w)? {
+        return Ok(());
+    }
     if super::gnome::pin_supported(w.label()) && super::gnome::eligible_popup_session() {
         // Set before first map, so the bridge never races the first lookup, and so the Shell
         // can say where the window is (a display capture blanks it, `gnome::own_frames`).
@@ -87,6 +90,9 @@ pub fn bounds(w: &tauri::WebviewWindow) -> Result<Rect, String> {
         if let Ok(rect) = super::gnome::own_bounds(w) {
             return Ok(rect);
         }
+    }
+    if let Some(rect) = super::gamescope::overlay_bounds(w) {
+        return Ok(rect);
     }
     let scale = w.scale_factor().map_err(|e| e.to_string())?;
     let position = if super::layer::available() {
