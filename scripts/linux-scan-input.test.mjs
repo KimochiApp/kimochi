@@ -35,10 +35,11 @@ function fixture(os = 'linux') {
     primes,
     listeners,
     target,
-    move: (shiftKey) => {
+    move: (shiftKey, pointerId = 1) => {
       let blocked = false
       listeners.get('pointermove')({
         target,
+        pointerId,
         pointerType: 'mouse',
         isPrimary: true,
         clientX: 17,
@@ -65,6 +66,12 @@ test('portal Shift scans a stationary pointer on press, never on release', async
   assert.deepEqual([f.received[0].clientX, f.received[0].clientY, f.received[0].shiftKey], [17, 23, true])
   f.move(true)
   assert.equal(f.received.at(-1).shiftKey, false)
+})
+test("a corrected move keeps its pointer's id, so a drag still follows it (Quick Shot on Niri)", async () => {
+  const f = fixture()
+  await installLinuxScanInput(f.win, { hover: true })
+  assert.equal(f.move(false, 7), true, 'replaced: hover lookup holds Shift')
+  assert.deepEqual([f.received.at(-1).pointerId, f.received.at(-1).shiftKey], [7, true])
 })
 test('local keydown scans without requiring movement and respects text inputs', async () => {
   const f = fixture()

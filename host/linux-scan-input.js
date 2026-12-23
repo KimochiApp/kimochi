@@ -103,8 +103,19 @@ export async function installLinuxScanInput(win = window, { passive = false, hov
       held = down()
       // WebKit's pointer modifiers can lag its keyboard/portal modifier event.
       // Never let an old Shift=true mouse move initiate a lookup after release.
+      // The copy keeps the real pointer's id: a drag follows only the pointer that started it
+      // (ui/region-select.js), and a copy without one (id 0) left Quick Shot's box standing still.
       if (known() && e.shiftKey !== held)
-        replace(e, move('pointermove', { ...point, bubbles: true, cancelable: true, shiftKey: held }))
+        replace(
+          e,
+          move('pointermove', {
+            ...point,
+            pointerId: e.pointerId,
+            bubbles: true,
+            cancelable: true,
+            shiftKey: held
+          })
+        )
     },
     true
   )

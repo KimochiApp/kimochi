@@ -9,6 +9,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 ## [Unreleased]
 
 - Windows: leaving a lookup with the controller now gives the game its focus back more reliably. Sometimes the overlay closed but the game ignored the controller until you clicked it with the mouse, and every lookup after that ended the same way
+- Linux (Wayland): the mouse can now always reach what the radial menu opens: Recent text, the Text Hooker's settings and Read along with its dictionary pop-up. In games that keep the mouse inside their window, the pointer used to stop at their edges. Clicking outside them now closes them, and that click doesn't reach the game. Thanks to foob2483 for the report!
+- Linux (Wayland): the Quick Shot and crop area box now follows the mouse as you draw, move or resize it. On Niri, and on other desktops where Kimochi can't read the Shift key, it stood still until you let go. Thanks to foob2483 for the report!
 
 ## [1.5.4] - 2026-12-22
 

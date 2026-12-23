@@ -130,7 +130,7 @@ import {
   effectiveControllerButtons
 } from './settings.js'
 import { formatAccelerator } from './accelerator.js'
-import { clearOfGame, exceptRects, popupHitRects } from './regions.js'
+import { aroundPopups, clearOfGame, exceptRects, popupHitRects } from './regions.js'
 import { Generation, PipelineLock } from './pipeline.js'
 import * as scanActivity from './scan-activity.js'
 import { openAppLane } from './app-lane.js'
@@ -1009,6 +1009,9 @@ controller = createController({
   // not get onto the menu from outside it (seen on niri). With the overlay under the pointer from the
   // moment the menu opens, the game's confinement ends until it closes. Gaming Mode routes input itself.
   menuTakesScreen: () => waylandSession && !nativeGamescope,
+  // The same for what the menu opens. Layer-shell only: on GNOME the dictionary's pop-up is a window
+  // of its own, which this one may be stacked above.
+  panelsTakeScreen: () => waylandLayer && !nativeGamescope,
   // The Text Hooker's card, for the game menu's Card panel (ui/controller-card.js).
   card: {
     opacities: HOOK_CARD_OPACITIES,
@@ -6031,7 +6034,12 @@ function hitRects(readWordRects = null) {
   rects.push(...popupRects())
   // An extension engine's popup: a shadow host in this document, reported by its host.
   if (extensionPopupRect) add(extensionPopupRect, true, false, true)
-  for (const rect of controller.hitRects()) add(rect, false)
+  // The Yomitan API's pop-ups are windows of their own, which this one is above once it has been
+  // hidden for a capture and shown again: with the mouse taken everywhere, it leaves them theirs.
+  if (controller.takesScreen) {
+    const whole = { x: state.origin.x, y: state.origin.y, width: innerWidth, height: innerHeight }
+    for (const rect of aroundPopups(whole, apiPopupCards)) rects.push({ ...rect, focus: false, shift: false })
+  } else for (const rect of controller.hitRects()) add(rect, false)
   // The Text Hooker's card and its menu: its text is looked up, its controls pressed. The card,
   // like the words, is Shift-only while any of it is over the game; moved clear of the game it
   // covers nothing there, so it takes the mouse like any window (`hookCardClear`, #187). Its menu,
@@ -6220,6 +6228,15 @@ function syncMatchOutline() {
 }
 setInterval(syncMatchOutline, 100)
 
+/** Whether `target` is something of Kimochi's: a word, the card, a pop-up, a bar or a page. */
+function onOwnContent(target) {
+  if (!target) return false
+  if (wordsContainer.contains(target) && target !== wordsContainer) return true
+  if (target.closest('.hook-card, .hook-card-menu, .overlay-hints, #controller, .pages, iframe')) return true
+  const popupHost = extensionHost()?.descriptor?.popupSelector
+  return Boolean(popupHost && target.closest(popupHost))
+}
+
 /**
  * The free click: with a pop-up open, a click anywhere on the overlay that is not on the pop-up,
  * the card's menu, the hint bar or the controller closes the pop-up and goes no further: not to
@@ -6230,8 +6247,15 @@ setInterval(syncMatchOutline, 100)
 function onFreeClick(event) {
   // Every press starts clean: one that ended without a click must not swallow the next.
   swallowClick = false
-  if (!catching || gateOpen) return
   const target = event.target instanceof Element ? event.target : null
+  if (event.isTrusted && controller?.takesScreen && !onOwnContent(target) && controller.clickedAway()) {
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    swallowClick = true
+    log({ check: 'controller-click-away' })
+    return
+  }
+  if (!catching || gateOpen) return
   // A card clear of the game takes the mouse as if the key were held: its clicks are its own.
   if (target?.closest('.hook-card') && hookCardClear()) return
   const popupHost = extensionHost()?.descriptor?.popupSelector
@@ -7238,12 +7262,12 @@ window.addEventListener(
     // The box under a real pointer is lit before the engine sees the event (`flushPointer`):
     // this listener is registered before any content script. It may come before or after
     // host/linux-scan-input.js, whose corrected copy counts as real too (`isRealPointer`).
-    // Not under the radial menu, which can have the mouse everywhere (`menuTakesScreen`).
-    if (extensionHosted && !controller.drivesLookups && controller.mode !== 'menu') {
+    // Not under the radial menu or a panel, which can have the mouse everywhere (`menuTakesScreen`).
+    if (extensionHosted && !controller.drivesLookups && !OVER_TEXT.has(controller.mode)) {
       renderer.setPointer(event.clientX, event.clientY)
       renderer.flushPointer()
     }
-    if (notebookTakes(event)) return
+    if (readAlongTakes(event) || notebookTakes(event)) return
     rekeyForHover(event)
   },
   true
@@ -7253,6 +7277,7 @@ window.addEventListener(
   'mousemove',
   (event) => {
     if (!isRealPointer(event)) return void notebookTakesReplay(event)
+    if (readAlongTakes(event)) return
     if (notebookTakes(event)) {
       // What else follows the mouse over the text still hears it.
       renderer.setPointer(event.clientX, event.clientY)
@@ -7274,6 +7299,23 @@ window.addEventListener(
   },
   true
 )
+
+/** The controller modes drawn over the scanned text, which the pointer must not light meanwhile. */
+const OVER_TEXT = new Set(['menu', 'history', 'card', 'place'])
+
+/**
+ * Read along has the mouse everywhere (`panelsTakeScreen`) while the controller or the keyboard
+ * reads: a move on the way to the pop-up is not the reader's lookup, and an engine that heard it
+ * would close the pop-up (10ten does, off its text).
+ */
+function readAlongTakes(event) {
+  if (!controller.takesScreen || !controller.drivesLookups) return false
+  // Kimochi's own (a word, the card, a pop-up) heard the mouse before, and still does.
+  if (onOwnContent(event.target instanceof Element ? event.target : null)) return false
+  if (overPopupAt({ x: event.clientX, y: event.clientY })) return false
+  event.stopImmediatePropagation()
+  return true
+}
 
 /**
  * A real move over a Notebook term that would look its word up: the lookup is the Notebook's, of

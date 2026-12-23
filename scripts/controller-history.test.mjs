@@ -95,6 +95,10 @@ class Element {
   get isConnected() {
     return this.connected || Boolean(this.parentElement?.isConnected)
   }
+  prepend(child) {
+    child.parentElement = this
+    this.children.unshift(child)
+  }
   append(...children) {
     for (const child of children) {
       child.parentElement = this
@@ -1008,4 +1012,77 @@ test('on Wayland the open radial menu takes the mouse everywhere, so a confined 
   assert.equal(h.controller.mode, 'idle', 'a click outside the ring closes the menu')
   assert.deepEqual(h.controller.hitRects(), [], 'the mouse goes straight back to the game')
   assert.deepEqual(h.nav, [true, false])
+})
+
+const WHOLE = [{ x: 0, y: 0, width: 1280, height: 800 }]
+const LOG = async () => [{ id: 'a', text: '日本語' }]
+const HOOKED = {
+  hasText: true,
+  hooked: true,
+  textVisible: true,
+  center: { x: 640, y: 400 },
+  area: null,
+  origin: null
+}
+const cardContext = {
+  state: () => ({ shown: true, autoAlign: false, look: 'app', opacity: 1, fontPx: 20, box: null }),
+  opacities: [0.5, 1]
+}
+
+for (const [name, open] of [
+  ['Recent text', (h) => h.controller.recentText()],
+  ["the Text Hooker's panel", (h) => h.controller.runItem('card')]
+]) {
+  test(`${name} takes the mouse everywhere on a layer-shell desktop, and a click outside closes it`, async (t) => {
+    const h = controllerHarness(t, LOG, { panelsTakeScreen: () => true, card: cardContext, status: () => HOOKED })
+    await open(h)
+    assert.deepEqual(h.controller.hitRects(), WHOLE)
+    const backdrop = h.host.querySelector('.cm-backdrop')
+    assert.ok(backdrop?.classList.contains('cm-backdrop'))
+    backdrop.listeners.get('click')()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(h.controller.mode, 'idle')
+    assert.deepEqual(h.controller.hitRects(), [], 'the mouse goes straight back to the game')
+    assert.equal(
+      h.host.children.some((child) => child.classList.contains('cm-backdrop')),
+      false
+    )
+  })
+
+  test(`${name} takes the mouse over itself alone elsewhere`, async (t) => {
+    const h = controllerHarness(t, LOG, { card: cardContext, status: () => HOOKED })
+    await open(h)
+    assert.deepEqual(
+      h.controller.hitRects().map(({ x, y, width, height }) => ({ x, y, width, height })),
+      [{ x: 10, y: 20, width: 240, height: 30 }]
+    )
+    assert.equal(h.controller.takesScreen, false)
+    assert.equal(
+      h.host.children.some((child) => child.classList.contains('cm-backdrop')),
+      false
+    )
+  })
+}
+
+test('Read along takes the mouse everywhere on a layer-shell desktop, with nothing over its words', async (t) => {
+  const h = controllerHarness(t, LOG, { panelsTakeScreen: () => true })
+  await h.controller.runItem('dictionary')
+  assert.equal(h.controller.mode, 'words')
+  assert.deepEqual(h.controller.hitRects(), WHOLE)
+  assert.equal(
+    h.host.children.some((child) => child.classList.contains('cm-backdrop')),
+    false
+  )
+  assert.equal(h.controller.clickedAway(), true)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(h.controller.mode, 'idle')
+  assert.equal(h.controller.clickedAway(), false, 'nothing open: the click is not ours')
+})
+
+test('elsewhere a click away leaves Read along open: it was the game that got it', async (t) => {
+  const h = controllerHarness(t, LOG)
+  await h.controller.runItem('dictionary')
+  assert.deepEqual(h.controller.hitRects(), [])
+  assert.equal(h.controller.clickedAway(), false)
+  assert.equal(h.controller.mode, 'words')
 })

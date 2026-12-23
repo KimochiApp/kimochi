@@ -28,6 +28,12 @@
 .cm-root.cm-whole-screen:not(.cm-leaving) {
   pointer-events: auto;
 }
+/* Under a panel that takes the mouse everywhere (controller.js `syncBackdrop`). */
+.cm-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
 .cm-history {
   position: absolute;
   transform: translate(-50%, -50%);

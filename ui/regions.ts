@@ -107,6 +107,27 @@ export function exceptRects(area: Rect, holes: Iterable<Rect>): Rect[] {
   return pieces
 }
 
+/** How far the overlay reaches in under a pop-up window's edges (`aroundPopups`). */
+const POPUP_LAP = 2
+
+/**
+ * `area` less the pop-ups in it that are windows of their own, for an overlay that takes the mouse
+ * everywhere (Read along on a layer-shell desktop) and may be stacked above them. Each hole is a
+ * little smaller than its pop-up: a gap between the two would be the game's, and a game that
+ * confines the pointer would catch it there on its way onto the pop-up.
+ */
+export function aroundPopups(area: Rect, popups: Iterable<Rect>): Rect[] {
+  return exceptRects(
+    area,
+    [...popups].map((p) => ({
+      x: p.x + POPUP_LAP,
+      y: p.y + POPUP_LAP,
+      width: p.width - POPUP_LAP * 2,
+      height: p.height - POPUP_LAP * 2
+    }))
+  )
+}
+
 /** Whether two rectangles share any area. Touching edges do not count. */
 export function overlaps(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height

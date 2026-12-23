@@ -89,7 +89,7 @@ test('several independent popups each contribute', () => {
   assert.ok(rects.every((r) => r.focus === true))
 })
 
-const { exceptRects } = await load('regions.ts')
+const { aroundPopups, exceptRects } = await load('regions.ts')
 const area = (rects) => rects.reduce((sum, r) => sum + r.width * r.height, 0)
 const inside = (rects, x, y) => rects.some((r) => x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height)
 
@@ -118,4 +118,17 @@ test('exceptRects: holes at an edge, overlapping or outside, and none', () => {
   assert.equal(inside(two, 55, 55), false)
   assert.equal(inside(two, 70, 20), true)
   assert.deepEqual(exceptRects(screen, [{ x: 10, y: 10, width: 0, height: 5 }]), [screen])
+})
+
+test('aroundPopups: a pop-up window keeps its own clicks, with no gap at its edges', () => {
+  const screen = { x: 0, y: 0, width: 1000, height: 800 }
+  const popup = { x: 100, y: 100, width: 300, height: 200 }
+  const rest = aroundPopups(screen, [popup])
+  const taken = (x, y) => rest.some((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+  assert.equal(taken(250, 200), false, 'the middle of the pop-up is its own')
+  assert.equal(taken(99, 200), true, 'beside it is the overlay')
+  // The game shows through nowhere: the overlay reaches in under the pop-up's edges.
+  assert.equal(taken(101, 200), true)
+  assert.equal(taken(398, 200), true)
+  assert.deepEqual(aroundPopups(screen, []), [screen])
 })

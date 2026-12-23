@@ -187,6 +187,8 @@ export function scrollSpeed(y) {
  *   the Notebook's terms (ui/notebook-terms.js): each one stop, opening its own card
  * @param {() => boolean} [context.menuTakesScreen] whether the radial menu takes the mouse over the
  *   whole overlay while it is open, rather than only over its ring
+ * @param {() => boolean} [context.panelsTakeScreen] the same for what the menu opens: Recent text,
+ *   the Text Hooker's panel, placing the card and Read along; a click outside then closes it
  * @param {() => (string[]|null)} [context.sections] the drawn scan's sections as the Log shows them
  *   (ui/log-sections.js `logSections`), for the full-screen dictionary; null when there are none
  */
@@ -209,6 +211,7 @@ export function createController(context) {
     mouseAnchor = lastPointer
     if (next !== 'idle') applyAppearance()
     mode = next
+    syncBackdrop()
     context.modeChanged?.(next)
   }
   /**
@@ -334,6 +337,32 @@ export function createController(context) {
     onClose: () => void close(),
     wholeScreen: () => Boolean(context.menuTakesScreen?.())
   })
+  /**
+   * Whether what is open past the radial menu takes the mouse everywhere (`panelsTakeScreen`), so a
+   * game that confines the pointer lets go of it until controller mode ends.
+   */
+  const takesScreen = () => mode !== 'idle' && mode !== 'menu' && Boolean(context.panelsTakeScreen?.())
+
+  /**
+   * Under an open panel: takes the mouse everywhere around it, so nothing beneath hears it, and a
+   * click there closes the panel. The radial menu has its own (`cm-whole-screen`); Read along has
+   * none, as its words and pop-up, which are not in `host`, must hear the mouse (`clickedAway`).
+   */
+  let backdrop = null
+  function syncBackdrop() {
+    const wanted = takesScreen() && (mode === 'history' || mode === 'card' || historical)
+    if (!wanted) {
+      backdrop?.remove()
+      backdrop = null
+      return
+    }
+    if (backdrop) return
+    backdrop = document.createElement('div')
+    backdrop.className = 'cm-backdrop'
+    backdrop.addEventListener('click', () => void close())
+    host.prepend(backdrop)
+  }
+
   const controls = new ControllerInput((command) => {
     if (command.type !== 'aim' && command.type !== 'scroll' && command.type !== 'rstick') note('command', command)
     void handle(command)
@@ -2041,6 +2070,22 @@ export function createController(context) {
       const moved = Math.hypot(lastPointer.x - pointerAnchor.x, lastPointer.y - pointerAnchor.y)
       if (moved >= 6) takeOver('mouse')
     },
+    /**
+     * The mouse was pressed on nothing of Kimochi's, with the whole overlay taking it: Read along
+     * (the pop-up style, over the game) or placing the card ends. Answers whether it did. Every
+     * other mode closes on its own backdrop's click.
+     */
+    clickedAway() {
+      if (!takesScreen() || historical) return false
+      if (mode === 'place') finishPlace(true)
+      else if (mode === 'words') void close()
+      else return false
+      return true
+    },
+    /** Whether the mouse is the overlay's everywhere, for something other than the radial menu. */
+    get takesScreen() {
+      return takesScreen()
+    },
     /** The mouse clicked the text: it takes over at once. */
     mouseUsed() {
       if (mode === 'words' && !context.status().gamescope) takeOver('mouse')
@@ -2064,6 +2109,7 @@ export function createController(context) {
     key: takeKey,
     /** What the overlay must take clicks over while the menu is up. */
     hitRects() {
+      if (takesScreen()) return [{ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }]
       const bounds = menu.bounds()
       const historyBounds = history.bounds()
       return [bounds, historyBounds, cardPanel.bounds(), fullView?.bounds()].filter(Boolean)
