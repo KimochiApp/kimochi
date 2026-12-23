@@ -473,10 +473,6 @@
   position: absolute;
   box-sizing: border-box;
   pointer-events: none;
-  border-radius: 3px;
-  outline: 1.5px solid transparent;
-  outline-offset: 2px;
-  transition: outline-color 0.12s ease;
 }
 .notebook-mark::after {
   content: '';
@@ -496,11 +492,7 @@
   width: 2px;
   height: auto;
 }
-/* Pointed at, or its card open: the whole term outlined, as one word. No fill: the mark is over the
-   text, and would tint it. */
-.notebook-mark[data-lit] {
-  outline-color: rgb(var(--ocr-hl-rgb, 62, 99, 221));
-}
+/* Pointed at, or its card open: the underline thickens. */
 .notebook-mark[data-lit]::after {
   height: 3px;
 }
@@ -509,7 +501,6 @@
   height: auto;
 }
 @media (prefers-reduced-motion: reduce) {
-  .notebook-mark,
   .notebook-mark::after {
     transition: none;
   }
