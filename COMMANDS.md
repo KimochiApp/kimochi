@@ -2260,6 +2260,19 @@ missing. It is re-sent as `platform-capabilities` when the download changes stat
 browser installs meanwhile is found the next time the capabilities are asked for (the panel's
 "Look again").
 
+## The Visual C++ runtime (Windows)
+
+`kimochi.exe` has it linked in, but its helpers (`kimochi-hookd-*`, `kimochi-voicehook-*`,
+`kimochi-cursorhook-*`, `kimochi-oneocr-*`) import `vcruntime140.dll`, and ONNX Runtime that and
+`msvcp140.dll`, `msvcp140_1.dll` and (x64) `vcruntime140_1.dll`. A 32-bit game's helpers need the x86
+one. `src-tauri/src/vc_runtime.rs` finds one missing: its files are not in `System32` (x86:
+`SysWOW64`), and the helper, run, exits with `0xC0000135` (a copy on `PATH` works too). Windows'
+own error box is off for everything Kimochi starts (`SetErrorMode`). What it stops says so with
+`{arch, url}`, the Redistributable and Microsoft's download: `HookStatus.vcRedist`,
+`game_cursor_status`, and an unavailable `platform_capabilities` `ocrEngines.<id>.vcRedist`
+(OneOCR is checked each time; the ONNX Runtime engines load theirs once, so need a restart).
+Debug builds: `KIMOCHI_MISSING_VC_RUNTIME=x86,x64` has the helpers find those missing.
+
 ## Text Hooker (Windows, macOS and Linux)
 
 The `inputSource` `"hook"`: the game behind a chosen window is hooked and its text read from
@@ -2386,6 +2399,7 @@ for any Agent script. `texthook-agent-start|ready|error` traces carry `script` a
 | `texthook_processes` | `({sourceId?}) -> {window: string \| null, windowExe: string \| null, processes: [{pid, name, exe, bits, wine}]}` — the running processes that can be hooked, one per program, by name: for the reader to choose a Custom hook process. `window` and `windowExe` are the file name and path of `sourceId`'s window's program (its own process is left out of the list); the choice is kept in that program's record, `textHookerGames.<windowExe>` |
 | `texthook_start` | `({sourceId, observerEngine?, engine?}) -> HookStatus` — hooks the window's process (or the game it shows, as `texthook_targets` resolves it; a `texthook-through` trace says so) and its engine children (a launcher's `.bin`/`.log`/`.dat`, an Electron or NW.js game's renderers); replaces any session, except one already hooking (or hooked to) the same window, which goes on as it is (with the same engine first). `engine` (`'agent'` | `'luna'`) asks for that engine first, over the game's `engine` setting. `observerEngine` is the local OCR the thread choice reads the window with (the Auto OCR watcher). When the game cannot be hooked at all, the session becomes the window's, `failed` with the reason in `detail`, and the command rejects with it |
 | `texthook_engine` | `({engine}) -> HookStatus` — hooks the game being hooked again with `engine` (`'agent'` | `'luna'`) first, its processes as found; threads start afresh. For `'agent'` the game's script is looked for again first (a script of the reader's just added or edited). Fails when nothing is hooked, or for `'agent'` when the game has no script. The card keeps the choice in `textHookerGames.<exe>.engine` |
+| `texthook_recheck_runtime` | `() -> HookStatus` — Windows: looks again for the Visual C++ runtimes in `vcRedist`; with all of them there, tries the voice hook again, and the game's hook if it failed or fell back for want of one |
 | `texthook_stop` | `() -> HookStatus` — detaches and stops the sidecar |
 | `texthook_status` | `() -> HookStatus` |
 | `texthook_select` | `({key}) -> HookStatus` — the thread the Log reads, remembered for the game; `key: null` forgets it and chooses automatically again |
@@ -2409,6 +2423,8 @@ HookStatus = {
   supported, phase: 'idle' | 'starting' | 'downloading' | 'attaching' | 'hooked' | 'ended' | 'failed',
   detail,                         // why it failed or ended, or which engine it fell back from
   helpUrl?,                       // a page that helps with `detail` (how to update Wine, when the game's is too old)
+  vcRedist: [{arch, url}],        // Windows: the Visual C++ Redistributables (`x86`, `x64`) this game's helpers could
+                                  // not start without, with Microsoft's downloads; also while another engine hooks it
   sourceId, exe, pids,
   engine: {id: 'agent' | 'luna' | 'textractor', name, version} | null,
   engines,                        // the engines tried, in order ('agent' first for a game with a script)
@@ -3067,7 +3083,8 @@ game hides its cursor again as it meant to. Nothing is loaded into a game Kimoch
 
 | Command | Arguments | Returns |
 | --- | --- | --- |
-| `game_cursor_status` | — | `{supported, active: pid \| null, error: string \| null}` |
+| `game_cursor_status` | — | `{supported, active: pid \| null, error: string \| null, vcRedist: {arch, url} \| null}` (`vcRedist`: the Visual C++ runtime whose absence is the `error`) |
+| `game_cursor_retry` | — | — ; after a failure for want of `vcRedist`, has the selected game tried again |
 
 Logs: `{"check":"game-cursor", pid, ok, error}` for each load attempt. The hook writes
 `%LOCALAPPDATA%\kimochi-voicehook\cursor\<exe>.log`.

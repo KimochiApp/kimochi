@@ -101,7 +101,12 @@ pub fn inject_with_bits(pid: u32, bits: u32, dll: &std::path::Path) -> Result<()
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .find_map(|v| v["text"].as_str().map(str::to_string))
-        .unwrap_or_else(|| format!("the {bits}-bit injector failed")))
+        // How it ended says why it said nothing: 0xC0000135 is a DLL Windows could not find, the
+        // Visual C++ runtime for its bitness (the app looks for that number, `vc_runtime.rs`).
+        .unwrap_or_else(|| match output.status.code() {
+            Some(code) => format!("the {bits}-bit injector failed (0x{code:08X})"),
+            None => format!("the {bits}-bit injector failed"),
+        }))
 }
 
 #[cfg(windows)]

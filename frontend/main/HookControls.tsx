@@ -27,10 +27,17 @@ import {
   MenuTrigger,
   Spinner
 } from '@kit'
-import { texthookSelect, type AgentScript, type HookStatus, type HookThread } from '../bridge/textHook'
+import {
+  texthookRecheckRuntime,
+  texthookSelect,
+  type AgentScript,
+  type HookStatus,
+  type HookThread
+} from '../bridge/textHook'
 import { chooseEngine, currentEngine, megabytes, platformName } from './agentEngine'
 import { progressProps, type FieldProgress } from './fieldProgress'
 import { SidebarNotice } from './SidebarNotice'
+import { VcRedistNotice } from '../components/VcRedistNotice'
 import { useLanguage } from '../bridge/useLanguage'
 import { useTextLang } from '../bridge/useTextLang'
 
@@ -118,9 +125,21 @@ export function HookControls({
   onManage: () => void
 }): ReactNode {
   const failed = status.phase === 'failed' || status.phase === 'ended'
+  const missing = status.vcRedist ?? []
   return (
     <>
-      {failed && status.detail && (
+      {missing.length > 0 && (
+        <VcRedistNotice
+          className="src-notice sb-notice"
+          missing={missing}
+          onRecheck={async () => ((await texthookRecheckRuntime()).vcRedist ?? []).length > 0}
+        >
+          {failed
+            ? "Kimochi can't hook this game: this PC is missing a Microsoft component it needs."
+            : 'Some of this game may not be hooked, such as its voices: this PC is missing a Microsoft component Kimochi needs.'}
+        </VcRedistNotice>
+      )}
+      {failed && status.detail && !missing.length && (
         <SidebarNotice
           action={status.helpUrl ? 'How to update Wine' : 'Open Text Hooker settings'}
           onAction={() => {
@@ -140,7 +159,7 @@ export function HookControls({
           </span>
         </Callout>
       )}
-      {status.fallback && status.phase === 'hooked' && (
+      {status.fallback && status.phase === 'hooked' && !missing.length && (
         <div className="src-hook-status">
           <AlertTriangle aria-hidden />
           <span>

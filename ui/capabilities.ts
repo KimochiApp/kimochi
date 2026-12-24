@@ -67,12 +67,22 @@ export interface NiriShortcutSetup {
   blocked?: 'missing' | 'nix' | 'notFile' | 'readOnly' | null
 }
 
+/** A Visual C++ Redistributable this Windows PC lacks (src-tauri/src/vc_runtime.rs), and its download. */
+export interface VcRedist {
+  /** `x86`, `x64` or `ARM64`. */
+  arch: string
+  /** Microsoft's link to the installer. */
+  url: string
+}
+
 export interface OcrEngineCapability {
   available: boolean
   /** A supported engine whose externally supplied runtime still needs setup. */
   selectable?: boolean
   accelerator?: 'coreml' | 'directml' | 'metal' | 'cuda' | 'cpu'
   reason?: string | null
+  /** Windows: the runtime whose absence is the `reason`. */
+  vcRedist?: VcRedist
   /**
    * Present when the engine's downloadable models are what keeps it from scanning
    * ("Downloading model… 32%" is then the `reason`). Choosing the engine asks to download them.

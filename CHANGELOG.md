@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- Windows: when a PC is missing the **Microsoft Visual C++ Redistributable** that hooking a game or on-device OCR needs, Kimochi now says so, with a link to the right download (x86 or x64) and a **Check again** button, instead of Windows' "VCRUNTIME140.dll was not found" error. Thanks to zen for the report!
+
 ## [1.5.6] - 2026-12-23
 
 - Steam Deck: with the Deck connected to a TV or monitor in Gaming Mode, text boxes, the controller's cursor, the radial menu and the dictionary pop-up no longer appear twice, one copy smaller or shifted. They now line up with the game on external displays, including 4K TVs, and follow along when you dock or undock while Kimochi is running. Thanks to Nikachu for the report!

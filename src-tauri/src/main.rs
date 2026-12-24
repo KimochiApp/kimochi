@@ -83,6 +83,7 @@ mod text_observer;
 mod texthooker;
 mod tray;
 mod updater;
+mod vc_runtime;
 mod vitals;
 mod vocr;
 mod webview_scale;
@@ -3091,6 +3092,14 @@ fn capabilities_value(app: &tauri::AppHandle, service: &Shared) -> Value {
             payload["ocrEngines"][engine.key()]["model"] = json!(state);
         }
     }
+    // An engine held back by a missing Visual C++ runtime: the download that has it.
+    if let Some(engines) = payload["ocrEngines"].as_object_mut() {
+        for entry in engines.values_mut().filter(|entry| entry["available"] == json!(false)) {
+            if let Some(redist) = entry["reason"].as_str().and_then(vc_runtime::Redist::named_in) {
+                entry["vcRedist"] = redist.describe();
+            }
+        }
+    }
     // The languages an engine reads, where it does not read them all (`language::engine_languages`).
     if let Some(engines) = payload["ocrEngines"].as_object_mut() {
         for (key, entry) in engines.iter_mut() {
@@ -3718,6 +3727,8 @@ fn main() {
     // `kimochi status`, `kimochi scan --wait`, …: the command line runs instead of the app, before
     // anything below could claim the single instance or quit the running app (cli/mod.rs).
     cli::run_if_invoked();
+    #[cfg(windows)]
+    vc_runtime::quiet_loader_errors();
     // Restarted as administrator (`relaunch_elevated`): let the copy being replaced quit before
     // the single-instance check, which would otherwise hand this launch back to it.
     elevation::wait_for_previous_copy();
@@ -3916,6 +3927,7 @@ fn main() {
         text_hook::texthook_start,
         text_hook::texthook_launch,
         text_hook::texthook_engine,
+        text_hook::texthook_recheck_runtime,
         text_hook::texthook_stop,
         text_hook::texthook_status,
         text_hook::texthook_select,
@@ -4059,6 +4071,7 @@ fn main() {
         controller_nav,
         game_pause::app::game_pause_status,
         game_cursor::game_cursor_status,
+        game_cursor::game_cursor_retry,
         game_pause::app::game_pause_beat,
         game_pause::app::game_pause_resume_all,
         game_pause::app::game_pause_spans,

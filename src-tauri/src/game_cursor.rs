@@ -9,6 +9,7 @@
 //! The game is the selected capture window only, never whatever is in front, and the setting
 //! applies to it alone. Each game process is injected at most once per run: a refusal (a
 //! protected or elevated game) is reported and not retried for that process.
+use crate::vc_runtime::Redist;
 use serde_json::{json, Value};
 use std::sync::Mutex;
 
@@ -25,8 +26,11 @@ struct State {
     tried: Vec<u32>,
     /// Why the hook could not be loaded into the current game, for Settings.
     error: Option<String>,
+    /// The Visual C++ runtime the helper could not start without (`vc_runtime`): the game is tried
+    /// again when Settings asks (`game_cursor_retry`).
+    vc_redist: Option<Redist>,
 }
-static STATE: Mutex<State> = Mutex::new(State { held: None, tried: Vec::new(), error: None });
+static STATE: Mutex<State> = Mutex::new(State { held: None, tried: Vec::new(), error: None, vc_redist: None });
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -40,7 +44,18 @@ pub fn game_cursor_status() -> Value {
         "supported": cfg!(windows),
         "active": state.held.map(|(pid, _)| pid),
         "error": state.error,
+        "vcRedist": state.vc_redist.map(Redist::describe),
     })
+}
+
+/// Tries the current game again, once the Visual C++ runtime it could not do without is installed.
+#[tauri::command]
+pub fn game_cursor_retry() {
+    let mut state = state();
+    if state.vc_redist.take().is_some() {
+        state.tried.clear();
+        state.error = None;
+    }
 }
 
 /// Starts following the setting and the selected window (Windows only).
@@ -78,11 +93,14 @@ pub fn selected_pid(selection: Option<&str>, window_open: &dyn Fn(&kimochi_captu
 #[cfg(windows)]
 mod windows {
     use super::{selected_pid, state, SETTING};
+    use crate::vc_runtime::{self, Redist};
     use std::os::windows::process::CommandExt;
     use tauri::Manager;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::Threading::CreateEventW;
+
+    const CANNOT_LOAD: &str = "The cursor hook can't load";
 
     fn wanted(app: &tauri::AppHandle) -> Option<u32> {
         let shared = app.try_state::<crate::state::Shared>()?;
@@ -109,6 +127,7 @@ mod windows {
             close(event);
             s.held = None;
             s.error = None;
+            s.vc_redist = None;
         }
         let Some(pid) = want else { return };
         // Never load anything into a game Kimochi has paused; the next tick tries again.
@@ -141,6 +160,7 @@ mod windows {
                     s.held = None;
                 }
             }
+            s.vc_redist = Redist::named_in(&e);
             s.error = Some(e);
         }
     }
@@ -157,6 +177,10 @@ mod windows {
         }
         let staged =
             crate::sentence_audio::voice_hook::staged_dll(&dll, &crate::sentence_audio::voice_hook::base_dir())?;
+        let redist = Redist::for_bits(target.bits);
+        if vc_runtime::missing_for(&helper, redist).is_some() {
+            return Err(redist.reason(CANNOT_LOAD));
+        }
         let output = std::process::Command::new(helper)
             .args(["inject", "--pid", &pid.to_string(), "--dll"])
             .arg(staged)
@@ -165,6 +189,8 @@ mod windows {
             .map_err(|e| e.to_string())?;
         if output.status.success() {
             Ok(())
+        } else if vc_runtime::ended_without_dll(output.status) {
+            Err(redist.reason(CANNOT_LOAD))
         } else {
             Err(format!("The cursor hook could not be loaded: {}", String::from_utf8_lossy(&output.stdout).trim()))
         }
