@@ -1114,7 +1114,7 @@ fn regions(window: tauri::WebviewWindow, state: State<Shared>, rects: Vec<Region
             // A hide action disables input; restore whole-window input on show.
             let _ = window.set_ignore_cursor_events(false);
         }
-        if platform::gamescope::is_visible(&window) != visible {
+        if platform::gamescope::out_of_step(&window, visible) {
             let result = if visible {
                 platform::gamescope::show(&window)
             } else {
