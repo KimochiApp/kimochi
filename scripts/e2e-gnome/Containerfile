@@ -1,6 +1,6 @@
 # Headless GNOME Shell (Mutter virtual monitor) for the Kimochi GNOME extension and the native
 # Mutter capture driver. One image per GNOME release:
-#   Fedora 41 → GNOME 47, 42 → 48, 43 → 49, 44 → 50, 45 → 51.
+#   Fedora 40 → GNOME 46, 41 → 47, 42 → 48, 43 → 49, 44 → 50, 45 → 51.
 ARG FEDORA=43
 FROM registry.fedoraproject.org/fedora:${FEDORA}
 # Again inside the stage, for the OpenSSL 3 compat check (Fedora 45 moved to OpenSSL 4).

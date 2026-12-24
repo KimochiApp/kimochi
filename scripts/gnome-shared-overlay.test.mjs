@@ -16,14 +16,10 @@ const source =
 function shellFixture() {
   const signals = [],
     actors = []
-  // Clutter's actor under the pointer, and what a fresh pick finds there: the same unless a test
-  // makes them disagree.
+  // What a fresh pick finds under the pointer. The stage and Clutter have only what GNOME 46 to 51
+  // share: a call that one of those releases dropped throws here, as it does there.
   const stage = {
-    device: null,
     fresh: null,
-    get_device_actor() {
-      return this.device
-    },
     get_actor_at_pos() {
       return this.fresh
     }
@@ -50,8 +46,7 @@ function shellFixture() {
         MOD1_MASK: 8,
         SUPER_MASK: 16
       },
-      PickMode: { REACTIVE: 1 },
-      get_default_backend: () => ({ get_default_seat: () => ({ get_pointer: () => 'pointer' }) })
+      PickMode: { REACTIVE: 1 }
     },
     Main: {
       overview: { visible: false },
@@ -121,7 +116,7 @@ test('surface synchronization only places the leased own window, preserves game 
   let raised = 0,
     moved = 0,
     above = false
-  const actor = { remove_all_transitions() {}, set_scale() {}, set_translation() {} }
+  const actor = { remove_all_transitions() {}, set_scale() {}, set_translation() {}, get_children: () => [] }
   const win = {
     get_pid: () => 8,
     get_title: () => 'Kimochi · overlay',
@@ -174,7 +169,7 @@ test('constrained GNOME surface origin agrees with pointer and native input geom
   const { o, actors, signals, context } = shellFixture()
   let moves = 0
   const frame = { x: 0, y: 32, width: 1000, height: 800 }
-  const actor = { remove_all_transitions() {}, set_scale() {}, set_translation() {} }
+  const actor = { remove_all_transitions() {}, set_scale() {}, set_translation() {}, get_children: () => [] }
   const win = {
     get_pid: () => 8,
     get_title: () => 'Kimochi · overlay',
@@ -648,17 +643,25 @@ test('GNOME popup transport waits for backend forwarding and relays native dicti
 test('the surface makes Clutter pick again when its input region changed under a still pointer', () => {
   const { o, stage } = shellFixture()
   let relayouts = 0
-  const surfaceActor = {},
-    game = {},
-    chrome = {}
+  // As in Mutter: a window's actor, its surface container, then the surface actor that is picked,
+  // the only one of them whose `has_pointer` is set.
+  const node = (...children) => ({ has_pointer: false, get_children: () => children })
+  const surfaceActor = node(),
+    game = node(),
+    chrome = node()
   const actor = {
+    ...node(node(surfaceActor)),
     contains: (a) => a === surfaceActor,
     queue_relayout() {
       relayouts++
     }
   }
+  const pointerOn = (a) => {
+    for (const other of [surfaceActor, game, chrome]) other.has_pointer = other === a
+  }
   // The pick is current: nothing to do, every 20 ms.
-  stage.device = stage.fresh = game
+  pointerOn(game)
+  stage.fresh = game
   o._repickSurface(actor, 20, 30, 0)
   assert.equal(relayouts, 0)
   // A pop-up opened: the surface now takes the whole screen, but Wayland input still goes to the game.
@@ -666,14 +669,14 @@ test('the surface makes Clutter pick again when its input region changed under a
   o._repickSurface(actor, 20, 30, 0)
   assert.equal(relayouts, 1)
   // It closed: the surface gave the screen back, but it would go on taking every click.
-  stage.device = surfaceActor
+  pointerOn(surfaceActor)
   stage.fresh = game
   o._repickSurface(actor, 20, 30, 0)
   assert.equal(relayouts, 2)
   // A press keeps the window it started on, and other windows' picks are not the surface's business.
   o._repickSurface(actor, 20, 30, 1)
   assert.equal(relayouts, 2)
-  stage.device = game
+  pointerOn(game)
   stage.fresh = chrome
   o._repickSurface(actor, 20, 30, 0)
   assert.equal(relayouts, 2)

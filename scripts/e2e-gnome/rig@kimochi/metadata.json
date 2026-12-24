@@ -1,0 +1,6 @@
+{
+  "uuid": "rig@kimochi",
+  "name": "Kimochi test rig",
+  "description": "Makes a headless session behave like a desk with a mouse. Test rig only.",
+  "shell-version": ["46", "47", "48", "49", "50", "51"]
+}
