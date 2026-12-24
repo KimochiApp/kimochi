@@ -4,7 +4,7 @@
  * against each real dictionary engine in headless Chrome, so an extension update that breaks them
  * fails here, by name, before it ships.
  *
- *   npm run test:engines -- [--engine yomitan,hachidori,tenten,owotan] [--headed] [--dicts <dir>]
+ *   npm run test:engines -- [--engine yomitan,hachidori,tenten,fushi,owotan] [--headed] [--dicts <dir>]
  *     [--port <n>] [--tenten-wait <seconds>]
  *
  * Why it exists: the controller asks each engine for a lookup directly, with no pointer events,
@@ -27,6 +27,10 @@
  *   capture does (scripts/engine-browser.mjs). 10ten needs none: it downloads its own data through
  *   the dev server's proxy, which the suite waits for (`--tenten-wait`, default 300 s).
  *
+ * - Fushi looks words up on a Fushi server with a JMdict: `--fushi <url>` (default
+ *   https://127.0.0.1:38765) and a paired device's token in $KIMOCHI_FUSHI_TOKEN. Left out of the
+ *   default engines without a token.
+ *
  * Checks, per engine: each word found and shown with its own headword; consecutive lookups each
  * show their own; a miss answers promptly with nothing shown; no selection left and hidden text
  * still hidden; the pop-up over a given rectangle, and back beside
@@ -43,12 +47,13 @@ import {
   importIntoHachidori,
   root,
   serveFiles,
+  serveFushi,
   sleep,
   startServers
 } from './engine-browser.mjs'
 import { ensureExtension } from './sync-extension.mjs'
 
-const ENGINES = ['yomitan', 'hachidori', 'tenten', 'owotan']
+const ENGINES = ['yomitan', 'hachidori', 'tenten', 'fushi', 'owotan']
 /** The engines the Yomitan host runs (host/ext/primitives.js `YOMITAN_HOSTED`). */
 const YOMITAN_HOSTED = ['yomitan', 'owotan']
 const VIEWPORT = { width: 960, height: 600, deviceScaleFactor: 1 }
@@ -100,11 +105,15 @@ function options(argv) {
     const at = argv.indexOf(flag)
     return at >= 0 && argv[at + 1] ? argv[at + 1] : fallback
   }
-  const engines = value('--engine', ENGINES.join(',')).split(',').filter(Boolean)
+  const fushiToken = process.env.KIMOCHI_FUSHI_TOKEN
+  const usual = ENGINES.filter((engine) => engine !== 'fushi' || fushiToken)
+  const engines = value('--engine', usual.join(',')).split(',').filter(Boolean)
   for (const engine of engines)
     if (!ENGINES.includes(engine)) throw Error(`--engine: unknown ${engine} (one of ${ENGINES.join(', ')})`)
+  if (engines.includes('fushi') && !fushiToken) throw Error('fushi: set $KIMOCHI_FUSHI_TOKEN (see the header)')
   return {
     engines,
+    fushi: { url: value('--fushi', 'https://127.0.0.1:38765'), token: fushiToken },
     headed: argv.includes('--headed'),
     dicts: path.resolve(value('--dicts', defaultDictsDir())),
     port: Number(value('--port', 1490)),
@@ -232,7 +241,9 @@ async function runEngine(browser, engine, { origins, data, opts }) {
     url.searchParams.set('engine', engine)
     url.searchParams.set('hachidori', origins.hachidori)
     url.searchParams.set('tenten', origins.tenten)
-    if (engine === 'tenten') url.searchParams.set('fetch', 'proxy')
+    url.searchParams.set('fushi', origins.fushi)
+    if (engine === 'fushi') url.searchParams.set('fushi-server', data.fushi.url)
+    if (engine === 'tenten' || engine === 'fushi') url.searchParams.set('fetch', 'proxy')
     if (YOMITAN_HOSTED.includes(engine))
       for (const dictionary of data.dictionaries) url.searchParams.append('dictionary', dictionary.url)
     await page.send('Page.navigate', { url: url.href })
@@ -256,7 +267,9 @@ async function runEngine(browser, engine, { origins, data, opts }) {
           )}`
         )
       started = true
-      return engine === 'tenten' ? '' : `dictionaries: ${data.dictionaries.map((d) => d.title).join(', ')}`
+      return engine === 'tenten' || engine === 'fushi'
+        ? ''
+        : `dictionaries: ${data.dictionaries.map((d) => d.title).join(', ')}`
     })
     if (!started) {
       skipRest('the engine did not start')
@@ -584,7 +597,7 @@ async function main() {
   const rows = []
   const diagnostics = []
   try {
-    if (opts.engines.some((engine) => engine !== 'tenten')) {
+    if (opts.engines.some((engine) => engine !== 'tenten' && engine !== 'fushi')) {
       const zips = await excerpts(opts.dicts, sceneTerms())
       if (!zips) {
         console.error(
@@ -605,6 +618,11 @@ async function main() {
         data.dictionaries.push({ ...zip, file, url: server.url(zip.name) })
         log(`excerpt of ${zip.title} (${zip.source}): ${zip.zip.length} bytes`)
       }
+    }
+
+    if (opts.engines.includes('fushi')) {
+      data.fushi = await serveFushi(opts.fushi.url, opts.fushi.token, { log })
+      cleanup.push(data.fushi.close)
     }
 
     const servers = await startServers(opts.port, { preview: false })

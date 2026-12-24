@@ -42,13 +42,20 @@
  * but JMdict (EDRDG licence, attributed in the folder's README) and CC100 frequencies.
  */
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import http from 'node:http'
-import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
 import { evaluate, launchChrome, waitFor } from './cdp.mjs'
 import { ANKI_FIELDS_REQUEST, SCENE, apiPayload } from './dictionary-previews.mjs'
-import { TENTEN_TEXT, excerpts, importIntoHachidori, root, serveFiles, sleep, startServers } from './engine-browser.mjs'
+import {
+  TENTEN_TEXT,
+  excerpts,
+  importIntoHachidori,
+  root,
+  serveFiles,
+  serveFushi,
+  sleep,
+  startServers
+} from './engine-browser.mjs'
 import { ensureExtension } from './sync-extension.mjs'
 
 const ENGINES = ['yomitan', 'hachidori', 'tenten', 'custom-api', 'fushi', 'owotan']
@@ -122,45 +129,6 @@ async function apiAnswer({ api, offline }) {
   return {
     payload,
     source: `recorded answer ${path.relative(root, RECORDING)}`
-  }
-}
-
-/** The Fushi server for the harness's `fushi_fetch`: adds the token, and answers any local page. */
-async function serveFushi(target, token) {
-  const { request } = target.startsWith('https:') ? https : http
-  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type' }
-  const server = http.createServer(async (incoming, answer) => {
-    if (incoming.method === 'OPTIONS') return answer.writeHead(204, cors).end()
-    const chunks = []
-    for await (const chunk of incoming) chunks.push(chunk)
-    const outgoing = request(
-      new URL(incoming.url, target),
-      {
-        method: incoming.method,
-        headers: { 'Content-Type': 'application/json', Authorization: `Basic ${btoa(`fushi:${token}`)}` },
-        // A server on this computer signs its own certificate.
-        rejectUnauthorized: false
-      },
-      async (reply) => {
-        const body = Buffer.concat(await Array.fromAsync(reply))
-        const others = [...body.toString().matchAll(/"dictionary(?:Name)?\\*"\s*:\s*\\*"([^"\\]+)/g)]
-          .map(([, name]) => name)
-          .filter((name) => !allowed(name))
-        if (others.length > 0) {
-          log(`fushi: the server answered from ${[...new Set(others)].join(', ')}; only JMdict and CC100 may be shown`)
-          return answer.writeHead(409, cors).end()
-        }
-        answer.writeHead(reply.statusCode, { ...cors, 'Content-Type': reply.headers['content-type'] ?? 'text/plain' })
-        answer.end(body)
-      }
-    )
-    outgoing.on('error', () => answer.writeHead(502, cors).end())
-    outgoing.end(Buffer.concat(chunks))
-  })
-  await new Promise((done) => server.listen(0, '127.0.0.1', done))
-  return {
-    url: `http://127.0.0.1:${server.address().port}`,
-    close: () => new Promise((done) => (server.closeAllConnections(), server.close(done)))
   }
 }
 
@@ -377,7 +345,7 @@ async function main() {
     if (engines.includes('fushi')) {
       const token = process.env.KIMOCHI_FUSHI_TOKEN
       if (token) {
-        data.fushi = await serveFushi(opts.fushi, token)
+        data.fushi = await serveFushi(opts.fushi, token, { allowed, log })
         cleanup.push(data.fushi.close)
       } else {
         skipped.push({ engine: 'fushi', why: 'no $KIMOCHI_FUSHI_TOKEN for a Fushi server (see the header)' })

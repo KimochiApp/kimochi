@@ -5,7 +5,8 @@
  * on their own origins, cut a JMdict excerpt from the owner's Yomitan zips for Yomitan and
  * Hachidori (neither ships a dictionary), and import it into Hachidori through its settings page.
  */
-import { createServer as createHttpServer } from 'node:http'
+import http, { createServer as createHttpServer } from 'node:http'
+import https from 'node:https'
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -120,6 +121,48 @@ export async function excerpts(dir, terms = lookupTerms()) {
   }
   if (!found.has('jmdict')) return null
   return [...found.values()]
+}
+
+/**
+ * The Fushi server for the harness's `fushi_fetch`: adds the token, so no page has it, and answers
+ * any local page. With `allowed`, an answer holding another dictionary's entries is refused.
+ */
+export async function serveFushi(target, token, { allowed = () => true, log = () => {} } = {}) {
+  const { request } = target.startsWith('https:') ? https : http
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type' }
+  const server = createHttpServer(async (incoming, answer) => {
+    if (incoming.method === 'OPTIONS') return answer.writeHead(204, cors).end()
+    const chunks = []
+    for await (const chunk of incoming) chunks.push(chunk)
+    const outgoing = request(
+      new URL(incoming.url, target),
+      {
+        method: incoming.method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Basic ${btoa(`fushi:${token}`)}` },
+        // A server on this computer signs its own certificate.
+        rejectUnauthorized: false
+      },
+      async (reply) => {
+        const body = Buffer.concat(await Array.fromAsync(reply))
+        const others = [...body.toString().matchAll(/"dictionary(?:Name)?\\*"\s*:\s*\\*"([^"\\]+)/g)]
+          .map(([, name]) => name)
+          .filter((name) => !allowed(name))
+        if (others.length > 0) {
+          log(`fushi: the server answered from ${[...new Set(others)].join(', ')}; they may not be shown`)
+          return answer.writeHead(409, cors).end()
+        }
+        answer.writeHead(reply.statusCode, { ...cors, 'Content-Type': reply.headers['content-type'] ?? 'text/plain' })
+        answer.end(body)
+      }
+    )
+    outgoing.on('error', () => answer.writeHead(502, cors).end())
+    outgoing.end(Buffer.concat(chunks))
+  })
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    close: () => new Promise((done) => (server.closeAllConnections(), server.close(done)))
+  }
 }
 
 // ---------------------------------------------------------------- browser
