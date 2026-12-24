@@ -84,9 +84,12 @@ test('it fails as fetch does: TypeError, the abort reason, and no word in the re
   assert.ok(!JSON.stringify(reports).includes('猫') && !JSON.stringify(reports).includes('%E7'))
   await assert.rejects(host.gatewayFetch(windowWith(null), `${GATEWAY_ORIGIN}/api/x`, {}), TypeError)
   const never = windowWith(() => new Promise(() => {}))
+  // `AbortSignal.timeout` does not keep Node running by itself, and nothing else here does.
+  const awake = setTimeout(() => {}, 10000)
   await assert.rejects(host.gatewayFetch(never, `${GATEWAY_ORIGIN}/api/x`, { signal: AbortSignal.timeout(10) }), {
     name: 'TimeoutError'
   })
+  clearTimeout(awake)
   assert.equal(reports.length, 1, 'giving up is not a failure of the server')
   // No line break: not a frame, so not half read.
   await assert.rejects(
