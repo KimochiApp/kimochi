@@ -8,6 +8,11 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Fixed
+
+- Game Mode: after Read along with the Full screen dictionary, Yomitan's and OwOtan's pop-up goes
+  back to its normal size instead of staying as large as the full-screen one.
+
 ## [1.5.6] - 2026-12-23
 
 - Steam Deck: with the Deck connected to a TV or monitor in Gaming Mode, text boxes, the controller's cursor, the radial menu and the dictionary pop-up no longer appear twice, one copy smaller or shifted. They now line up with the game on external displays, including 4K TVs, and follow along when you dock or undock while Kimochi is running. Thanks to Nikachu for the report!

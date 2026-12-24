@@ -317,7 +317,7 @@ pub fn score(candidates: &[Candidate], blocks: &[Block], language: &Language) ->
                         // taken for its look-alike): the longest run both share, counted the
                         // same way, for its share of the thread's text.
                         let run = longest_common_run(&text, &block.text);
-                        (run >= MIN_RUN * scale).then(|| (i, run, run as f64 / length as f64))
+                        (run >= MIN_RUN * scale).then_some((i, run, run as f64 / length as f64))
                     }
                 })
                 .max_by_key(|(i, matched, _)| (*matched, Some(*i) == largest))?;
