@@ -596,8 +596,12 @@ fn ensure(
     let opaque = !matches!(spec.label, "crop-host" | "controller-host");
     #[cfg(not(target_os = "linux"))]
     let opaque = true;
+    #[cfg(target_os = "linux")]
+    let theme = crate::platform::appearance::current();
+    #[cfg(not(target_os = "linux"))]
+    let theme = window.theme().ok();
     if opaque {
-        let _ = window.set_background_color(Some(theme_background(window.theme().ok())));
+        let _ = window.set_background_color(Some(theme_background(theme)));
     }
     // Only what is drawn over the source is kept out of captures (the same mechanism as
     // Electron's setContentProtection): the Linux crop and controller hosts here, and the OCR

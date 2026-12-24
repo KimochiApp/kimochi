@@ -14,6 +14,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ### Fixed
 
+- Linux: dictionary pop-ups now follow Kimochi's **Appearance** setting when it differs from your desktop's. With Kimochi set to Dark on a light desktop, they came up white after Kimochi started.
 - **Nintendo controllers** now match the letters printed on them. On a Switch Pro Controller and other Nintendo-style pads, A and B, and X and Y, were the wrong way round, so **B** selected and **A** went back. Now **A** selects and **B** goes back, and the other buttons go by their Nintendo names too: **L**, **R**, **ZL**, **ZR**, **Minus** and **Plus**. If you'd set a shortcut on A, B, X or Y with one of these pads, it's now on the button with that letter. Thanks to Hilichiu for the report!
 - Game Mode: after Read along with the Full screen dictionary, Yomitan's and OwOtan's pop-up goes
   back to its normal size instead of staying as large as the full-screen one.

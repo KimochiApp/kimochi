@@ -9,8 +9,9 @@ export async function targets() {
     ...html.matchAll(/targetname">([^<]*)<\/div><div class="targeturl">([^<]*)<\/div>.*?socket\/(\d+)\/(\d+)\/WebPage/g)
   ].map(([, name, url, conn, page]) => ({ name, url, path: `/socket/${conn}/${page}/WebPage` }))
 }
+/** `match` is part of a page's URL or its name, or one of `targets()` (pages can share a URL). */
 export async function evaluate(match, expression, { timeout = 15000 } = {}) {
-  const t = (await targets()).find((t) => t.url.includes(match) || t.name === match)
+  const t = typeof match === 'object' ? match : (await targets()).find((t) => t.url.includes(match) || t.name === match)
   if (!t) throw new Error(`no webview matching ${match}`)
   const ws = new WebSocket(`ws://${HOST}${t.path}`)
   // Page targets speak through the Target domain: outer messages wrap the page's own.
