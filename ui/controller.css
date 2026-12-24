@@ -91,6 +91,34 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.cm-history-entry .cm-history-translation {
+  color: var(--cm-dim);
+  font-size: 16px;
+}
+/* A line's menu, under it (ui/controller-history.js `openMenu`). */
+.cm-history-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: -4px 0 10px 16px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.25);
+}
+.cm-history .cm-history-action {
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+}
+.cm-history .cm-history-action[aria-current='true'] {
+  outline: 2px solid var(--cm-accent);
+  outline-offset: -2px;
+  background: rgba(125, 211, 252, 0.12);
+}
+.cm-history .cm-history-action.cm-danger {
+  color: #ff9592;
+}
 .cm-history-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

@@ -29,7 +29,8 @@
  *
  * Checks, per engine: each word found and shown with its own headword; consecutive lookups each
  * show their own; a miss answers promptly with nothing shown; no selection left and hidden text
- * still hidden; the pop-up over a given rectangle, and beside the word without one; (10ten) beside
+ * still hidden; the pop-up over a given rectangle, and back beside
+ * the word at its own size without one; (10ten) beside
  * the word with an unrelated iframe on the page; dismissal. Exits non-zero on any failure.
  */
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -428,7 +429,14 @@ async function runEngine(browser, engine, { origins, data, opts }) {
       return `rangeCount ${selection.rangeCount}, hidden line at 0`
     })
 
+    // The size the engine gives this word's pop-up by itself, before any placing.
+    let ownSize = null
     await check('placed pop-up', async () => {
+      await lookup('hashiru')
+      const own = await popupUntil((s) => s.visible && s.rect && hasHead(s, 'hashiru'))
+      expect(own.rect, 'no pop-up before placing')
+      ownSize = { width: own.rect.width, height: own.rect.height }
+      await dismissed()
       await contract(`place(${JSON.stringify(PLACE)})`)
       try {
         const { result, text } = await lookup('kirei')
@@ -463,6 +471,12 @@ async function runEngine(browser, engine, { origins, data, opts }) {
       expect(
         edgeDelta(state.rect, PLACE) > PLACE_SLACK,
         `the pop-up is still over the full-screen rectangle ${fmt(PLACE)} after place(null)`
+      )
+      expect(ownSize, 'no size from before the placing')
+      expect(
+        Math.abs(state.rect.width - ownSize.width) <= PLACE_SLACK &&
+          Math.abs(state.rect.height - ownSize.height) <= PLACE_SLACK,
+        `the pop-up is ${fmt(state.rect)} after place(null); it was ${ownSize.width}×${ownSize.height} before (#509)`
       )
       await dismissed()
       return `${fmt(state.rect)}, ${Math.round(distance)} px from ${fmt(word)}`

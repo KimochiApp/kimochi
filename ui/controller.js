@@ -175,6 +175,8 @@ export function scrollSpeed(y) {
  * @param {() => boolean} [context.padOnly] only the controller drives controller mode: keys are
  *   ignored and the hints name pad buttons (Gaming Mode)
  * @param {() => Promise<object[]>} context.history read durable recent text without publishing it
+ * @param {object} [context.lineActions] what Recent text's line menu can do (ui/recent-text-actions.js,
+ *   `actions` in ui/controller-history.js); without it A on a line reads its words at once
  * @param {object} [context.fullDictionary] Read along as the full-screen dictionary instead of the
  *   outline and pop-up, while `enabled()` (Settings → Overlay → Game Mode says so); `source()` says what
  *   fills it (`entries` or `popup`, ui/settings.ts `fullscreenDictionarySource`); `lookup`, `anki`
@@ -302,7 +304,8 @@ export function createController(context) {
   const history = new ControllerHistory(host, {
     onRead: () => void readHistory(),
     onBack: () => void backToHistory(),
-    onClose: () => void close()
+    onClose: () => void close(),
+    actions: context.lineActions
   })
   /** Right-stick scrolling: the stick's lean, and the frame loop applying it. */
   let scrollLean = 0
@@ -707,8 +710,16 @@ export function createController(context) {
       return
     }
     if (mode === 'history') {
+      // A line's menu is open: B closes it, A picks, the D-pad goes through its items.
+      if (history.menuOpen) {
+        if (command.type === 'cancel') return void history.closeMenu()
+        if (command.type === 'confirm') return void history.activate()
+        if (command.type === 'dir') history.menuMove(command.dir)
+        if (command.type === 'scroll') history.content?.scrollBy(0, -command.y * 80)
+        return
+      }
       if (command.type === 'cancel') return void close()
-      if (command.type === 'confirm') return void readHistory()
+      if (command.type === 'confirm') return void history.openMenu()
       if (command.type === 'dir') history.move(command.dir)
       if (command.type === 'scroll') history.content?.scrollBy(0, -command.y * 80)
       return

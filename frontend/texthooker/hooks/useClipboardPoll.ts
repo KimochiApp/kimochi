@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { readText } from '@tauri-apps/plugin-clipboard-manager'
+import { listen } from '@tauri-apps/api/event'
 import { getSettings, onSettingsChange } from '@texthooker/lib/settings'
 import { consumeIfSelfWrite } from '@texthooker/lib/clipboardWrite'
 import { useIngest } from './useIngest'
@@ -20,6 +21,16 @@ export function useClipboardPoll(): void {
       }
     }
     window.addEventListener('copy', onCopy)
+    // Copied by another window through native (`clipboard_write`: Recent text's Copy in the
+    // overlay), told before the clipboard changes: not a new line either.
+    const remember = (text: unknown): void => {
+      if (typeof text !== 'string' || !text) return
+      if (selfCopies.size >= 32) selfCopies.clear()
+      selfCopies.add(text)
+    }
+    const unlisten = listen<{ text?: unknown }>('clipboard:self-write', (event) => remember(event.payload?.text)).catch(
+      () => undefined
+    )
     const stop = (): void => {
       epoch++
       if (timer !== undefined) clearTimeout(timer)
@@ -60,6 +71,7 @@ export function useClipboardPoll(): void {
       stop()
       unsubscribe()
       window.removeEventListener('copy', onCopy)
+      void unlisten.then((stopListening) => stopListening?.())
     }
   }, [ingest])
 }

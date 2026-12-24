@@ -816,7 +816,7 @@ now, before the standard layout (`raw_activity`): `{name, mappingSource, vendor,
 rawButtons: [{code, standard}], rawAxes: [{code, name, value}]}`, `standard` null for a button the
 layout cannot name and axes only past half way; Settings' button test shows it. Buttons use the W3C standard mapping order, so
 `gamepadButton` indices stored by the Electron build keep pointing at the same physical
-buttons, and dispatch is rising-edge so holding a button does not repeat. This lives
+buttons (a Nintendo-style pad's go by letter, below), and dispatch is rising-edge so holding a button does not repeat. This lives
 natively because the whole point of the feature is to fire while a *game* holds focus,
 and the overlay that would host a browser gamepad module is deliberately unfocused and
 click-through — exactly where WebKit is least likely to report devices.
@@ -843,8 +843,16 @@ gilrs. macOS puts the pad in its full report (`0x30`), whose contents its HID de
 describe: gilrs got nothing over Bluetooth and the report's counter as buttons 1 to 8 over USB.
 The simple Bluetooth report (`0x3f`) is read too, and nothing is written to the pad. It takes
 gilrs's place in the list as the DualSense does on Windows (`gamepad_slots.rs`), and gilrs's events
-for it are dropped. Buttons go by position, so the lower one (B on the pad) is index 0. Capture is
-not reported. Where the sticks rest is learned from the reports.
+for it are dropped. Capture is not reported. Where the sticks rest is learned from the reports.
+
+**Nintendo-style pads** have A and B, and X and Y, the other way round from an Xbox pad. For the
+models `nintendo_layout` lists (by USB ids: Nintendo's own and licensed Switch pads), `gamepad.rs`
+swaps those two pairs, whichever reader the pad comes through, so an index means the same letter as
+on an Xbox pad: 0 is the button marked A. `buttonStates`, `rawButtons[].standard`, `controller-nav`
+and every stored binding use that index, and nothing after `gamepad.rs` deals with positions. The
+device carries `layout: "nintendo"`, from which `ui/pad-layout.js` names the other buttons (L, R,
+ZL, ZR, Minus, Plus). Pads presenting themselves as an Xbox controller (XInput, Steam's virtual
+pad) cannot be told apart and stay as reported.
 
 **Unverified:**
 gilrs reads HID through IOKit, and whether events arrive on a plain polling thread
@@ -855,11 +863,12 @@ without a CFRunLoop has not been tested in-app.
 | Command | Signature |
 | --- | --- |
 | `texthooker_send` | `({text}) -> ()` |
+| `clipboard_write` | `({text}) -> ()` — copies to the clipboard (Recent text's Copy, from the overlay, which has no clipboard permission); emits `clipboard:self-write` `{text}` first, so the Log's clipboard input skips it |
 | `history_add` | `({text, detached?, groups?, engine?, merge?, frame?, session?}) -> entry` — `session`: the Log session the lines go to (the Log opens it first) |
 | `history_add_many` | `({entries: [{text, detached?, groups?, engine?, merge?, frame?, session?}]}) -> [entry]` — as `history_add` for each, in order (merging against the ones before), in one history write and one `settings:changed`: Auto OCR's passages from one refresh reach the Log together. An invalid item is answered `{text, invalid}` and the rest still go in; at most 50 (as many as the history keeps), longer refreshes are sent in batches |
 | `history_delete` | `({id}) -> ()` |
 | `history_clear` | `() -> ()` |
-| `log_recent` | `({limit?}) -> [{id, text, timestamp, source}]` — the Log's newest lines (open session's `lines.json`, newest first, default 50), whatever their source; the controller's Recent text |
+| `log_recent` | `({limit?}) -> [{id, text, timestamp, source, translation, showTranslation, line: {session, id, uid, text, ts}}]` — the Log's newest lines (open session's `lines.json`, newest first, default 50), whatever their source; the controller's Recent text. `line` is what its menu sends back to the Log (`reader:request` `store` `deleteLine` / `setLineTranslation` / `setLineTranslationVisible`, with `sessionId`) to delete or translate that line |
 | `reading_history_append` | `({events: [{op, uid, at, ts?, text?, originalText?, via?, engine?, session?, sessionName?, source?: {window?, app?, exe?}, language?, tz?}]}) -> number` — the Log's lines read, for the reading history; returns how many were kept |
 | `reading_history_summary` | `() -> {lines, chars, first, last}` |
 | `reading_history_stats` | `({idleSec?, skipFastLines?, dayStartHour?, tz?}) -> {sessions: [{id, name}], buckets: [{day, session, hour, chars, ms, lines, last}]}` — the Stats tab's reading, summed by reading day, session and local hour by the reading-time rule, with stats entries added ("Stats entries and the local stats API"); `tz`: this computer's zone, for backfilled lines from before the history kept zones |

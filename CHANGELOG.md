@@ -8,7 +8,16 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Added
+
 - New experimental dictionary engine: **Fushi**. If you run a [Fushi](https://github.com/hajisensai/Fushi) server, or share your library from the Fushi app, Kimochi can look words up with its dictionaries in Fushi's own pop-up, with its pictures, word audio, pitch accents and card mining. Choose it in Settings → Dictionary, or when you first set Kimochi up, enter the server's address, and connect with the PIN it shows. Thanks to foob2483 for the idea!
+- Controller **Recent text**: pressing A (or clicking) on a line now opens a menu with the Log's line actions: **Read words**, **Copy**, **Read aloud**, **Translate** (the English shows under the line) and **Delete line** (press A twice). B closes the menu. Thanks to vicky for the idea!
+
+### Fixed
+
+- **Nintendo controllers** now match the letters printed on them. On a Switch Pro Controller and other Nintendo-style pads, A and B, and X and Y, were the wrong way round, so **B** selected and **A** went back. Now **A** selects and **B** goes back, and the other buttons go by their Nintendo names too: **L**, **R**, **ZL**, **ZR**, **Minus** and **Plus**. If you'd set a shortcut on A, B, X or Y with one of these pads, it's now on the button with that letter. Thanks to Hilichiu for the report!
+- Game Mode: after Read along with the Full screen dictionary, Yomitan's and OwOtan's pop-up goes
+  back to its normal size instead of staying as large as the full-screen one.
 
 ## [1.5.6] - 2026-12-23
 

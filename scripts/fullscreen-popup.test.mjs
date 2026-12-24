@@ -26,11 +26,20 @@ function popupClass() {
     constructor(depth = 0, fullWidth = false) {
       this.depth = depth
       this._displayModeIsFullWidth = fullWidth
-      this._frame = { style: {} }
+      this._frame = { style: { width: '0', height: '0' } }
     }
 
+    /** As Yomitan's: never smaller than the frame already is, nor than the profile's 400 × 250. */
     _getPosition() {
-      return { left: 10, top: 40, width: 400, height: 250, after: true, below: true }
+      const { width, height } = this._frame.style
+      return {
+        left: 10,
+        top: 40,
+        width: Math.max(Number.parseFloat(width), 400),
+        height: Math.max(Number.parseFloat(height), 250),
+        after: true,
+        below: true
+      }
     }
 
     async _show(sourceRects, writingMode) {
@@ -84,6 +93,39 @@ test('Yomitan: the top-level popup opens over the target, and back beside the wo
   assert.equal(popup._frame.style.width, '400px')
 })
 
+test("Yomitan: the target's size does not outlast it (#509)", async (t) => {
+  t.after(() => setPopupTarget(null))
+  const Popup = popupClass()
+  targetPopups(Popup)
+  const size = ({ _frame }) => [_frame.style.width, _frame.style.height]
+
+  // First shown in the full-screen dictionary: the profile's size afterwards.
+  const popup = new Popup()
+  setPopupTarget(BOX)
+  await popup._show([], 'horizontal-tb')
+  await popup._show([], 'horizontal-tb')
+  assert.deepEqual(size(popup), ['900px', '420px'])
+  setPopupTarget(null)
+  await popup._show([], 'horizontal-tb')
+  assert.deepEqual(size(popup), ['400px', '250px'])
+
+  // A size the reader dragged it to is the one it comes back to, every time.
+  Object.assign(popup._frame.style, { width: '500px', height: '300px' })
+  for (let i = 0; i < 2; i++) {
+    setPopupTarget(BOX)
+    await popup._show([], 'horizontal-tb')
+    assert.deepEqual(size(popup), ['900px', '420px'])
+    setPopupTarget(null)
+    await popup._show([], 'horizontal-tb')
+    assert.deepEqual(size(popup), ['500px', '300px'])
+  }
+
+  // Resized since: nothing is put back over it.
+  Object.assign(popup._frame.style, { width: '600px', height: '350px' })
+  await popup._show([], 'horizontal-tb')
+  assert.deepEqual(size(popup), ['600px', '350px'])
+})
+
 test('Yomitan: the Popup seams the placing relies on are in the pinned build', async () => {
   const source = await readFile(new URL('yomitan/js/app/popup.js', extensions), 'utf8')
   assert.match(source, /\n {4}_getPosition\(sourceRects, writingMode, viewport\) \{/)
@@ -93,6 +135,8 @@ test('Yomitan: the Popup seams the placing relies on are in the pinned build', a
   assert.match(show, /this\._getPosition\(sourceRects, writingMode, viewport\)/)
   assert.match(show, /frame\.style\.left = `\$\{left\}px`/)
   assert.match(source, /\n {4}get depth\(\) \{/)
+  // `_getPosition` keeps the frame's present size when it is the larger, so the target's is undone.
+  assert.match(source, /Math\.max\(frameRect\.width \* scaleRatio, this\._initialWidth \* contentScale\)/)
 })
 
 test('Hachidori and 10ten: the fill stylesheet puts the top-level pop-up over the box', () => {

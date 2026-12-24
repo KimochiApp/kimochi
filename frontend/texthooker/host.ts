@@ -452,9 +452,10 @@ export function startHost(): Promise<void> {
         sessionId?: string
       }>('reader:request', (e) => {
         const { id, module, method, args, sessionId } = e.payload
-        // One-shot CLI calls (`cli-*`) only wait for `reader:response`; an external panel window
-        // uses UUID ids and relies on `reader:snapshot` updates while open.
-        if (!id.startsWith('cli-')) hasExternalClient = true
+        // One-shot calls (the CLI's `cli-*`, Recent text's `overlay-*`) only wait for
+        // `reader:response`; an external panel window uses UUID ids and relies on
+        // `reader:snapshot` updates while open.
+        if (!id.startsWith('cli-') && !id.startsWith('overlay-')) hasExternalClient = true
         handle(module, method, args, sessionId).then(
           (value) => emit('reader:response', { id, value }),
           (error) => emit('reader:response', { id, error: String(error) })
