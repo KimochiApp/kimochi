@@ -59,6 +59,11 @@ export function targetPosition(rect) {
  * and shown there in one step; `_show` puts it back afterwards for the full-width display mode,
  * which overrides the position it was given. Both are `Popup` internals, checked here so a Yomitan
  * that renames them leaves the popup in its own place rather than failing a lookup.
+ *
+ * Yomitan's own `_getPosition` never makes the frame smaller: it takes the larger of the frame's
+ * present size and the profile's, which is how a popup the reader resized keeps its size. The
+ * target's size would be kept the same way (#509), so the size the frame had before is put back
+ * for the first popup Yomitan places itself again.
  */
 export function targetPopups(Popup) {
   if (Popup.prototype[TARGETED]) return
@@ -67,15 +72,33 @@ export function targetPopups(Popup) {
   if (typeof getPosition !== 'function' || typeof showFrame !== 'function') return
   Popup.prototype[TARGETED] = true
   const target = (popup) => ((popup.depth ?? 0) === 0 ? popupTarget : null)
+  /** Each targeted popup's own frame size (inline `width` and `height`), from before the target. */
+  const ownSizes = new WeakMap()
+  const keepOwnSize = (popup) => {
+    const style = popup._frame?.style
+    if (style && !ownSizes.has(popup)) ownSizes.set(popup, { width: style.width, height: style.height })
+  }
+  const restoreOwnSize = (popup) => {
+    const size = ownSizes.get(popup)
+    if (!size) return
+    ownSizes.delete(popup)
+    Object.assign(popup._frame.style, size)
+  }
   Popup.prototype._getPosition = function (...args) {
     const rect = target(this)
-    return rect ? targetPosition(rect) : getPosition.apply(this, args)
+    if (rect) {
+      keepOwnSize(this)
+      return targetPosition(rect)
+    }
+    restoreOwnSize(this)
+    return getPosition.apply(this, args)
   }
   Popup.prototype._show = async function (...args) {
     const result = await showFrame.apply(this, args)
     const rect = target(this)
     const style = this._frame?.style
     if (rect && style) {
+      keepOwnSize(this)
       style.left = `${rect.x}px`
       style.top = `${rect.y}px`
       style.width = `${rect.width}px`

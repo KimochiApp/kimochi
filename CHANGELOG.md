@@ -8,7 +8,14 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Added
+
 - Controller **Recent text**: pressing A (or clicking) on a line now opens a menu with the Log's line actions: **Read words**, **Copy**, **Read aloud**, **Translate** (the English shows under the line) and **Delete line** (press A twice). B closes the menu. Thanks to vicky for the idea!
+
+### Fixed
+
+- Game Mode: after Read along with the Full screen dictionary, Yomitan's and OwOtan's pop-up goes
+  back to its normal size instead of staying as large as the full-screen one.
 
 ## [1.5.6] - 2026-12-23
 
