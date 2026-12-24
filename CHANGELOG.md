@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- **Nintendo controllers** now match the letters printed on them. On a Switch Pro Controller and other Nintendo-style pads, A and B, and X and Y, were the wrong way round, so **B** selected and **A** went back. Now **A** selects and **B** goes back, and the other buttons go by their Nintendo names too: **L**, **R**, **ZL**, **ZR**, **Minus** and **Plus**. If you'd set a shortcut on A, B, X or Y with one of these pads, it's now on the button with that letter. Thanks to Hilichiu for the report!
+
 ## [1.5.6] - 2026-12-23
 
 - Steam Deck: with the Deck connected to a TV or monitor in Gaming Mode, text boxes, the controller's cursor, the radial menu and the dictionary pop-up no longer appear twice, one copy smaller or shifted. They now line up with the game on external displays, including 4K TVs, and follow along when you dock or undock while Kimochi is running. Thanks to Nikachu for the report!

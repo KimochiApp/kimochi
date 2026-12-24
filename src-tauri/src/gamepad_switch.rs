@@ -7,7 +7,9 @@
 //! byte. The bytes themselves are the same on both, and are read here. macOS lets several
 //! readers share the pad, and nothing is ever written to it.
 use super::slots::{active_slot, sources, Source};
-use super::{RawEventLog, Tick, NINTENDO, RAW_AXIS_SHOWN, RAW_BUTTON_EVENTS, STANDARD};
+use super::{
+    by_letter, letter_order, RawEventLog, Tick, NINTENDO, NINTENDO_LAYOUT, RAW_AXIS_SHOWN, RAW_BUTTON_EVENTS, STANDARD,
+};
 use objc2_core_foundation::{kCFRunLoopDefaultMode, CFDictionary, CFNumber, CFRetained, CFRunLoop, CFString, CFType};
 use objc2_io_kit::{
     kIOHIDOptionsTypeNone, kIOHIDProductIDKey, kIOHIDTransportKey, kIOHIDVendorIDKey, kIOReturnSuccess, IOHIDDevice,
@@ -24,13 +26,13 @@ const PRO_CONTROLLER: u16 = 0x2009;
 /// What gilrs's mapping calls it. The pad's own name can be one its owner gave it.
 const NAME: &str = "Nintendo Switch Pro Controller";
 
-/// The pad's names for the buttons, in `STANDARD`'s order. That order goes by position: the lower
-/// button is first, which this pad prints B on.
+/// The pad's names for the buttons, by the index they bind as: `STANDARD`'s order, with the face
+/// buttons by letter (`by_letter`).
 const NAMES: [&str; STANDARD.len()] = [
-    "B",
     "A",
-    "Y",
+    "B",
     "X",
+    "Y",
     "L",
     "R",
     "ZL",
@@ -62,6 +64,7 @@ const REST_REPORTS: u32 = 24;
 /// One input report, whichever form it came in.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Report {
+    /// By position, in `STANDARD`'s order.
     buttons: [bool; STANDARD.len()],
     /// Left x, left y, right x, right y: 12 bits, y up.
     sticks: [u16; 4],
@@ -179,6 +182,7 @@ impl Rest {
 /// What the pad is doing now.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct State {
+    /// By the index they bind as (`NAMES`).
     buttons: [bool; STANDARD.len()],
     /// Left x, left y, right x, right y: -1 to 1, y positive up as gilrs reports it.
     axes: [f64; 4],
@@ -190,7 +194,9 @@ impl State {
         let centres = [left[0], left[1], right[0], right[1]];
         let axes =
             std::array::from_fn(|i| ((f64::from(report.sticks[i]) - f64::from(centres[i])) / REACH).clamp(-1.0, 1.0));
-        State { buttons: report.buttons, axes }
+        let mut buttons = report.buttons;
+        letter_order(&mut buttons);
+        State { buttons, axes }
     }
 
     /// The same shape as gilrs's `raw_activity`.
@@ -392,7 +398,7 @@ impl Reader {
                         "check": "gamepad-first-press",
                         "pad": index,
                         "name": NAME,
-                        "button": format!("{:?}", STANDARD[button]),
+                        "button": format!("{:?}", STANDARD[by_letter(button)]),
                         "code": NAMES[button],
                         "standardIndex": button,
                         "mapping": "Driver",
@@ -461,6 +467,7 @@ impl Reader {
                     json!({
                         "index": index,
                         "id": NAME,
+                        "layout": NINTENDO_LAYOUT,
                         "connected": true,
                         "mapping": "standard",
                         "buttons": NAMES.len(),
@@ -637,7 +644,18 @@ mod tests {
         let mut pad = Pad::new(0, 0, false);
         pad.take(&reply);
         pad.take(&[0x81, 1]);
-        assert!(pad.state().buttons[1]);
+        assert!(pad.state().buttons[0]);
+    }
+
+    #[test]
+    fn each_face_button_binds_and_reads_as_the_letter_printed_on_it() {
+        // The full report's bits: Y, X, B, A.
+        for (bits, name, index) in [(0x08, "A", 0), (0x04, "B", 1), (0x02, "X", 2), (0x01, "Y", 3)] {
+            let mut pad = Pad::new(0, 0, false);
+            pad.take(&full(0, [bits, 0, 0], [MIDDLE; 4]));
+            assert_eq!(newly_pressed(&[false; 17], &pad.state().buttons), Some(index));
+            assert_eq!(pad.state().raw_activity().0, [json!({ "code": name, "standard": index })]);
+        }
     }
 
     #[test]
@@ -645,7 +663,7 @@ mod tests {
         let mut pad = Pad::new(0, 0, true);
         pad.take(&[0x3f, 0x02, 0, 8, 0, 0x80, 0, 0x80, 0, 0x80, 0, 0x80]);
         let before = pad.state().buttons;
-        assert_eq!(newly_pressed(&[false; 17], &before), Some(1));
+        assert_eq!(newly_pressed(&[false; 17], &before), Some(0));
         pad.take(&full(7, [0x08, 0, 0], [MIDDLE; 4]));
         assert_eq!(newly_pressed(&before, &pad.state().buttons), None);
     }

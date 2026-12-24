@@ -17,6 +17,7 @@
  *   cancel   B / Circle (east), or Escape
  *   unit     switch between stepping by word and by character: Y / Triangle (north), or Space
  *   audio    play the word's audio: X / Square (west)
+ *            (a Nintendo pad's letters sit elsewhere; native reports them by letter, so A is still A)
  *   help     show every control: View / Select
  *   menu     the controller menu's own button combination, pressed again
  *   scroll   the right stick's vertical deflection, for scrolling a dictionary popup
@@ -63,7 +64,7 @@ const DPAD_GLYPHS = { 12: '▲', 13: '▼', 14: '◀', 15: '▶' }
 
 /**
  * What each standard button is called on screen, in the active controller's layout (ui/pad-layout.js):
- * Xbox-style face letters (the Deck's) unless a PlayStation pad is in use; the same names as
+ * Xbox-style names (the Deck's) unless a PlayStation or Nintendo pad is in use; the same names as
  * Settings (frontend/bridge/useGamepad.ts), with arrows for the D-pad.
  */
 export function buttonNames(layout = padLayout()) {
