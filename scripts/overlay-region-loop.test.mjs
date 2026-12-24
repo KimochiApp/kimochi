@@ -97,6 +97,8 @@ function fixture() {
     hintArea: () => null,
     document: { querySelectorAll: () => [] },
     popupRects: () => [],
+    POPUP_FRAME_CLASS: 'kimochi-popup-frame',
+    framedPopupCards: () => [],
     popupShown: () => false,
     notebook: { active: null, tick() {} },
     cleared: 0,
@@ -395,4 +397,23 @@ test("once any pop-up closes, the next tick unselects what its lookup selected; 
   assert.equal(JSON.stringify(told.at(-1)), '[]')
   f.tick()
   assert.equal(f.context.cleared, 1, 'once per close')
+})
+
+test('Gaming Mode: a Notebook card in this page takes the mouse as the card, not as its frame (#513)', async () => {
+  const f = fixture()
+  const card = { x: -700, y: 150, width: 320, height: 326 }
+  f.context.framedPopupCards = () => [card]
+  // The frame is larger than its card, by the card's shadow, and keeps its place once closed.
+  f.context.document.querySelectorAll = () => [
+    {
+      id: '',
+      classList: { contains: (name) => name === 'kimochi-popup-frame' },
+      checkVisibility: () => true,
+      getBoundingClientRect: () => ({ x: 84, y: 44, width: 352, height: 348 })
+    }
+  ]
+  const own = () => f.context.hitRects().filter((rect) => rect.focus)
+  assert.deepEqual(JSON.parse(JSON.stringify(own())), [{ ...card, focus: true, shift: false, popup: true }])
+  f.context.framedPopupCards = () => []
+  assert.equal(own().length, 0)
 })

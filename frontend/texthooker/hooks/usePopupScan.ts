@@ -5,6 +5,7 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { createScanner, type ScanPoint } from '@ui/scan-text'
 import { currentLanguageInfo, loadLanguage } from '@texthooker/core/language'
 import { desktopPointOf } from '@ui/desktop-point'
+import { listenToPopup, pagePointOf, popupFrameLevel } from '@texthooker/lib/popupFrame'
 import type { AnkiConfig } from '@texthooker/components/PopoverAddToAnki'
 
 /** How many pop-ups can stand on one another (`LEVELS` in src-tauri/src/reader/popover.rs). */
@@ -26,6 +27,8 @@ const NATIVE_GRACE_MS = 500
 /** This window's place in the stack of pop-ups, from its label: `reader-popup` is 0, then
     `reader-popup-2` is 1, and so on. */
 export function popupLevel(): number {
+  const framed = popupFrameLevel()
+  if (framed !== null) return framed
   let label = 'reader-popup'
   try {
     label = getCurrentWebviewWindow().label
@@ -212,14 +215,14 @@ export function usePopupScan(level: number, lookup: PopupLookup | OverlayLookup 
         scanner.stop()
       }
     }
-    const native = getCurrentWebviewWindow().listen<NativePointer>('popover:pointer', (e) => {
+    const native = listenToPopup<NativePointer>('popover:pointer', (e) => {
       lastNative = performance.now()
       const { x, y, screenX, screenY, shift } = e.payload
       feed({ x, y, screenX, screenY }, shift, false)
     })
     const onMouseMove = (e: MouseEvent) => {
       if (hasNativeFeed || performance.now() - lastNative < NATIVE_GRACE_MS) return
-      const desktop = desktopPointOf(e)
+      const desktop = pagePointOf(e) ?? desktopPointOf(e)
       last = { x: e.clientX, y: e.clientY, screenX: desktop.x, screenY: desktop.y }
       feed(last, e.shiftKey || desktopShift, true)
     }

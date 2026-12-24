@@ -4513,7 +4513,7 @@ fn finish_setup(
         let smoke = false;
         custom_api || smoke
     };
-    if prebuild_reader_popup {
+    if prebuild_reader_popup && !reader::popover::framed() {
         let reader_popup = reader::popover::build_window(&handle, 0)?;
         boot::mark("reader-popup-built");
         make_panel(&handle, &service, &reader_popup);

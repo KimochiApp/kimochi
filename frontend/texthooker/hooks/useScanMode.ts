@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { createScanner, type ScanPoint } from '@ui/scan-text'
 import { currentLanguageInfo, loadLanguage } from '@texthooker/core/language'
 import { desktopPointOf } from '@ui/desktop-point'
+import { pagePointOf } from '@texthooker/lib/popupFrame'
 import { buildAnkiConfigForPopover } from '@texthooker/lib/ankiConfig'
 import { getSettings } from '@texthooker/lib/settings'
 
@@ -175,7 +176,9 @@ export function useScanMode(enabled = true) {
     const onMouseMove = (e: MouseEvent) => {
       if (wayland) void refreshOrigin()
       // Desktop points, like the pop-ups' rectangles and what show_popover takes.
-      const desktop = wayland ? { x: origin.x + e.clientX, y: origin.y + e.clientY } : desktopPointOf(e)
+      const desktop = wayland
+        ? { x: origin.x + e.clientX, y: origin.y + e.clientY }
+        : (pagePointOf(e) ?? desktopPointOf(e))
       pointer = { x: e.clientX, y: e.clientY, screenX: desktop.x, screenY: desktop.y }
       // event.shiftKey is the source of truth: keydown can be missed when the
       // window doesn't have focus, but mousemove carries the modifier state.
