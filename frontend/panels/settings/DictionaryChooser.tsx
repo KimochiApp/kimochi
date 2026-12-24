@@ -58,6 +58,7 @@ import {
   dictionaryEngineLanguageHint,
   dictionaryEngineLanguageReason,
   dictionaryEngineRunsOn,
+  isApiEngine,
   type DictionaryEngine
 } from '../../bridge/dictionaryEngine'
 import { useLanguage } from '../../bridge/useLanguage'
@@ -106,7 +107,7 @@ function DictionaryItem({
   onView: () => void
 }): ReactNode {
   const info = DICTIONARY_ENGINES[engine]
-  const status = useExtensionStatus(engine === 'custom-api' ? null : engine)
+  const status = useExtensionStatus(downloadEngineFor(engine))
   const missing = status !== null && status.state !== 'ready'
   const [language] = useLanguage()
   return (
@@ -203,7 +204,7 @@ function DictionaryDetail({
   unsupported: string | null
   /** A switch to this engine is waiting for its download. */
   pending: boolean
-  /** The download the saved engine needs (none for the Yomitan API): it cannot be removed from here. */
+  /** The download the saved engine needs (none for the Yomitan API and Fushi): it cannot be removed from here. */
   selectedDownload: ExtensionEngine | null
   onUse: () => void
   children: ReactNode
@@ -222,7 +223,7 @@ function DictionaryDetail({
   const update = updateDownload(status)
   const version = status?.update?.from || status?.version || info.version
   const removable = canRemoveExtension(status) && needs !== selectedDownload && download.pending === null
-  const showMenu = engine !== 'custom-api' && status !== null && status.source !== 'development'
+  const showMenu = !isApiEngine(engine) && status !== null && status.source !== 'development'
   return (
     <section id={id} className="engine-detail" aria-labelledby={headingId}>
       <header className="engine-detail-header">

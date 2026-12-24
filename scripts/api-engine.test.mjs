@@ -32,6 +32,7 @@ async function bundle(entry, name, external = []) {
 test('choosing the Yomitan API downloads nothing; every other engine downloads itself', async () => {
   const { downloadEngineFor } = await bundle('../ui/extension-download.ts', 'extension-download.mjs')
   assert.equal(downloadEngineFor('custom-api'), null)
+  assert.equal(downloadEngineFor('fushi'), null)
   for (const engine of ['yomitan', 'hachidori', 'tenten']) assert.equal(downloadEngineFor(engine), engine)
 })
 
@@ -133,7 +134,7 @@ test('the overlay starts the Yomitan API on its own, as a ready dictionary', asy
   // And it is the path taken for the Yomitan API, ahead of "no engine downloaded".
   assert.match(
     source,
-    /hostedEngine === NO_ENGINE && dictionaryEngineOf\(setting\('yomitanSettings'\)\?\.popupType\) === 'custom-api'/
+    /hostedEngine === NO_ENGINE && isApiEngine\(dictionaryEngineOf\(setting\('yomitanSettings'\)\?\.popupType\)\)/
   )
   assert.match(source, /\(apiEngine\s*\?\s*startApiEngine\(\)/)
 })

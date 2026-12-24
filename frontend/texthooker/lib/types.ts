@@ -91,6 +91,7 @@ export interface Settings {
    */
   textOnly?: boolean
   websocketUrl: string
+  /** `custom-api`: the Log looks words up over an API, the Yomitan API's or a Fushi server's. */
   dictionaryMode: 'builtin' | 'custom-api'
   autoMatchSource: boolean
   version: number

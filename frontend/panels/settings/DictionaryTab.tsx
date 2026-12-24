@@ -5,7 +5,8 @@
  * panel); the Yomitan API (Kimochi's own pop-up over the Yomitan in the user's browser) is set up
  * here: its helper and connection (`YomitanApiStatusRows`, and the setup wizard in a dialog, which
  * opens on its own when the Yomitan API is chosen and does not answer within a couple of seconds),
- * its address, pop-up size and audio. Anki is its
+ * its address, pop-up size and audio. So is a Fushi server (`FushiConnection`: its address and
+ * pairing), which draws in the same pop-up. Anki is its
  * own page (AnkiTab), for every engine; the engines' panels link to it.
  *
  * Choosing an engine saves `yomitanSettings.popupType`, writes the document-start mirror
@@ -44,8 +45,14 @@ import {
 } from '@kit'
 import { DEFAULT_YOMITAN_API_URL } from '@ui/yomitan-api-setup'
 import { YomitanApiSetupDialog, YomitanApiStatusRows } from '../../components/YomitanApiSetup'
+import { FushiConnection } from '../../components/FushiConnection'
 import { nativeError } from '../../bridge/tauri'
-import { DICTIONARY_ENGINES, openDictionarySettings, type DictionaryEngine } from '../../bridge/dictionaryEngine'
+import {
+  DICTIONARY_ENGINES,
+  isApiEngine,
+  openDictionarySettings,
+  type DictionaryEngine
+} from '../../bridge/dictionaryEngine'
 import { describeUrlRestriction } from '../../bridge/yomitan'
 import { setSetting } from '../../bridge/settings'
 import { useSetting } from '../../bridge/useSetting'
@@ -89,7 +96,7 @@ export function DictionaryTab(): ReactNode {
   const hachidoriOrigin = useHachidoriOrigin()
 
   const renderSettings = (engine: DictionaryEngine, inUse: boolean): ReactNode => {
-    if (engine !== 'custom-api') {
+    if (!isApiEngine(engine)) {
       const name = DICTIONARY_ENGINES[engine].name
       return (
         <>
@@ -125,6 +132,34 @@ export function DictionaryTab(): ReactNode {
         </>
       )
     }
+    const prefetch = (
+      <SettingsRow
+        label="Pre-fetch lookups"
+        controlId="dictionary-api-prefetch"
+        description="Makes pop-ups faster. May use more CPU."
+      >
+        <Switch
+          id="dictionary-api-prefetch"
+          checked={yomitanSettings.prefetchScreen === true}
+          onCheckedChange={(on) => void setYomitanSettings({ ...yomitanSettings, prefetchScreen: on })}
+        />
+      </SettingsRow>
+    )
+    if (engine === 'fushi')
+      return (
+        <>
+          <SettingsSection title="Fushi server" grouped>
+            <FushiConnection
+              address={yomitanSettings.fushiUrl ?? ''}
+              onSave={(fushiUrl) => void setYomitanSettings({ ...yomitanSettings, fushiUrl })}
+            />
+            {prefetch}
+          </SettingsSection>
+          <WithReaderSettings>
+            {(settings) => <KimochiPopupSections settings={settings} audio={false} />}
+          </WithReaderSettings>
+        </>
+      )
     return (
       <>
         <SettingsSection title="Yomitan in your browser" grouped>
@@ -133,19 +168,9 @@ export function DictionaryTab(): ReactNode {
             value={yomitanSettings.customApiUrl}
             onSave={(value) => void setYomitanSettings({ ...yomitanSettings, customApiUrl: value })}
           />
-          <SettingsRow
-            label="Pre-fetch lookups"
-            controlId="dictionary-api-prefetch"
-            description="Makes pop-ups faster. May use more CPU."
-          >
-            <Switch
-              id="dictionary-api-prefetch"
-              checked={yomitanSettings.prefetchScreen === true}
-              onCheckedChange={(on) => void setYomitanSettings({ ...yomitanSettings, prefetchScreen: on })}
-            />
-          </SettingsRow>
+          {prefetch}
         </SettingsSection>
-        <WithReaderSettings>{(settings) => <KimochiPopupSections settings={settings} />}</WithReaderSettings>
+        <WithReaderSettings>{(settings) => <KimochiPopupSections settings={settings} audio />}</WithReaderSettings>
       </>
     )
   }
@@ -255,8 +280,8 @@ function ApiAddressRow({ value, onSave }: { value: string; onSave: (value: strin
   )
 }
 
-/** Everything that only applies to the Yomitan API (Kimochi's own pop-up). */
-function KimochiPopupSections({ settings }: { settings: Settings }): ReactNode {
+/** Kimochi's own pop-up, for the Yomitan API and Fushi; `audio` where the engine has word audio. */
+function KimochiPopupSections({ settings, audio }: { settings: Settings; audio: boolean }): ReactNode {
   const volume = Math.round(settings.audioVolume * 100)
   return (
     <div className="texthooker dictionary-engine-sections">
@@ -285,42 +310,44 @@ function KimochiPopupSections({ settings }: { settings: Settings }): ReactNode {
         </SettingsRow>
       </SettingsSection>
 
-      <SettingsSection title="Audio">
-        <SettingsRow label="Fetch word audio" controlId="dictionary-audio" description="With each lookup.">
-          <Switch
-            id="dictionary-audio"
-            checked={settings.audioEnabled}
-            onCheckedChange={(v) => {
-              if (!v) clearAudioCache()
-              void updateSettings({ audioEnabled: v })
-            }}
-          />
-        </SettingsRow>
-        {settings.audioEnabled ? (
-          <SettingsSubgroup>
-            <SettingsRow label="Play on lookup" controlId="dictionary-autoplay">
-              <Switch
-                id="dictionary-autoplay"
-                checked={settings.audioAutoplay}
-                onCheckedChange={(v) => void updateSettings({ audioAutoplay: v })}
-              />
-            </SettingsRow>
-            <SettingsRow label="Volume">
-              <div className="settings-slider">
-                <Slider
-                  aria-label="Volume"
-                  value={[volume]}
-                  min={0}
-                  max={100}
-                  step={5}
-                  onValueChange={(values) => void updateSettings({ audioVolume: values[0] / 100 })}
+      {audio && (
+        <SettingsSection title="Audio">
+          <SettingsRow label="Fetch word audio" controlId="dictionary-audio" description="With each lookup.">
+            <Switch
+              id="dictionary-audio"
+              checked={settings.audioEnabled}
+              onCheckedChange={(v) => {
+                if (!v) clearAudioCache()
+                void updateSettings({ audioEnabled: v })
+              }}
+            />
+          </SettingsRow>
+          {settings.audioEnabled ? (
+            <SettingsSubgroup>
+              <SettingsRow label="Play on lookup" controlId="dictionary-autoplay">
+                <Switch
+                  id="dictionary-autoplay"
+                  checked={settings.audioAutoplay}
+                  onCheckedChange={(v) => void updateSettings({ audioAutoplay: v })}
                 />
-                <span className="settings-slider-value k-num">{volume}%</span>
-              </div>
-            </SettingsRow>
-          </SettingsSubgroup>
-        ) : null}
-      </SettingsSection>
+              </SettingsRow>
+              <SettingsRow label="Volume">
+                <div className="settings-slider">
+                  <Slider
+                    aria-label="Volume"
+                    value={[volume]}
+                    min={0}
+                    max={100}
+                    step={5}
+                    onValueChange={(values) => void updateSettings({ audioVolume: values[0] / 100 })}
+                  />
+                  <span className="settings-slider-value k-num">{volume}%</span>
+                </div>
+              </SettingsRow>
+            </SettingsSubgroup>
+          ) : null}
+        </SettingsSection>
+      )}
 
       <AnkiLink />
     </div>

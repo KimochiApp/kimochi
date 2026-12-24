@@ -185,6 +185,9 @@ welcome guide are in frontend/assets/engine-icons/ (README there):
     GPL-3.0-or-later; a viewBox added so it scales.
   - yomitan-api.svg: the same Yomitan icon with a curly-brace badge added by
     Kimochi (the Yomitan API), a modified version under GPL-3.0-or-later.
+  - fushi.png: Fushi's icon, fushi/assets/browser_extension/icon-128.png from
+    https://github.com/hajisensai/Fushi (commit 811fcb466b76), GPL-3.0,
+    resized to 64 px.
   - hachidori.png: Hachidori's icon, icons/hachidori-128.png from
     https://github.com/bee-san/hachidori (release 0.3.0), GPL-3.0-or-later,
     resized to 64 px.

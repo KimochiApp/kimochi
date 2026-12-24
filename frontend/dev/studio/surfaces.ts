@@ -200,6 +200,7 @@ const ENGINE: Control = {
     ['hachidori', 'Hachidori'],
     ['tenten', '10ten'],
     ['custom-api', 'Yomitan API'],
+    ['fushi', 'Fushi'],
     ['owotan', 'OwOtan']
   )
 }

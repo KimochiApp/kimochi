@@ -258,10 +258,35 @@ export function resolveHookCardAppearance(
  * How `yomitanSettings.popupType` is stored. `'builtin'` (Yomitan) and `'custom-api'` predate the
  * other engines and keep their spelling, so no stored setting needs migrating.
  */
-export type PopupType = 'builtin' | 'custom-api' | 'hachidori' | 'tenten' | 'owotan'
+export type PopupType = 'builtin' | 'custom-api' | 'fushi' | 'hachidori' | 'tenten' | 'owotan'
 
 /** The dictionary engine by name, as everything but the stored setting speaks of it. */
-export type DictionaryEngine = 'yomitan' | 'hachidori' | 'tenten' | 'custom-api' | 'owotan'
+export type DictionaryEngine = 'yomitan' | 'hachidori' | 'tenten' | 'custom-api' | 'fushi' | 'owotan'
+
+/**
+ * Whether Kimochi itself looks words up and draws the pop-up, over an API: the browser's Yomitan
+ * (`custom-api`) or a Fushi server. Such an engine installs no host and downloads nothing. Takes a
+ * stored `popupType` or an engine; the two are spelled alike.
+ */
+export function isApiEngine(popupType: unknown): popupType is 'custom-api' | 'fushi' {
+  return popupType === 'custom-api' || popupType === 'fushi'
+}
+
+/** Where the Yomitan API's helper serves it unless the user set another address. */
+export const DEFAULT_YOMITAN_API_URL = 'http://127.0.0.1:19633'
+
+/**
+ * The base URL the lookup commands (`yomitan_tokenize`, `show_popover`, …) take for the API engine
+ * in use. A Fushi server's is marked `fushi+` and names no credentials: native adds those, for the
+ * server this computer is paired with (`src-tauri/src/reader/fushi.rs`).
+ */
+export function dictionaryApiUrl(
+  yomitanSettings: { popupType?: unknown; customApiUrl?: unknown; fushiUrl?: unknown } | null | undefined
+): string {
+  const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+  if (yomitanSettings?.popupType === 'fushi') return `fushi+${text(yomitanSettings.fushiUrl)}`
+  return text(yomitanSettings?.customApiUrl) || DEFAULT_YOMITAN_API_URL
+}
 
 /**
  * The engines Kimochi's Yomitan host runs (host/yomitan/): Yomitan, and OwOtan, a fork of Yomitan
@@ -387,11 +412,11 @@ export function fullscreenDictionary(gameMode: unknown): boolean {
 
 /**
  * What fills the full-screen dictionary's lower half: `entries`, Kimochi's own drawing of the
- * Yomitan API's entries; `popup`, the engine's own pop-up (built-in Yomitan, Hachidori, 10ten),
+ * entries of the Yomitan API or a Fushi server; `popup`, the engine's own pop-up (built-in Yomitan, Hachidori, 10ten),
  * placed over that space.
  */
 export function fullscreenDictionarySource(popupType: unknown): 'entries' | 'popup' {
-  return popupType === 'custom-api' ? 'entries' : 'popup'
+  return isApiEngine(popupType) ? 'entries' : 'popup'
 }
 
 export interface Settings {
@@ -446,6 +471,8 @@ export interface Settings {
     /** Which dictionary engine; see `DICTIONARY_ENGINES`. `'builtin'` is Yomitan. */
     popupType: PopupType
     customApiUrl: string
+    /** The Fushi server's address (`ui/fushi.ts`); empty until one is set. */
+    fushiUrl: string
   }
   ocrMode: OcrMode
   scannedTextHistory: ScanHistoryEntry[]
@@ -567,7 +594,7 @@ export const SETTINGS_DEFAULTS: Settings = {
   controllerButtons: DEFAULT_CONTROLLER_BUTTONS,
   gameModeSettings: DEFAULT_GAME_MODE_SETTINGS,
   readAlongBar: DEFAULT_READ_ALONG_BAR,
-  yomitanSettings: { popupType: 'builtin', customApiUrl: '' },
+  yomitanSettings: { popupType: 'builtin', customApiUrl: '', fushiUrl: '' },
   ocrMode: 'googlelens',
   scannedTextHistory: [],
   scannedTextFontSize: 14,
@@ -750,7 +777,7 @@ export interface DictionaryEngineInfo {
   upstream: string
   /** The link's text when it is not the engine's own project ("Upstream" otherwise). */
   upstreamLabel?: string
-  /** The bundled release, or null for the Yomitan API (Kimochi's own pop-up). */
+  /** The bundled release, or null for the Yomitan API and Fushi (Kimochi's own pop-up). */
   version: string | null
   runs: 'local' | 'online'
   /** The engine's own options page, relative to its origin; null when it has none. */
@@ -829,7 +856,24 @@ export const DICTIONARY_ENGINES: Record<DictionaryEngine, DictionaryEngineInfo> 
     runs: 'local',
     optionsPage: null
   },
-  // Last in every list while it is experimental (the chooser and onboarding list in this order).
+  // The experimental ones come last in every list (the chooser and onboarding list in this order).
+  fushi: {
+    name: 'Fushi',
+    tagline: 'Your own Fushi server',
+    description: 'Looks words up on a Fushi server, or a computer sharing its Fushi library.',
+    strengths: [
+      'One set of dictionaries for all your devices',
+      'Shift-hover lookups in the Log and overlay',
+      'Anki card builder in Kimochi'
+    ],
+    requirements: 'Needs Fushi running on this or another computer. No word audio.',
+    licence: 'GPL-3.0',
+    upstream: 'https://github.com/hajisensai/Fushi',
+    version: null,
+    runs: 'online',
+    optionsPage: null,
+    experimental: true
+  },
   owotan: {
     name: 'OwOtan',
     tagline: 'Yomitan with a faster dictionary store',
@@ -854,6 +898,7 @@ export const EXPERIMENTAL_HINT = 'Experimental: may have rough edges.'
 const ENGINE_OF: Record<PopupType, DictionaryEngine> = {
   builtin: 'yomitan',
   'custom-api': 'custom-api',
+  fushi: 'fushi',
   hachidori: 'hachidori',
   tenten: 'tenten',
   owotan: 'owotan'
@@ -960,17 +1005,17 @@ export function popupTypeOf(engine: DictionaryEngine): PopupType {
  * the browser's Yomitan) needs none: it splits words and looks them up through the browser's
  * Yomitan over its API, and the overlay installs its lookup hook without any extension
  * (`startApiEngine` in ui/overlay.js). So it downloads nothing, and switching to or from it
- * reloads the reader windows as any other switch does.
+ * reloads the reader windows as any other switch does. A Fushi server is the same.
  */
 export function hostEngineOf(engine: DictionaryEngine): HostEngine {
-  return engine === 'custom-api' ? NO_ENGINE : engine
+  return isApiEngine(engine) ? NO_ENGINE : engine
 }
 
 /**
  * The document-start mirror of the engine (`localStorage` on the app origin), which the injected
  * host scripts read synchronously before any extension script runs. See DICTIONARY_ENGINES.md §2.
- * It holds `hostEngineOf(engine)`, never `'custom-api'`: `'none'` for the Yomitan API engine, which
- * installs no host.
+ * It holds `hostEngineOf(engine)`, never `'custom-api'` or `'fushi'`: `'none'` for those, which
+ * install no host.
  */
 export const DICTIONARY_ENGINE_KEY = 'kimochi.dictionaryEngine'
 

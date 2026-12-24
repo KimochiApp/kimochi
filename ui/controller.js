@@ -149,8 +149,8 @@ export function scrollSpeed(y) {
  * @param {() => ((action: string, params: object) => Promise<any>)|null} context.dictionary Yomitan's backend API, once ready
  * @param {() => object} context.buttons the command buttons from settings (`controllerButtons`)
  * @param {() => unknown} [context.menuItems] the reader's menu (`controllerMenuItems`, ui/radial-items.js)
- * @param {() => string} context.popupType `yomitanSettings.popupType`: only `custom-api` (the Yomitan
- *   API pop-up) is told apart; `builtin` (Yomitan), `hachidori` and `tenten` all look up by range
+ * @param {() => string} context.popupType `yomitanSettings.popupType`: only `custom-api` and `fushi`
+ *   (Kimochi's own pop-up) are told apart; `builtin` (Yomitan), `hachidori` and `tenten` all look up by range
  * @param {(range: Range) => Promise<boolean>} context.lookupRange open the dictionary engine's popup
  *   on a range (Yomitan's frontend, or the extension host's `lookupRange`)
  * @param {(term: string, x: number, y: number, sentence: string) => Promise<number|null|void>} context.lookupTerm open the
@@ -1342,6 +1342,9 @@ export function createController(context) {
     return context.languageWords?.()
   }
 
+  /** Kimochi's own pop-up, over the Yomitan API or Fushi (`isApiEngine` in ui/settings.ts). */
+  const drawsOwnPopup = () => ['custom-api', 'fushi'].includes(context.popupType())
+
   /**
    * Words split the way the dictionary in use would match them: the Yomitan API's own
    * `/tokenize` with its dictionaries; else the built-in Yomitan's parser; else Hachidori's own
@@ -1349,7 +1352,7 @@ export function createController(context) {
    * (`tokensFromSegmenter`).
    */
   function parser() {
-    if (context.popupType() === 'custom-api') return context.apiParse
+    if (drawsOwnPopup()) return context.apiParse
     const api = context.dictionary()
     if (!api && typeof context.segment === 'function') {
       return async (text) => {
@@ -1381,7 +1384,7 @@ export function createController(context) {
     setMode('dictionary')
     const ticket = ++generation
     context.redraw()
-    const source = context.fullDictionary.source?.() ?? (context.popupType() === 'custom-api' ? 'entries' : 'popup')
+    const source = context.fullDictionary.source?.() ?? (drawsOwnPopup() ? 'entries' : 'popup')
     const parse = parser()
     // The text as the Log shows it: a section per detected group, each one run of text however
     // finely the engine boxed it. Without sections (no grouped scan), the drawn boxes as they are.
@@ -1866,7 +1869,7 @@ export function createController(context) {
     // The hints were drawn with the Notebook card still up: its buttons are gone.
     if (card && !context.popupFocusable?.()) showHud(null)
     try {
-      if (context.popupType() === 'custom-api') {
+      if (drawsOwnPopup()) {
         const rect = wordRect(range)
         const origin = context.status().origin ?? { x: 0, y: 0 }
         // The word the API finds from here, as a mouse lookup finds it: the outline grows over it

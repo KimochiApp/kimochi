@@ -25,6 +25,7 @@ import {
   dictionaryEngineRunsOn,
   effectiveDictionaryEngine,
   hostEngineOf,
+  isApiEngine,
   isYomitanHosted,
   popupTypeOf,
   resolveHostEngine,
@@ -48,6 +49,7 @@ export {
   dictionaryEngineRunsOn,
   effectiveDictionaryEngine,
   hostEngineOf,
+  isApiEngine,
   isYomitanHosted,
   popupTypeOf
 }
@@ -134,7 +136,7 @@ export const extensionHost = (): ExtensionHost | null => globals().__kimochiExte
 
 /** The `dictionary` window's title for an engine. */
 export function dictionaryPanelTitle(engine: DictionaryEngine): string {
-  return engine === 'custom-api' ? 'Dictionary' : `${DICTIONARY_ENGINES[engine].name} settings`
+  return isApiEngine(engine) ? 'Dictionary' : `${DICTIONARY_ENGINES[engine].name} settings`
 }
 
 /** Shows the `dictionary` panel: the active engine's own settings. */

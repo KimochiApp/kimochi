@@ -164,6 +164,7 @@ export const ANKI_ROUTE: Record<DictionaryEngine, AnkiRoute> = {
   hachidori: 'engine',
   tenten: 'none',
   'custom-api': 'kimochi',
+  fushi: 'kimochi',
   // OwOtan keeps Yomitan's Anki mining (AnkiConnect) in its own pop-up and settings.
   owotan: 'engine'
 }

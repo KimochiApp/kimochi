@@ -87,15 +87,17 @@ export type HotkeyOverrides = {
  * `yomitanSettings.popupType`. `'builtin'` is Yomitan; the engine table and the
  * `dictionaryEngineOf` / `popupTypeOf` helpers live in `ui/settings.ts` (`@ui/settings`).
  */
-export type PopupType = 'builtin' | 'custom-api' | 'hachidori' | 'tenten' | 'owotan'
+export type PopupType = 'builtin' | 'custom-api' | 'fushi' | 'hachidori' | 'tenten' | 'owotan'
 
 /** The dictionary engine by name; see `DICTIONARY_ENGINES` in `ui/settings.ts`. */
-export type DictionaryEngine = 'yomitan' | 'hachidori' | 'tenten' | 'custom-api' | 'owotan'
+export type DictionaryEngine = 'yomitan' | 'hachidori' | 'tenten' | 'custom-api' | 'fushi' | 'owotan'
 
 export type YomitanSettings = {
   popupType: PopupType
   customApiUrl: string
-  /** Yomitan API only: fetch the overlay's words while the reader isn't looking anything up
+  /** The Fushi server's address. */
+  fushiUrl?: string
+  /** Yomitan API and Fushi only: fetch the overlay's words while the reader isn't looking anything up
       (`yomitan_warm`), so their pop-ups open from the cache. Off unless turned on. */
   prefetchScreen?: boolean
 }

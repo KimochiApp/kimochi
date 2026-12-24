@@ -3949,6 +3949,10 @@ fn main() {
         reader::yomitan_install::install_yomitan_native_host,
         reader::yomitan_host::yomitan_host_status,
         reader::yomitan_host::yomitan_api_check,
+        reader::fushi::fushi_check,
+        reader::fushi::fushi_pair_start,
+        reader::fushi::fushi_pair_confirm,
+        reader::fushi::fushi_forget,
         reader::popover::show_popover,
         reader::popover::reader_popup_ready,
         reader::popover::reader_popup_focus,
@@ -4296,6 +4300,7 @@ fn main() {
             }
             // Before any window is built: the windows ask which profile's files to open.
             account::install(&handle).map_err(std::io::Error::other)?;
+            reader::fushi::install(&handle);
             {
                 // Self-updates: the shared status every window reads, and (in a bundle) the
                 // quiet periodic check. The reporter writes to the evidence log like the engine
@@ -4482,7 +4487,7 @@ fn finish_setup(
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let handle = app.clone();
     let (service, store) = (service.clone(), store.clone());
-    // Only pre-build the Yomitan API popover window at boot when custom-api is selected (or in
+    // Only pre-build Kimochi's own popover window at boot when the Yomitan API or Fushi is selected (or in
     // the popup smoke test). For Yomitan / Hachidori / 10ten users this avoids spawning an idle
     // ~200 MB WebView process at startup; `show_popover` still creates level 0 lazily on demand
     // via `prepare_level` (e.g. for Notebook popovers or if the user switches to custom-api).
@@ -4491,7 +4496,7 @@ fn finish_setup(
             .get_path(&["yomitanSettings", "popupType"])
             .ok()
             .flatten()
-            .and_then(|v| v.as_str().map(|s| s == "custom-api"))
+            .and_then(|v| v.as_str().map(|s| matches!(s, "custom-api" | "fushi")))
             .unwrap_or(false);
         #[cfg(debug_assertions)]
         let smoke = std::env::var_os("KIMOCHI_READER_POPUP_SMOKE").is_some();

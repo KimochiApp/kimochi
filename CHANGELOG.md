@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- New experimental dictionary engine: **Fushi**. If you run a [Fushi](https://github.com/hajisensai/Fushi) server, or share your library from the Fushi app, Kimochi can look words up with its dictionaries. Choose it in Settings → Dictionary, enter the server's address, and connect with the PIN it shows. Fushi doesn't send word audio. Thanks to foob2483 for the idea!
+
 ## [1.5.6] - 2026-12-23
 
 - Steam Deck: with the Deck connected to a TV or monitor in Gaming Mode, text boxes, the controller's cursor, the radial menu and the dictionary pop-up no longer appear twice, one copy smaller or shifted. They now line up with the game on external displays, including 4K TVs, and follow along when you dock or undock while Kimochi is running. Thanks to Nikachu for the report!

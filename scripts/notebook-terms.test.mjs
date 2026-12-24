@@ -12,6 +12,7 @@ const { findMatches, orderPatterns, standsAlone } = await load('notebook-match.t
 const { findTerms, applyTerms, createNotebookTerms } = await load('notebook-terms.js')
 const { WordCursor, characterUnits, segmentAcross, segmentText } = await load('word-nav.js')
 const { sentenceTokens, sentenceLines } = await load('game-dictionary.js')
+const { isApiEngine } = await load('settings.ts')
 
 const patterns = (...texts) => orderPatterns(texts.map((text) => ({ entryId: `id-${text}`, text, priority: 1 })))
 const found = (text, spaces, ...texts) =>
@@ -312,11 +313,12 @@ test('the controller can step into the card, whatever the dictionary', () => {
   const source = /\n {2}popupFocusable: (\(\) => \{[\s\S]*?\n {2}\}),\n/.exec(overlay)?.[1]
   assert.ok(source, 'overlay.js says whose pop-up the controller can step into')
   const focusable = ({ active = null, hosted = false, popupType = 'builtin', engine = null }) =>
-    new Function('notebook', 'extensionHosted', 'extensionHost', 'setting', `return (${source})()`)(
+    new Function('notebook', 'extensionHosted', 'extensionHost', 'setting', 'isApiEngine', `return (${source})()`)(
       { active },
       hosted,
       () => engine,
-      () => ({ popupType })
+      () => ({ popupType }),
+      isApiEngine
     )
   for (const engine of [{}, { popupType: 'custom-api' }, { hosted: true }])
     assert.equal(focusable({ ...engine, active: {} }), true)
@@ -324,6 +326,7 @@ test('the controller can step into the card, whatever the dictionary', () => {
   for (const active of [null, { nested: true }]) {
     assert.equal(focusable({ active }), true)
     assert.equal(focusable({ active, popupType: 'custom-api' }), false)
+    assert.equal(focusable({ active, popupType: 'fushi' }), false)
     assert.equal(focusable({ active, hosted: true }), false)
     assert.equal(focusable({ active, hosted: true, engine: { popupFocusable: () => true } }), true)
   }

@@ -103,7 +103,7 @@ button index held as the lookup key (`gamepad::lookup_held`), defaults on a Stea
 back grip no shortcut's chord uses, L4 (17) first, and to `null` elsewhere; an `xinput` left by
 1.0.0 is ignored: Windows picks its backend itself, see below),
 `lastSelectedSource.{sourceId,type,name,appName}`,
-`yomitanSettings.{popupType,customApiUrl}` (`popupType`: `'builtin'` (Built-in Yomitan) \| `'custom-api'` (Yomitan API) \| `'hachidori'` \| `'tenten'`; an empty `customApiUrl` means `http://127.0.0.1:19633`), `serverSettings.{mode}` (`'cloud'`),
+`yomitanSettings.{popupType,customApiUrl,fushiUrl}` (`popupType`: `'builtin'` (Built-in Yomitan) \| `'custom-api'` (Yomitan API) \| `'fushi'` (a Fushi server at `fushiUrl`) \| `'hachidori'` \| `'tenten'`; an empty `customApiUrl` means `http://127.0.0.1:19633`), `serverSettings.{mode}` (`'cloud'`),
 `textOverlayGrouping.{enabled,proximityThreshold,filterSmallText,filterSmallTextThreshold}`
 (`false, 100, true, 0.75`), `overlayOpacity` (80), `liveOverlayEnabled` (false),
 `dictionaryPopupOpacity` (100: how opaque every engine's dictionary pop-up is drawn, 10–100),
@@ -1796,6 +1796,39 @@ sets each browser's `HKCU` key above with `reg add`. A running `yomitan-host.exe
 it open) is renamed to `.exe.old` and the new one renamed into place; the browser runs the new one
 the next time it starts the helper.
 
+## Fushi server
+
+The Fushi engine (`popupType: 'fushi'`, experimental) looks words up on a
+[Fushi](https://github.com/hajisensai/Fushi) server the reader runs: the headless `fushi-server`,
+or a Fushi app sharing its library (Interconnect), which speaks the same protocol on the same port
+(38765). Like the Yomitan API it installs no extension host, and Kimochi's own pop-up draws the
+entries. Kimochi neither bundles nor starts a server.
+
+| Command | Signature |
+| --- | --- |
+| `fushi_check` | `({url}) -> FushiStatus` |
+| `fushi_pair_start` | `({url}) -> void`: the server shows a six-digit PIN |
+| `fushi_pair_confirm` | `({pin}) -> FushiStatus`: one try per PIN; pairing replaces the server paired before |
+| `fushi_forget` | `() -> void`: deletes this computer's token (the server lists the device until it is removed there) |
+
+The lookup commands above (`yomitan_tokenize`, `yomitan_prefetch`, `yomitan_warm`,
+`yomitan_ankifields`, `yomitan_dictionary_media`, `yomitan_probe`, and `show_popover`) take a Fushi
+server as the `baseUrl` `fushi+<address>` (`dictionaryApiUrl` in `ui/settings.ts`), with the same
+caches and turns. `reader/fushi.rs` asks the server (`/api/lookup/lemmas`,
+`/api/lookup/dictionary`, `/api/lookup/dictionary/media`) and `reader/fushi_render.rs` puts the
+answers in the Yomitan API's shapes, making the definitions' HTML from their structured content.
+`yomitan_dictionary_info` and `yomitan_display_options` answer `null`. There is never word audio.
+
+`FushiStatus` is `{address, reachable, name, paired, connected, fingerprint, certificateChanged,
+latencyMs, error}`; a server that doesn't answer is an answer, and only a refused address
+(`invalid:`; plain `http://` is for loopback only) rejects. Pairing is Fushi's v2: the PIN is
+proved with an HMAC over both sides' nonces and never sent. The token and the certificate's SHA-256
+are kept in `<app data>/fushi-server.json` (mode 600 on Unix) and never reach a webview, a log or a
+diagnostic; the token is sent only to the address it was paired with, and redirects are not
+followed. A self-signed certificate is pinned when pairing and any other is refused
+(`certificateChanged`) until the reader connects again; a certificate this system trusts (a server
+behind a proxy) is checked the usual way. None of the four is callable from `overlay`.
+
 ## Save dialogs
 
 A save dialog given only a file name opens in the process's working directory, which for an
@@ -2889,7 +2922,7 @@ executable detached elsewhere) and waits for `ping`.
 | Method | Params | Result |
 | --- | --- | --- |
 | `ping` | — | `{version, pid, profileDir}`. `kimochi log`, `session` and `session list` read the Log's files from the answering app's `profileDir` (a development or test build has its own), falling back to the files' profile when no app runs or its `ping` has none |
-| `status` | — | `{running, pid, version, source, cropEnabled, ocrEngine, input, dictionary, dictionaryChosen?, autoOcr, scanning, overlay, textOverlay, status, lastScan, session, profileDir}`. `dictionary` is the pop-up engine in use (`yomitanSettings.popupType`: `builtin`, `custom-api`, `hachidori`, `tenten`); in a language the stored engine cannot read (10ten: Japanese only; Hachidori: its language packs) it is `builtin` and `dictionaryChosen` is the stored choice |
+| `status` | — | `{running, pid, version, source, cropEnabled, ocrEngine, input, dictionary, dictionaryChosen?, autoOcr, scanning, overlay, textOverlay, status, lastScan, session, profileDir}`. `dictionary` is the pop-up engine in use (`yomitanSettings.popupType`: `builtin`, `custom-api`, `fushi`, `hachidori`, `tenten`); in a language the stored engine cannot read (10ten: Japanese only; Hachidori: its language packs) it is `builtin` and `dictionaryChosen` is the stored choice |
 | `settings.get` | `{key?}` | the value (defaults merged), or every setting |
 | `settings.set` | `{key, value}` | the stored value; through `apply_setting`, as `settings_set`. A write of `yomitanSettings` (whole, or a dotted key such as `yomitanSettings.popupType`) also applies the pop-up engine as Settings → Dictionary does: a chosen engine that is not downloaded starts downloading (`{check: 'dictionary-engine-download', engine, from: 'setting'}`), and the windows move to the effective engine (`dictionary-engine-follow`), then onto the chosen one when its download is ready |
 | `action` / `actions` | `{name}` / — | `actions::dispatch`; `ACTIONS` |

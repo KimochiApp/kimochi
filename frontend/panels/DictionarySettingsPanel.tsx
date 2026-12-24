@@ -16,7 +16,7 @@
  * came before React mounted; only URLs on the engine's own origin are followed. Settings → Anki
  * opens the page at its `#anki` section (`openDictionarySettingsSection`).
  */
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { Button, Callout, Spinner } from '@kit'
 import { nativeError, openSettings } from '../bridge/tauri'
@@ -72,6 +72,7 @@ function acceptNavigation(engine: DictionaryEngine, url: unknown): string | null
 export default function DictionarySettingsPanel(): JSX.Element {
   const [engine] = useDictionaryEngine()
   if (engine === 'custom-api') return <YomitanApiNote />
+  if (engine === 'fushi') return <FushiNote />
   // The engine is chosen but not downloaded (or not yet): nothing can show its settings.
   if (documentEngine() === NO_ENGINE) return <NotDownloadedNote engine={engine} />
   // The page needs this document's host to be the engine's: after a switch the setting arrives
@@ -92,7 +93,7 @@ export default function DictionarySettingsPanel(): JSX.Element {
   return <EnginePage key={engine} engine={engine} />
 }
 
-function EnginePage({ engine }: { engine: Exclude<DictionaryEngine, 'custom-api'> }): JSX.Element {
+function EnginePage({ engine }: { engine: Exclude<DictionaryEngine, 'custom-api' | 'fushi'> }): JSX.Element {
   const name = DICTIONARY_ENGINES[engine].name
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -250,7 +251,7 @@ function EnginePage({ engine }: { engine: Exclude<DictionaryEngine, 'custom-api'
   )
 }
 
-function NotDownloadedNote({ engine }: { engine: Exclude<DictionaryEngine, 'custom-api'> }): JSX.Element {
+function NotDownloadedNote({ engine }: { engine: Exclude<DictionaryEngine, 'custom-api' | 'fushi'> }): JSX.Element {
   const name = DICTIONARY_ENGINES[engine].name
   return (
     <div className="dictionary-settings dictionary-settings-note">
@@ -276,11 +277,27 @@ function NotDownloadedNote({ engine }: { engine: Exclude<DictionaryEngine, 'cust
 
 function YomitanApiNote(): JSX.Element {
   return (
+    <ElsewhereNote>
+      The Yomitan API uses the dictionaries in your browser&apos;s Yomitan, so there is nothing to manage here. Its
+      connection, pop-up size and audio are in Settings → Dictionary, and its Anki cards in Settings → Anki.
+    </ElsewhereNote>
+  )
+}
+
+function FushiNote(): JSX.Element {
+  return (
+    <ElsewhereNote>
+      Fushi uses the dictionaries on your Fushi server, so there is nothing to manage here. Its connection and pop-up
+      size are in Settings → Dictionary, and its Anki cards in Settings → Anki.
+    </ElsewhereNote>
+  )
+}
+
+/** An engine whose dictionaries are kept outside Kimochi: where its options are. */
+function ElsewhereNote({ children }: { children: ReactNode }): JSX.Element {
+  return (
     <div className="dictionary-settings dictionary-settings-note">
-      <p className="k-description">
-        The Yomitan API uses the dictionaries in your browser&apos;s Yomitan, so there is nothing to manage here. Its
-        connection, pop-up size and audio are in Settings → Dictionary, and its Anki cards in Settings → Anki.
-      </p>
+      <p className="k-description">{children}</p>
       <div>
         <Button
           size="sm"

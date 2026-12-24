@@ -1,7 +1,7 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, Clock, Download, ExternalLink, Library } from 'lucide-react'
-import { Badge, Button, Callout, Spinner, StatusDot, type Tone } from '@kit'
+import { Badge, Button, Callout, SettingsSection, Spinner, StatusDot, type Tone } from '@kit'
 import { nativeError } from '../bridge/tauri'
 import {
   DICTIONARY_ENGINES,
@@ -14,8 +14,12 @@ import { aDictionaryFor, sampleWord } from '@ui/sample-words'
 import type { Language } from '@ui/languages'
 import { open as openUrl } from '@tauri-apps/plugin-shell'
 import { useLanguage } from '../bridge/useLanguage'
+import { useSetting } from '../bridge/useSetting'
+import type { YomitanSettings } from '../vendor/shared-types'
 import { radioTarget } from '@ui/radio-navigation'
 import { YomitanApiWizard } from '../components/YomitanApiSetup'
+import { FushiConnection } from '../components/FushiConnection'
+import type { FushiState } from '@ui/fushi'
 import Step from './Step'
 import { StepActions } from './StepActions'
 import { STEAM_ROUTE } from './steamRoute'
@@ -73,6 +77,7 @@ export default function DictionarySetup(): JSX.Element {
     return <WaitingForEngine engine={target} controls={download} />
   if (engine === 'yomitan') return <YomitanSetup />
   if (engine === 'custom-api') return <YomitanApiSetup />
+  if (engine === 'fushi') return <FushiSetup />
   return <OtherEngineSetup engine={engine} />
 }
 
@@ -105,7 +110,7 @@ function WaitingForEngine({
   )
 }
 
-type OtherEngine = Exclude<DictionaryEngine, 'yomitan' | 'custom-api'>
+type OtherEngine = Exclude<DictionaryEngine, 'yomitan' | 'custom-api' | 'fushi'>
 
 const ENGINE_SETUP: Record<OtherEngine, string> = {
   hachidori:
@@ -132,6 +137,37 @@ function YomitanApiSetup(): JSX.Element {
         finishLabel="Continue"
         onSkip={() => void navigate(NEXT)}
       />
+    </Step>
+  )
+}
+
+/** Fushi: its server's address and pairing. Skippable, like the rest. */
+function FushiSetup(): JSX.Element {
+  const navigate = useNavigate()
+  const [settings, setSettings] = useSetting<YomitanSettings>('yomitanSettings', {
+    popupType: 'fushi',
+    customApiUrl: ''
+  })
+  const [state, setState] = useState<FushiState>('unset')
+  return (
+    <Step title="Connect to Fushi" lede="Look words up with the dictionaries on your Fushi server.">
+      <SettingsSection title="Fushi server" grouped>
+        <FushiConnection
+          address={settings.fushiUrl ?? ''}
+          onSave={(fushiUrl) => void setSettings({ ...settings, fushiUrl })}
+          onState={setState}
+        />
+      </SettingsSection>
+      <StepActions>
+        {state !== 'connected' && (
+          <Button asChild>
+            <Link to={NEXT}>Set up later</Link>
+          </Button>
+        )}
+        <Button variant="primary" disabled={state !== 'connected'} onClick={() => void navigate(NEXT)}>
+          Continue
+        </Button>
+      </StepActions>
     </Step>
   )
 }

@@ -178,7 +178,8 @@
 }
 
 /* Links that open pages are buttons; they read as links in a sentence. */
-.yomitan-setup button.k-link {
+.yomitan-setup button.k-link,
+.fushi-address button.k-link {
   display: inline;
   padding: 0;
   border: 0;
@@ -186,8 +187,18 @@
   font: inherit;
   cursor: pointer;
 }
-.yomitan-setup button.k-link:focus-visible {
+.yomitan-setup button.k-link:focus-visible,
+.fushi-address button.k-link:focus-visible {
   outline: 2px solid var(--k-focus);
   outline-offset: 2px;
   border-radius: var(--k-radius-sm);
+}
+
+/* The Fushi server's address (FushiConnection.tsx): room for a whole one, in onboarding too. */
+.fushi-url {
+  width: 100%;
+  max-width: 26rem;
+}
+.fushi-url > * {
+  width: 100%;
 }

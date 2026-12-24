@@ -12,6 +12,7 @@ import { createScanner, wordAtStart, wholeWords, SCAN_WINDOW, SPACED_SCAN_WINDOW
 import { desktopPointOf } from './desktop-point.js'
 import { languageOf } from './languages.js'
 import { joinBrokenWords } from './script-text.js'
+import { dictionaryApiUrl, isApiEngine } from './settings.js'
 
 /** Opens the Yomitan API pop-up for a term at a desktop point, once installed. */
 let showTerm = null
@@ -25,7 +26,7 @@ let tokenizeText = null
  * the controller's word cursor stops on the words the API's dictionaries match.
  */
 export async function apiTokenize(text) {
-  if (!tokenizeText) throw Error('The Yomitan API pop-up is not ready')
+  if (!tokenizeText) throw Error('The dictionary pop-up is not ready')
   return tokenizeText(text)
 }
 
@@ -39,7 +40,7 @@ let findTerm = null
  * looks up `term` as it is).
  */
 export async function lookupTerm(term, x, y, sentence) {
-  if (!showTerm) throw Error('The Yomitan API pop-up is not ready')
+  if (!showTerm) throw Error('The dictionary pop-up is not ready')
   const word = (await findTerm?.(term)) ?? null
   await showTerm({ term: word ?? term, cursorX: x, cursorY: y, anchor: null, sentence, focus: false })
   return word ? word.length : null
@@ -165,9 +166,8 @@ export async function installApiLookup({
     invoke('settings_get', { key: 'language' })
   ])
   reader = reader || {}
-  const apiMode = () => settings?.popupType === 'custom-api'
-  // Empty means the helper's default address (resolveYomitanApiUrl in yomitan-api-setup.ts).
-  const baseUrl = () => settings?.customApiUrl?.trim() || 'http://127.0.0.1:19633'
+  const apiMode = () => isApiEngine(settings?.popupType)
+  const baseUrl = () => dictionaryApiUrl(settings)
 
   async function open({ term, cursorX, cursorY, anchor, sentence, sentenceWord = null, focus }) {
     try {

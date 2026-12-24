@@ -1,6 +1,6 @@
 ---
 title: Dictionaries
-description: Choose a pop-up dictionary engine (Yomitan, Hachidori, 10ten, the Yomitan API or the experimental OwOtan) and add dictionaries to it.
+description: Choose a pop-up dictionary engine (Yomitan, Hachidori, 10ten, the Yomitan API, or the experimental Fushi and OwOtan) and add dictionaries to it.
 ---
 
 import Screenshot from '../../../components/Screenshot.astro'
@@ -15,7 +15,7 @@ import owotanDark from '../../../../../frontend/assets/dictionary-previews/owota
 
 Kimochi looks words up with a **pop-up dictionary engine**. Choose one in the sidebar's
 **Dictionary** menu or in **Settings → Dictionary**; Kimochi downloads it from its official release
-the first time. Yomitan, OwOtan and the Yomitan API work with any language; Hachidori reads Japanese and
+the first time. Yomitan, OwOtan, the Yomitan API and Fushi work with any language; Hachidori reads Japanese and
 about twenty other languages, and 10ten Japanese only. An engine can't be chosen while you're
 learning a language it doesn't read (see [Dictionaries by language](/language/support/#dictionaries)).
 
@@ -37,6 +37,7 @@ download still finishes. Choosing another engine meanwhile replaces the switch.
 | **Hachidori** | A fast engine written in C++ and compiled to WebAssembly, with native dictionary indexes. Imports Yomitan dictionaries and MDict. | About 5 MB | Through AnkiConnect | Japanese and about twenty more |
 | **10ten** | Lightweight, works straight away with a bundled word dictionary, then downloads JMdict, kanji and names dictionaries in the background. | About 18 MB | None | Japanese |
 | **Yomitan API** | A pop-up built into Kimochi that looks words up through the Yomitan in your browser. | Small helper | Kimochi's card builder | Any |
+| **Fushi** (experimental) | A pop-up built into Kimochi that looks words up on your own Fushi server. | None | Kimochi's card builder | Any its dictionaries cover |
 | **OwOtan** (experimental) | A fork of Yomitan that stores dictionaries with Hoshidicts: quicker imports, less disk space. Keeps its own dictionaries. | About 16 MB | Yomitan's mining | Any |
 
 ## How engines are downloaded
@@ -173,5 +174,30 @@ The pop-up's options:
 | **Volume** | 90% |
 
 <Screenshot id="settings-dictionary-api" alt="Settings, Dictionary with the Yomitan API selected." width={760} />
+
+Anki cards for this engine are set up in Kimochi, in **Settings → Anki**; see [Anki](/lookups/anki/#card-builder-yomitan-api).
+
+## Fushi
+
+:::caution[Experimental]
+Fushi is new in Kimochi and may have rough edges.
+:::
+
+Uses the dictionaries on your own [Fushi](https://github.com/hajisensai/Fushi) server, so every
+device can share one set. Kimochi doesn't install or start the server: run
+[Fushi Server](https://github.com/hajisensai/Fushi/blob/main/packages/fushi_server/README.md)
+(Linux and Windows on x64, or Docker) on this or another computer and add dictionaries to it. A
+Fushi app that's sharing its library should work the same way.
+
+1. In **Settings → Dictionary**, choose **Fushi** and enter the **Server address**, such as
+   `192.168.1.5`. Kimochi adds `https://` and Fushi's port, 38765.
+2. Choose **Connect…**. The server shows a six-digit PIN, in its terminal or on its web page.
+3. Enter the PIN in Kimochi.
+
+Fushi servers make their own certificate. Kimochi shows its fingerprint so you can compare it with
+the server's, remembers it, and won't look words up if it changes until you connect again.
+
+The pop-up is the same one the Yomitan API uses, with the same **Pre-fetch lookups** and **Pop-up
+size** settings. Fushi's servers don't send word audio.
 
 Anki cards for this engine are set up in Kimochi, in **Settings → Anki**; see [Anki](/lookups/anki/#card-builder-yomitan-api).

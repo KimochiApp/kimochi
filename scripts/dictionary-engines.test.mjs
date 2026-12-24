@@ -50,12 +50,12 @@ process.on('exit', () => {
 const readJson = async (relative) =>
   JSON.parse(await readFile(fileURLToPath(new URL(relative, import.meta.url)), 'utf8'))
 
-test('the chooser lists the five engines, Yomitan first and the experimental OwOtan last', () => {
-  assert.deepEqual(Object.keys(DICTIONARY_ENGINES), ['yomitan', 'hachidori', 'tenten', 'custom-api', 'owotan'])
+test('the chooser lists the six engines, Yomitan first and the experimental ones last', () => {
+  assert.deepEqual(Object.keys(DICTIONARY_ENGINES), ['yomitan', 'hachidori', 'tenten', 'custom-api', 'fushi', 'owotan'])
   const experimental = Object.entries(DICTIONARY_ENGINES)
     .filter(([, info]) => info.experimental)
     .map(([id]) => id)
-  assert.deepEqual(experimental, ['owotan'])
+  assert.deepEqual(experimental, ['fushi', 'owotan'])
 })
 
 test('OwOtan runs on the Yomitan host, keeps its own dictionaries, and says so', () => {
@@ -124,6 +124,7 @@ test('popupTypeOf is its inverse for every engine', () => {
 
 test('the Yomitan API engine needs no host (it talks to the browser), the others their own', () => {
   assert.equal(hostEngineOf('custom-api'), 'none')
+  assert.equal(hostEngineOf('fushi'), 'none')
   assert.equal(hostEngineOf('yomitan'), 'yomitan')
   assert.equal(hostEngineOf('hachidori'), 'hachidori')
   assert.equal(hostEngineOf('tenten'), 'tenten')
@@ -141,19 +142,21 @@ test('document-start resolution: mirror, then prelude, then Yomitan (§2)', () =
 })
 
 test('the stored default is still Yomitan, spelled builtin', () => {
-  assert.deepEqual(SETTINGS_DEFAULTS.yomitanSettings, { popupType: 'builtin', customApiUrl: '' })
+  assert.deepEqual(SETTINGS_DEFAULTS.yomitanSettings, { popupType: 'builtin', customApiUrl: '', fushiUrl: '' })
 })
 
 test('withDefaults keeps known engines and reads an unknown one as Yomitan', () => {
-  for (const popupType of ['builtin', 'custom-api', 'hachidori', 'tenten']) {
+  for (const popupType of ['builtin', 'custom-api', 'fushi', 'hachidori', 'tenten']) {
     assert.deepEqual(withDefaults('yomitanSettings', { popupType, customApiUrl: 'http://x' }), {
       popupType,
-      customApiUrl: 'http://x'
+      customApiUrl: 'http://x',
+      fushiUrl: ''
     })
   }
   assert.deepEqual(withDefaults('yomitanSettings', { popupType: 'future-engine' }), {
     popupType: 'builtin',
-    customApiUrl: ''
+    customApiUrl: '',
+    fushiUrl: ''
   })
   assert.deepEqual(withDefaults('yomitanSettings', null), SETTINGS_DEFAULTS.yomitanSettings)
 })

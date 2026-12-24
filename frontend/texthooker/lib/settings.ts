@@ -3,8 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import { getSetting, onSettingsChange as onNativeChange } from '../../bridge/settings'
 import { inputSourceOf } from '../input-source'
-import { resolveYomitanApiUrl } from '../../../ui/yomitan-api-setup'
-import { usableInputSource } from '../../../ui/settings'
+import { dictionaryApiUrl, isApiEngine, usableInputSource } from '../../../ui/settings'
 
 /** This system, from the platform script native runs before any page script (unknown: none). */
 const systemOs = (): string | undefined =>
@@ -17,14 +16,15 @@ const subs = new Set<(s: Settings) => void>()
 const emit = (): void => {
   for (const fn of subs) fn(current)
 }
-const applyDictionary = (dictionary: { popupType?: string; customApiUrl?: string } | null | undefined): void => {
+const applyDictionary = (
+  dictionary: { popupType?: string; customApiUrl?: string; fushiUrl?: string } | null | undefined
+): void => {
   const popupType = dictionary?.popupType ?? 'builtin'
   const customApiUrl = dictionary?.customApiUrl ?? SETTINGS_DEFAULTS.yomitanApiUrl
   current = {
     ...current,
-    dictionaryMode: popupType === 'custom-api' ? 'custom-api' : 'builtin',
-    // Empty means the helper's default address (127.0.0.1:19633).
-    yomitanApiUrl: resolveYomitanApiUrl(customApiUrl)
+    dictionaryMode: isApiEngine(popupType) ? 'custom-api' : 'builtin',
+    yomitanApiUrl: dictionaryApiUrl({ popupType, customApiUrl, fushiUrl: dictionary?.fushiUrl })
   }
 }
 // The demo imports this module before installing its native mocks. Only the Log
@@ -48,7 +48,7 @@ function listenForChanges(): void {
       emit()
     }
     if (key === 'yomitanSettings') {
-      applyDictionary(value as { popupType?: string; customApiUrl?: string } | null | undefined)
+      applyDictionary(value as { popupType?: string; customApiUrl?: string; fushiUrl?: string } | null | undefined)
       emit()
     }
   })
@@ -68,7 +68,7 @@ export function loadSettings(): Promise<Settings> {
       const [saved, pins, dictionary] = await Promise.all([
         getSetting<Partial<Settings>>('superTexthooker', {}),
         getSetting<Record<string, boolean>>('nativeWindowPinned', {}),
-        getSetting<{ popupType: string; customApiUrl: string }>('yomitanSettings', {
+        getSetting<{ popupType: string; customApiUrl: string; fushiUrl?: string }>('yomitanSettings', {
           popupType: 'builtin',
           customApiUrl: SETTINGS_DEFAULTS.yomitanApiUrl
         })
