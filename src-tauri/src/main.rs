@@ -468,6 +468,10 @@ fn apply_appearance(app: &tauri::AppHandle, value: Option<&Value>) {
         Some("dark") => Some(tauri::Theme::Dark),
         _ => None,
     };
+    // On Linux the desktop's scheme is written over Tauri's choice with every new window.
+    #[cfg(target_os = "linux")]
+    platform::appearance::apply(app, theme);
+    #[cfg(not(target_os = "linux"))]
     app.set_theme(theme);
 }
 

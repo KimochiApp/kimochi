@@ -33,6 +33,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
+pub mod appearance;
 mod controller_neutral;
 pub mod dictionary_images;
 pub mod gamescope;

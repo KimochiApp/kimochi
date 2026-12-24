@@ -102,6 +102,17 @@ The card's entry comes from `mock-yomitan.mjs`, a stand-in for the Yomitan API o
 desktop). To compare builds, keep each binary where the container can see it: inside the repo
 (e.g. a copy under `src-tauri/target/`) or in the first binary's directory.
 
+## Appearance
+
+`appearance.mjs` checks Kimochi's Appearance (Light, Dark, System) against a light and a dark Plasma:
+every webview's `prefers-color-scheme` at startup, after the Yomitan API card opens, after the
+desktop's scheme changes, and after Appearance changes while the app runs.
+
+```sh
+node scripts/e2e-kde/appearance.mjs                 # both desktops, about a minute
+node scripts/e2e-kde/appearance.mjs --desktop dark  # one of them
+```
+
 ## Poking at it by hand
 
 `rig.sh` keeps a session up between commands:
