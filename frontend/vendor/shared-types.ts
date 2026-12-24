@@ -199,6 +199,8 @@ export type GamepadDevice = {
   mappingSource?: string
   vendor?: string | null
   product?: string | null
+  /** `nintendo`: A/B and X/Y are where Nintendo puts them; native reports them by letter. */
+  layout?: string
   /** How native reads it when not through the system: `steam-deck-hidraw`, `steam-controller-hidraw`. */
   source?: string
   /** Buttons held, by raw code; `standard` is the index they read as, null when unmapped. */

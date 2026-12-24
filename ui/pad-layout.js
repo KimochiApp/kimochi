@@ -5,24 +5,31 @@
  * Deck's) are the default; a PlayStation pad, known by Sony's USB vendor ID or by its name, gets
  * its own: Cross, Circle, Square and Triangle, L1/R1, L2/R2, Create or Share, Options.
  *
+ * A Nintendo-style pad has A and B, and X and Y, the other way round from an Xbox one. Native
+ * already reports those by letter (gamepad.rs `by_letter`: index 0 is A wherever A is) and marks the
+ * pad `layout: 'nintendo'`, so only the other names differ here: L/R, ZL/ZR, Minus and Plus. It
+ * is never guessed from the name: without native's swap the letters would be the wrong way round.
+ *
  * Shared by the overlay (ui/controller-input.js) and the React windows (frontend/bridge/useGamepad.ts).
  * The layout is one value per window, set from the native `gamepad` state's active controller.
  */
 
-/** @typedef {'xbox' | 'dualsense' | 'dualshock'} PadLayout */
-/** @typedef {{ id?: string | null, vendor?: string | null, product?: string | null, index?: number }} PadIdentity */
+/** @typedef {'xbox' | 'dualsense' | 'dualshock' | 'nintendo'} PadLayout */
+/** @typedef {{ id?: string | null, layout?: string | null, vendor?: string | null, product?: string | null, index?: number }} PadIdentity */
 
 const SONY_VENDOR = '054c'
 /** DualShock 4 (both revisions); every other Sony product reads as the current pad, the DualSense. */
 const DUALSHOCK_PRODUCTS = new Set(['05c4', '09cc', '0ba0'])
 
 /**
- * The layout a controller prints on its buttons, from its name and, where known, USB IDs.
+ * The layout a controller prints on its buttons: native's `layout`, else from its name and, where
+ * known, USB IDs.
  * @param {PadIdentity | null | undefined} pad
  * @returns {PadLayout}
  */
 export function padLayoutOf(pad) {
   if (!pad) return 'xbox'
+  if (pad.layout === 'nintendo') return 'nintendo'
   const name = String(pad.id ?? '')
   const vendor = String(pad.vendor ?? '').toLowerCase()
   const product = String(pad.product ?? '').toLowerCase()
@@ -100,12 +107,30 @@ const PLAYSTATION = {
 }
 
 /**
+ * The names a Nintendo pad prints, where they differ from the Xbox ones. Minus and Plus are spelled
+ * out: a combination is joined with a plus sign.
+ */
+/** @type {Record<number, string>} */
+const NINTENDO = {
+  4: 'L',
+  5: 'R',
+  6: 'ZL',
+  7: 'ZR',
+  8: 'Minus',
+  9: 'Plus',
+  // The Switch 2 Pro Controller's grips.
+  17: 'GL',
+  18: 'GR'
+}
+
+/**
  * Every button's name in a layout, by standard index.
  * @param {PadLayout} layout
  * @returns {string[]}
  */
 export function padButtonNames(layout) {
   if (layout === 'xbox') return [...XBOX]
+  if (layout === 'nintendo') return XBOX.map((name, index) => NINTENDO[index] ?? name)
   const view = layout === 'dualshock' ? 'Share' : 'Create'
   return XBOX.map((name, index) => (index === 8 ? view : (PLAYSTATION[index] ?? name)))
 }

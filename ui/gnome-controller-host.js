@@ -3,6 +3,7 @@ import { createController } from './controller.js'
 import { createGnomeNotebook } from './gnome-notebook.js'
 import { languageOf } from './languages.js'
 import * as base from './native.js'
+import { activePadLayout, setPadLayout } from './pad-layout.js'
 import { overlayStyleOf, radialBaseVars, radialMenuColorOf } from './settings.js'
 
 if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
@@ -198,6 +199,8 @@ if (window.__KIMOCHI_PLATFORM__?.os === 'linux') {
       opening = false
     }
   })
+  // The menu's hints name the buttons as the controller in use does.
+  await event.listen('gamepad', ({ payload }) => setPadLayout(activePadLayout(payload)))
   await event.listen('gnome-controller-toggle', () => void controller.close())
   window.addEventListener('keydown', (e) => {
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.key)) return

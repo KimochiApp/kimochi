@@ -816,7 +816,7 @@ now, before the standard layout (`raw_activity`): `{name, mappingSource, vendor,
 rawButtons: [{code, standard}], rawAxes: [{code, name, value}]}`, `standard` null for a button the
 layout cannot name and axes only past half way; Settings' button test shows it. Buttons use the W3C standard mapping order, so
 `gamepadButton` indices stored by the Electron build keep pointing at the same physical
-buttons, and dispatch is rising-edge so holding a button does not repeat. This lives
+buttons (a Nintendo-style pad's go by letter, below), and dispatch is rising-edge so holding a button does not repeat. This lives
 natively because the whole point of the feature is to fire while a *game* holds focus,
 and the overlay that would host a browser gamepad module is deliberately unfocused and
 click-through — exactly where WebKit is least likely to report devices.
@@ -843,8 +843,16 @@ gilrs. macOS puts the pad in its full report (`0x30`), whose contents its HID de
 describe: gilrs got nothing over Bluetooth and the report's counter as buttons 1 to 8 over USB.
 The simple Bluetooth report (`0x3f`) is read too, and nothing is written to the pad. It takes
 gilrs's place in the list as the DualSense does on Windows (`gamepad_slots.rs`), and gilrs's events
-for it are dropped. Buttons go by position, so the lower one (B on the pad) is index 0. Capture is
-not reported. Where the sticks rest is learned from the reports.
+for it are dropped. Capture is not reported. Where the sticks rest is learned from the reports.
+
+**Nintendo-style pads** have A and B, and X and Y, the other way round from an Xbox pad. For the
+models `nintendo_layout` lists (by USB ids: Nintendo's own and licensed Switch pads), `gamepad.rs`
+swaps those two pairs, whichever reader the pad comes through, so an index means the same letter as
+on an Xbox pad: 0 is the button marked A. `buttonStates`, `rawButtons[].standard`, `controller-nav`
+and every stored binding use that index, and nothing after `gamepad.rs` deals with positions. The
+device carries `layout: "nintendo"`, from which `ui/pad-layout.js` names the other buttons (L, R,
+ZL, ZR, Minus, Plus). Pads presenting themselves as an Xbox controller (XInput, Steam's virtual
+pad) cannot be told apart and stay as reported.
 
 **Unverified:**
 gilrs reads HID through IOKit, and whether events arrive on a plain polling thread

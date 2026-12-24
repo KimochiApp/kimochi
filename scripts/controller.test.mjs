@@ -135,6 +135,16 @@ test("a PlayStation pad is known by Sony's vendor ID or its name, and named as i
   assert.equal(buttonName(24, 'dualsense'), 'Mic')
 })
 
+test('a pad native marks as Nintendo-style keeps its letters and gets its own names for the rest', () => {
+  const pro = { id: 'Nintendo Switch Pro Controller', vendor: '057e', product: '2009' }
+  assert.equal(padLayoutOf({ ...pro, layout: 'nintendo' }), 'nintendo')
+  // Unmarked (an older native build), its letters are still by position: not Nintendo's names.
+  assert.equal(padLayoutOf(pro), 'xbox')
+  const names = Array.from({ length: 19 }, (_, index) => buttonName(index, 'nintendo'))
+  assert.deepEqual(names.slice(0, 12), ['A', 'B', 'X', 'Y', 'L', 'R', 'ZL', 'ZR', 'Minus', 'Plus', 'LS', 'RS'])
+  assert.deepEqual(names.slice(12), ['▲', '▼', '◀', '▶', 'Home', 'GL', 'GR'])
+})
+
 test('PlayStation symbols are drawn, all four on one square, and other names stay text', () => {
   for (const [symbol, label] of [
     ['✕', 'Cross'],
