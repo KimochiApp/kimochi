@@ -1,0 +1,296 @@
+/* eslint @typescript-eslint/explicit-function-return-type: "off" -- Plain JS host adapter. */
+/**
+ * What Fushi's extension needs that the other engines' do not. Its files are served as they were
+ * published (its licence asks a modified copy to drop the name), so all of it is here.
+ *
+ * - **Its server.** In a browser it asks a Fushi server for everything, at an address and with a
+ *   token kept in its own storage. Here it is given a stand-in address ({@link GATEWAY}), and every
+ *   request to that goes to native's `fushi_fetch` (src-tauri/src/reader/fushi.rs), which sends the
+ *   ones a dictionary needs to the server the reader paired with. No page ever holds the server's
+ *   address or token.
+ * - **Pictures and fonts** are loaded by URL (`<img>`, `url()`), which no `fetch` sees: they are
+ *   asked of the extension's own origin, where native answers them from the server ({@link
+ *   mediaReplies}).
+ * - **Sounds.** An `<audio>` element loads its URL without `fetch`, so one for the stand-in address
+ *   is fetched first and played from a blob ({@link installGatewayAudio}).
+ * - **Pop-ups in pop-ups** are frames it only talks to at `chrome-extension://` ({@link
+ *   installNestedBridge}).
+ * - **Answers out of turn.** It draws whatever answer comes last, even to a word already left
+ *   ({@link createLookupGuard}).
+ */
+import { extCommand } from './primitives.js'
+import { NULL_BODY } from './frame-network.js'
+
+/** `GATEWAY` in src-tauri/src/reader/fushi.rs. `.invalid` never resolves, so nothing can leak. */
+export const GATEWAY = { host: 'fushi.invalid', port: 19633, token: 'kimochi' }
+export const GATEWAY_ORIGIN = `http://${GATEWAY.host}:${GATEWAY.port}`
+
+export function isGateway(url) {
+  try {
+    return new URL(String(url)).origin === GATEWAY_ORIGIN
+  } catch {
+    return false
+  }
+}
+
+/** Native's frame: JSON up to the first LF, then the body (as `extension_fetch` answers). */
+function unpack(frame) {
+  // Another realm's ArrayBuffer is not `instanceof` this one's; some transports send an array.
+  const bytes = ArrayBuffer.isView(frame)
+    ? new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength)
+    : new Uint8Array(frame)
+  const end = bytes.indexOf(10)
+  if (end < 0) throw Error('Missing response metadata')
+  return { ...JSON.parse(new TextDecoder().decode(bytes.subarray(0, end))), body: bytes.subarray(end + 1) }
+}
+
+/** A `fetch` of the stand-in address, answered by the paired server. Rejects as `fetch` does. */
+export async function gatewayFetch(win, input, init, { report } = {}) {
+  const request = new win.Request(input, init)
+  const signal = init?.signal ?? request.signal
+  const aborted = () => signal?.reason ?? new win.DOMException('The operation was aborted.', 'AbortError')
+  if (signal?.aborted) throw aborted()
+  const url = new URL(request.url)
+  const invoke = win.__TAURI__?.core?.invoke
+  if (typeof invoke !== 'function') throw new TypeError('Failed to fetch: Fushi’s server is reached through Kimochi')
+  const body = ['GET', 'HEAD'].includes(request.method) ? null : await request.text()
+  const answer = invoke(extCommand(win, 'fushi_fetch'), {
+    method: request.method,
+    path: url.pathname + url.search,
+    body,
+    profile: request.headers.get('x-fushi-profile-id')
+  })
+  let stop
+  const stopped = new Promise((_, reject) => {
+    stop = () => reject(aborted())
+    signal?.addEventListener('abort', stop, { once: true })
+  })
+  try {
+    const reply = unpack(await Promise.race([answer, stopped]))
+    const response = new win.Response(NULL_BODY.has(reply.status) ? null : reply.body, {
+      status: reply.status,
+      statusText: reply.statusText ?? '',
+      headers: reply.headers ?? []
+    })
+    Object.defineProperty(response, 'url', { value: url.href })
+    return response
+  } catch (error) {
+    if (signal?.aborted) throw error
+    const why = String(error?.message ?? error)
+    // Its path only: a query can hold the word being read.
+    report?.({ check: 'fushi-fetch-failed', path: url.pathname, error: why.slice(0, 300) })
+    throw new TypeError(`Failed to fetch: ${why}`)
+  } finally {
+    signal?.removeEventListener('abort', stop)
+    // Whichever lost the race may still reject.
+    answer.catch(() => {})
+    stopped.catch(() => {})
+  }
+}
+
+/** `new Audio(url)` for the stand-in address: fetched, then played from a blob. */
+export function installGatewayAudio(win) {
+  const Native = win.Audio
+  if (typeof Native !== 'function') return
+  function Audio(src) {
+    if (src === undefined || !isGateway(src)) return src === undefined ? new Native() : new Native(src)
+    const audio = new Native()
+    const play = audio.play.bind(audio)
+    const pause = audio.pause.bind(audio)
+    let turn = 0
+    const loaded = win.fetch(String(src)).then(async (response) => {
+      if (!response.ok) throw new win.DOMException(`HTTP ${response.status}`, 'NotSupportedError')
+      const url = win.URL.createObjectURL(await response.blob())
+      const release = () => win.URL.revokeObjectURL(url)
+      audio.addEventListener('ended', release, { once: true })
+      audio.addEventListener('error', release, { once: true })
+      audio.src = url
+    })
+    loaded.catch(() => {})
+    audio.play = async () => {
+      const mine = ++turn
+      await loaded
+      if (mine !== turn) throw new win.DOMException('The play() request was interrupted', 'AbortError')
+      return play()
+    }
+    audio.pause = () => {
+      turn += 1
+      pause()
+    }
+    return audio
+  }
+  Audio.prototype = Native.prototype
+  win.Audio = Audio
+}
+
+/**
+ * The first messages between a pop-up and the frame of one opened inside it. nested-popup-host.js
+ * expects the frame's `ready` from `chrome-extension://<id>` and answers there with a port; here
+ * the frame has another origin, and WebKit throws at that one ("The string did not match the
+ * expected pattern"). So its `ready` is handed on under the origin expected, from a stand-in for
+ * the frame's window whose `postMessage` goes where the frame really is. Installed before the
+ * content scripts, so this listener hears the message first.
+ */
+export function installNestedBridge(win, { origin, runtimeId }) {
+  win.addEventListener('message', (event) => {
+    if (event.origin !== origin || event.data?.__fushiPopupFrame !== true || event.data.type !== 'ready') return
+    const frame = [...win.document.querySelectorAll('.fushi-nested-layer iframe')].find(
+      (element) => element.contentWindow === event.source
+    )
+    if (!frame) return
+    event.stopImmediatePropagation()
+    const target = event.source
+    const source = {
+      postMessage: (message, _origin, transfer) => target.postMessage(message, targetOrigin(origin), transfer)
+    }
+    Object.defineProperty(frame, 'contentWindow', { configurable: true, value: source })
+    const ready = new win.MessageEvent('message', { data: event.data, origin: `chrome-extension://${runtimeId}` })
+    Object.defineProperty(ready, 'source', { value: source })
+    win.dispatchEvent(ready)
+  })
+}
+
+/** A custom scheme's origin is not one `postMessage` can name everywhere; the frame's window is known. */
+const targetOrigin = (origin) => (/^https?:/.test(origin) ? origin : '*')
+
+/** Where its scripts are told to load a dictionary's media from: `origin`, not the stand-in address. */
+export function mediaReplies(origin) {
+  return (message, answer) => {
+    if (message?.type !== 'dictMediaConfig') return answer
+    return Promise.resolve(answer).then((reply) =>
+      reply?.ok && isGateway(reply.base) ? { ...reply, base: origin, token: GATEWAY.token } : reply
+    )
+  }
+}
+
+/** Its notices of a server it can't use. All are about the Fushi app beside a browser. */
+const CONNECTION_NOTICES = [
+  'conn_api_off',
+  'conn_no_response',
+  'conn_unauthorized',
+  'conn_forbidden',
+  'conn_wrong_service',
+  'conn_yomitan_conflict'
+]
+export const UNREACHABLE = 'Your Fushi server didn’t answer. Check it in Settings → Dictionary.'
+
+/** Its toasts, with those notices in words that hold here. After its content scripts are in. */
+export function installNotices(win) {
+  const toast = win.fushiToast
+  if (typeof toast !== 'function') return
+  win.fushiToast = (text, ...rest) => {
+    const said = String(text).replace(/^⚠ /, '')
+    const notice = CONNECTION_NOTICES.some((key) => win.fushiT?.(key, { port: GATEWAY.port }) === said)
+    // Its third argument makes the toast a link to its own settings, where nothing can be put right.
+    return notice ? toast(`⚠ ${UNREACHABLE}`, false, false) : toast(text, ...rest)
+  }
+}
+
+/**
+ * Whether a lookup's answer is still wanted: only the newest one's, and none from before a
+ * `cancel()`. Lookups from inside a pop-up carry no `clientSentEpochMs`, and Fushi keeps those in
+ * order itself. A dropped answer fails as a closed message channel does, which Fushi takes quietly.
+ */
+export function createLookupGuard() {
+  let newest = 0
+  return {
+    cancel: () => void (newest += 1),
+    replies(message, answer) {
+      if (message?.type !== 'lookup' || message.clientSentEpochMs === undefined) return answer
+      const mine = ++newest
+      return Promise.resolve(answer).then((reply) => {
+        if (mine !== newest) throw Error('The message port closed before a response was received.')
+        return reply
+      })
+    }
+  }
+}
+
+/** Sections of its settings for things Kimochi does itself or that only a browser has. */
+const SETTINGS_CSS = `#connectionCard, #advancedConnection, #sec-subtitle, #sec-subtitle-style, #sec-shortcut,
+#sectionNav a[href="#sec-subtitle"], #sectionNav a[href="#sec-subtitle-style"], #sectionNav a[href="#sec-shortcut"] {
+  display: none !important;
+}`
+
+/**
+ * Its pages fill in their text, icons and colours themselves only at `chrome-extension:`
+ * (i18n.js, icons.js, theme.js), so the host asks them to.
+ */
+export function installFushiPage(win, { report }) {
+  installGatewayAudio(win)
+  const doc = win.document
+  const style = doc.createElement('style')
+  style.textContent = SETTINGS_CSS
+  const dress = () => {
+    ;(doc.head ?? doc.documentElement).append(style)
+    for (const [name, method] of [
+      ['fushiI18n', 'applyToDocument'],
+      ['fushiIcons', 'hydrate'],
+      ['fushiTheme', 'applyToDocument']
+    ]) {
+      try {
+        win[name]?.[method]?.(doc)
+      } catch (error) {
+        report({ check: 'fushi-page', step: name, error: String(error?.message ?? error) })
+      }
+    }
+  }
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', dress, { once: true })
+  else dress()
+  const refresh = () => {
+    // Its language and theme settings, chosen on the page itself.
+    try {
+      win.fushiI18n?.applyToDocument?.(doc)
+      win.fushiTheme?.applyToDocument?.(doc)
+    } catch {
+      // Told above.
+    }
+  }
+  win.chrome?.storage?.onChanged?.addListener?.((changes, area) => {
+    if (area !== 'local') return
+    if (['extensionLanguage', 'extensionTheme', 'extensionPalette', 'extensionStyle'].some((key) => key in changes))
+      win.setTimeout(refresh, 50)
+  })
+}
+
+/**
+ * What it draws on the page outside its pop-ups' shadow roots; the rest of its page stylesheet is
+ * for video sites. Its toast, its pop-up's scrollbar, and its mark over the matched word, not drawn
+ * where Kimochi outlines the word. Its pop-up opens without its zoom: Fushi measures it part way
+ * through, and so placed it past the window's right edge.
+ */
+export const PAGE_CSS = `#fushi-toast {
+  padding: 10px 16px; border-radius: 10px; font: 500 13px/1.45 system-ui, sans-serif;
+  color: #f1f3f4; background: #2b3236; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  transition: opacity 0.2s ease;
+}
+#fushi-popup-host {
+  transform: none !important;
+  background-image: linear-gradient(to left, var(--fushi-host-gutter, transparent) 10px, transparent 10px);
+}
+#fushi-popup-host::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+#fushi-popup-host::-webkit-scrollbar-track,
+#fushi-popup-host::-webkit-scrollbar-track-piece,
+#fushi-popup-host::-webkit-scrollbar-corner { background: transparent; }
+#fushi-popup-host::-webkit-scrollbar-button { display: none; }
+#fushi-popup-host::-webkit-scrollbar-thumb {
+  min-height: 36px; border: 2px solid transparent; border-radius: 999px;
+  background: rgba(128, 128, 128, 0.5) content-box;
+}
+#fushi-toast[data-visible="0"] { opacity: 0; }
+:root:has([data-ocr-theme="transparent"], .gd-sentence) #fushi-highlight-overlay { display: none; }`
+
+/**
+ * Where the reader's Fushi server stands, from native's answer (`fushi_dictionaries`): how many
+ * dictionaries it has (null: it does not say), or why it can't be used (`fushi: …`).
+ */
+export function fushiReadiness({ dictionaries = null, error = null }) {
+  if (error) {
+    const why = String(error?.message ?? error).replace(/^fushi: /, '')
+    // Native's words when it is for the reader to connect (again): fushi.rs `NOT_PAIRED` and the rest.
+    return { phase: /Connect it/.test(why) ? 'setup-needed' : 'failed', message: why }
+  }
+  if (dictionaries === 0)
+    return { phase: 'setup-needed', message: 'Your Fushi server has no dictionaries yet. Add one in Fushi first.' }
+  return { phase: 'ready', message: 'Fushi is ready.', ...(dictionaries === null ? {} : { dictionaries }) }
+}

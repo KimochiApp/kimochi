@@ -4,7 +4,7 @@
  * scan scope, the popup's rectangle, and driving a lookup without a mouse.
  */
 
-import { createPopupFocus, HACHIDORI_FOCUS } from '../../ui/popup-focus.js'
+import { createPopupFocus, FUSHI_FOCUS, HACHIDORI_FOCUS } from '../../ui/popup-focus.js'
 
 /** `contentCss` as links and `contentScripts` as classic scripts, fetched in parallel and executed in manifest order (`async = false`). */
 export async function injectContentScripts(win, { origin, descriptor, report }) {
@@ -163,12 +163,20 @@ export function installScope(win, { origin, popupSelector, state }) {
   return { native }
 }
 
+/** The element holding the top-level pop-up. */
+const popupHost = (win, descriptor) => win.document.querySelector(descriptor.popupRoot ?? descriptor.popupSelector)
+
+/** The pop-up's parts, outermost first: what its host holds, or the hosts themselves (`popupHosts`). */
+function popupParts(win, descriptor) {
+  if (descriptor.popupHosts) return [...win.document.querySelectorAll(descriptor.popupSelector)]
+  const host = popupHost(win, descriptor)
+  const root = host?.shadowRoot ?? host
+  return root ? [...root.querySelectorAll(descriptor.popupParts)] : []
+}
+
 /** The popup's union rectangle in this document's CSS pixels, or null when nothing is shown. */
 export function popupRect(win, descriptor) {
-  const host = win.document.querySelector(descriptor.popupSelector)
-  if (!host) return null
-  const root = host.shadowRoot ?? host
-  return partsRect(win, root.querySelectorAll(descriptor.popupParts))
+  return partsRect(win, popupParts(win, descriptor))
 }
 
 function partsRect(win, parts) {
@@ -203,11 +211,17 @@ export function observePopup(win, descriptor, callback) {
   let observedRoot = null
   let stopped = false
   const observedParts = new Set()
+  const hosts = Boolean(descriptor.popupHosts)
   const resize = typeof win.ResizeObserver === 'function' ? new win.ResizeObserver(() => schedule()) : null
   const inner = new win.MutationObserver((records) => {
     // ResizeObserver covers content reflow. Ignore changes strictly inside a visible
     // part, but keep watching its ancestors and hidden siblings for the next show.
-    if (!resize || !records || records.some(({ target }) => !target.parentElement?.closest(descriptor.popupParts)))
+    if (
+      hosts ||
+      !resize ||
+      !records ||
+      records.some(({ target }) => !target.parentElement?.closest(descriptor.popupParts))
+    )
       schedule()
   })
   const sameRect = (a, b) =>
@@ -215,7 +229,7 @@ export function observePopup(win, descriptor, callback) {
   const measure = () => {
     scheduled = false
     if (stopped) return
-    const host = doc.querySelector(descriptor.popupSelector)
+    const host = hosts ? null : doc.querySelector(descriptor.popupSelector)
     const root = host?.shadowRoot ?? host ?? null
     if (root !== observedRoot) {
       inner.disconnect()
@@ -227,8 +241,12 @@ export function observePopup(win, descriptor, callback) {
         if (host !== root) inner.observe(host, attributes)
       }
     }
-    const parts = root ? new Set(root.querySelectorAll(descriptor.popupParts)) : new Set()
-    if (resize && root) {
+    const parts = new Set(popupParts(win, descriptor))
+    if (hosts) {
+      // Each is moved and hidden by its own style. Observing one again changes nothing.
+      for (const element of parts) inner.observe(element, { attributes: true, attributeFilter: ['style', 'hidden'] })
+    }
+    if (resize && parts.size) {
       // Re-observing unchanged elements would cause an endless resize loop.
       for (const element of observedParts) {
         if (!parts.has(element)) {
@@ -247,6 +265,8 @@ export function observePopup(win, descriptor, callback) {
       observedParts.clear()
     }
     const rect = partsRect(win, parts)
+    // A pop-up growing into place moves without a change to see; look again until it is there.
+    if (hosts && [...parts].some((part) => part.getAnimations?.().some((a) => a.playState === 'running'))) schedule()
     if (sameRect(rect, last)) return
     last = rect
     try {
@@ -263,6 +283,7 @@ export function observePopup(win, descriptor, callback) {
   // Scrolling *inside* the popup shadow root does not move its outer bounding rect.
   const onScroll = (event) => {
     if (observedHost && event.composedPath().includes(observedHost)) return
+    if (hosts && event.composedPath().some((node) => observedParts.has(node))) return
     schedule()
   }
   const outer = new win.MutationObserver(() => schedule())
@@ -368,6 +389,13 @@ export function fillCss(engine, rect) {
 }
 .container .arrow { display: none !important; }`
   }
+  if (engine === 'fushi') {
+    return `:host {
+  left: ${x} !important; top: ${y} !important; zoom: 1 !important; box-sizing: border-box !important;
+  width: ${width} !important; max-width: none !important;
+  height: ${height} !important; max-height: none !important;
+}`
+  }
   return ''
 }
 
@@ -412,10 +440,7 @@ function pickScrollerIn(win, elements) {
 }
 
 function scroller(win, descriptor) {
-  const host = win.document.querySelector(descriptor.popupSelector)
-  const root = host?.shadowRoot ?? host
-  if (!root) return null
-  const parts = [...root.querySelectorAll(descriptor.popupParts)]
+  const parts = popupParts(win, descriptor)
   const activePart = parts[parts.length - 1]
   if (!activePart) return null
   const cached = cachedScrollers.get(activePart)
@@ -443,10 +468,7 @@ function scroller(win, descriptor) {
 
 /** The deepest open popup level: the last visible part (`descriptor.popupParts`). */
 function popupLevel(win, descriptor) {
-  const host = win.document.querySelector(descriptor.popupSelector)
-  const root = host?.shadowRoot ?? host
-  if (!root) return null
-  const parts = [...root.querySelectorAll(descriptor.popupParts)]
+  const parts = popupParts(win, descriptor)
   return parts[parts.length - 1] ?? null
 }
 
@@ -556,6 +578,8 @@ const SEGMENT_SCAN_LENGTH = 16
 const LOOKUP_WAIT_MS = 4000
 /** A 10ten lookup that sent nothing in this long was answered from its own cache. */
 const CACHED_LOOKUP_MS = 80
+/** As much text as Fushi's own lookups send (content.js `FUSHI_MAX_LEN`). */
+const FUSHI_SCAN_LENGTH = 400
 /** How long a found word's pop-up may take to draw once the engine has answered. */
 const DRAW_WAIT_MS = 1500
 /** Hachidori: how many times a lookup it gave up before drawing is asked for again. */
@@ -646,11 +670,12 @@ function tentenFrame(win) {
   return { frame, origin: { x, y } }
 }
 
-export function createDriver(win, { descriptor, context, report, backgroundSender }) {
+export function createDriver(win, { descriptor, context, report, backgroundSender, cancelLookups = () => {} }) {
   const engine = descriptor.id
   const command = (action) => context.deliverLocal(readerCommand(action), backgroundSender())
   const visible = () => popupRect(win, descriptor) !== null
-  // The controller's focus on the popup's buttons: Hachidori's; 10ten's popup has none to press.
+  const fushi = engine === 'fushi' ? createFushiDriver(win, { context, report }) : null
+  // The controller's focus on the popup's buttons; 10ten's popup has none to press.
   const focus =
     engine === 'hachidori'
       ? createPopupFocus({
@@ -658,7 +683,13 @@ export function createDriver(win, { descriptor, context, report, backgroundSende
           spec: HACHIDORI_FOCUS,
           scroller: () => scroller(win, descriptor)
         })
-      : null
+      : fushi
+        ? createPopupFocus({
+            root: () => (visible() ? fushi.entries() : null),
+            spec: FUSHI_FOCUS,
+            scroller: () => scroller(win, descriptor)
+          })
+        : null
   // The selection a Hachidori lookup left behind (see `dismiss`).
   let ownSelection = null
   // The latest `lookupRange`: an earlier one still waiting gives up rather than fall back, since
@@ -682,8 +713,7 @@ export function createDriver(win, { descriptor, context, report, backgroundSende
   let fillClear = 0
   const FILL_ATTRIBUTE = 'data-kimochi-fill'
   function applyFill() {
-    const host = win.document.querySelector(descriptor.popupSelector)
-    const root = host?.shadowRoot
+    const root = popupHost(win, descriptor)?.shadowRoot
     if (!root) return
     let style = root.querySelector(`style[${FILL_ATTRIBUTE}]`)
     const css = fillCss(engine, fill)
@@ -707,8 +737,7 @@ export function createDriver(win, { descriptor, context, report, backgroundSende
   let sizeRoot = null
   const SIZE_ATTRIBUTE = 'data-kimochi-size'
   function applySize() {
-    const host = win.document.querySelector(descriptor.popupSelector)
-    const root = host?.shadowRoot
+    const root = popupHost(win, descriptor)?.shadowRoot
     if (!root) return
     if (root !== sizeRoot && sizeWatch) {
       // 10ten may empty its shadow root to redraw: watch this one too.
@@ -893,7 +922,7 @@ export function createDriver(win, { descriptor, context, report, backgroundSende
       }
       release()
     },
-    /** Whether the controller can focus the popup's buttons (Hachidori's; 10ten has none). */
+    /** Whether the controller can focus the popup's buttons (10ten has none). */
     focusable: Boolean(focus),
     /**
      * The text the open popup's lookup matched, as the engine marks it on the page
@@ -902,6 +931,7 @@ export function createDriver(win, { descriptor, context, report, backgroundSende
      */
     matched() {
       if (!visible()) return null
+      if (fushi) return fushi.matched()
       for (const name of descriptor.matchHighlights ?? []) {
         const ranges = [...(win.CSS?.highlights?.get(name) ?? [])]
         if (!ranges.length) continue
@@ -1001,6 +1031,29 @@ export function createDriver(win, { descriptor, context, report, backgroundSende
         return visible()
       }
       const lost = { shown: false, length: null }
+
+      if (fushi) {
+        const reply = watch((message) => message?.type === 'lookup' && message.clientSentEpochMs !== undefined)
+        if (!fushi.lookUp(range, text)) {
+          reply.cancel()
+          if (visible()) fushi.close()
+          return { shown: false, length: 0 }
+        }
+        const answer = await reply.answered
+        if (!current()) return lost
+        if (!answer) return { shown: visible(), length: null }
+        if (answer.error || !answer.reply?.ok) {
+          // The last word's pop-up must not stay up as though it were this one's.
+          if (visible()) fushi.close()
+          return lost
+        }
+        const length = answer.reply.data?.result?.bestLength || null
+        if (!fushi.found(answer.reply)) {
+          if (visible()) fushi.close()
+          return { shown: false, length: 0 }
+        }
+        return { shown: await drawn(), length }
+      }
 
       if (engine === 'hachidori') {
         const reader = await Promise.race([
@@ -1152,6 +1205,7 @@ export function createDriver(win, { descriptor, context, report, backgroundSende
       return null
     },
     async lookupRange(range) {
+      if (fushi) return Boolean((await this.lookupText({ range, text: null }))?.shown)
       const { x, y } = lookupPoint(range)
       const lookup = ++lookups
       const current = () => lookup === lookups
@@ -1205,6 +1259,7 @@ export function createDriver(win, { descriptor, context, report, backgroundSende
       }
       if (step === 1 || step === -1) {
         if (engine === 'hachidori') void command(step === 1 ? 'nextEntry' : 'previousEntry')
+        else if (fushi) fushi.step(step)
         // 10ten has no entry cursor; its step is the next or previous dictionary tab (words →
         // kanji → names). Without tabs, the `nextDictionary` keys (default Shift / Enter;
         // content.ts `handleKey`), which only go forwards.
@@ -1221,6 +1276,12 @@ export function createDriver(win, { descriptor, context, report, backgroundSende
       return focus.move(request)
     },
     async dismiss() {
+      if (fushi) {
+        lookups += 1
+        cancelLookups()
+        fushi.close()
+        return
+      }
       if (engine === 'hachidori') {
         await command('close')
         // The selection lookupRange made outlives the popup, and Hachidori keeps treating it as
@@ -1240,6 +1301,83 @@ export function createDriver(win, { descriptor, context, report, backgroundSende
       }
       await new Promise((resolve) => setTimeout(resolve, 0))
       if (visible()) clickAway(win, descriptor)
+    }
+  }
+}
+
+/**
+ * Fushi's reader, driven through the functions its content script defines on the page (content.js
+ * `fushiSendLookup`, `fushiRemoveContainer`, vendor/selection.js, vendor/popup.js): the same ones
+ * its own hover uses, so nothing has to be pointed at or typed.
+ */
+function createFushiDriver(win, { context, report }) {
+  /** Where the lookup on screen started and how much of it matched. */
+  let match = null
+  let asked = null
+  const found = (reply) => {
+    const entries = reply?.data?.popupJson
+    return typeof entries === 'string' && entries !== '[]' && entries !== ''
+  }
+  context.onReply(({ phase, message, reply }) => {
+    // Lookups from inside a pop-up leave the word on the page as it was.
+    if (message?.type !== 'lookup' || message.clientSentEpochMs === undefined) return
+    if (phase === 'sent') {
+      const selection = win.fushiSelection?.selection
+      asked = selection?.startNode ? { node: selection.startNode, offset: selection.startOffset } : null
+    } else if (reply?.ok) {
+      const length = reply.data?.result?.bestLength
+      match = asked && length > 0 ? { ...asked, length } : null
+    }
+  })
+  return {
+    found,
+    entries: () =>
+      win.document.querySelector('#fushi-popup-host')?.shadowRoot?.querySelector('#entries-container') ?? null,
+    close() {
+      match = null
+      win.fushiRemoveContainer?.()
+    },
+    step: (step) => win.fushiFocusDictionaryEntryMove?.(step === 1 ? 'next' : 'prev'),
+    matched() {
+      if (!match?.node.isConnected) return null
+      // `length` characters on from the start, over the text nodes the word runs through.
+      const walker = win.document.createTreeWalker(win.document.body, 4)
+      walker.currentNode = match.node
+      let left = match.length
+      let offset = match.offset
+      for (let node = match.node; node; node = walker.nextNode(), offset = 0) {
+        if (offset + left <= node.length)
+          return {
+            startContainer: match.node,
+            startOffset: match.offset,
+            endContainer: node,
+            endOffset: offset + left
+          }
+        left -= node.length - offset
+      }
+      return null
+    },
+    /**
+     * Look up the text from `range` on, `text` being the same characters when the caller knows
+     * how far they run (a line drawn as several boxes, where Fushi's own scan stops at each).
+     * False when there is nothing there to look up.
+     */
+    lookUp(range, text) {
+      const start = textStart(range)
+      const selection = win.fushiSelection
+      if (!start || typeof selection?.selectFromPosition !== 'function' || typeof win.fushiSendLookup !== 'function') {
+        if (start) report({ check: 'ext-host-lookup-text-unavailable', engine: 'fushi' })
+        return false
+      }
+      const point = lookupPoint(range)
+      const scanned = selection.selectFromPosition(start.node, start.offset, FUSHI_SCAN_LENGTH, point.x, point.y)
+      if (!scanned?.trim()) return false
+      const longer = typeof text === 'string' && text.startsWith(scanned) ? text.slice(0, FUSHI_SCAN_LENGTH) : scanned
+      const { left, top, width, height } = prefixBox(range, 1)
+      const anchor = { x: left, y: top, left, top, width, height, right: left + width, bottom: top + height }
+      const ruby = win.fushiSelectionRuby?.(longer) ?? null
+      win.fushiSendLookup(longer, anchor, null, false, start, false, ruby)
+      return true
     }
   }
 }

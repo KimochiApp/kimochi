@@ -35,6 +35,7 @@
  */
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
 import { ankiConnectBody, relayAnkiConnect } from '../anki-relay.js'
+import { gatewayFetch, isGateway } from './fushi.js'
 import { describe } from './util.js'
 
 export { deniedHost, installFrameNetwork } from './frame-network.js'
@@ -47,6 +48,8 @@ import { deniedHost, isNativeRequest } from './frame-network.js'
  * never an extension's AnkiConnect call.
  */
 function nativeFetch(win, url, init, report) {
+  // Fushi's stand-in server address: the server the reader paired with (fushi.js).
+  if (isGateway(url?.url ?? url)) return gatewayFetch(win, url, init, { report })
   const anki = typeof url === 'string' || url instanceof win.URL ? ankiConnectBody(init?.method, init?.body) : null
   if (anki) return relayAnkiConnect(url, anki, { signal: init?.signal, realm: win, report })
   return tauriFetch(url, init)
@@ -138,15 +141,17 @@ export function installDirectNetwork(win, { denied, report }) {
 
 /**
  * App documents run the content scripts in the page itself, so the page's `fetch` is theirs too.
- * Only the refused hosts are stopped there; everything else is Kimochi's own traffic.
+ * Only the refused hosts are stopped there, and requests to Fushi's stand-in server address
+ * (`gateway`) sent to native; everything else is Kimochi's own traffic.
  */
-export function guardPageFetch(win, { denied, report }) {
-  if (denied.length === 0) return
+export function guardPageFetch(win, { denied, report, gateway = false }) {
+  if (denied.length === 0 && !gateway) return
   const original = win.fetch.bind(win)
   win.fetch = function fetch(input, init) {
     try {
       const raw = typeof input === 'string' || input instanceof win.URL ? String(input) : input?.url
       const url = new win.URL(raw, win.location.href)
+      if (gateway && isGateway(url)) return gatewayFetch(win, input, init, { report })
       if (deniedHost(url.hostname, denied)) {
         report({ check: 'ext-host-host-refused', host: url.hostname })
         return Promise.reject(new TypeError('Failed to fetch'))

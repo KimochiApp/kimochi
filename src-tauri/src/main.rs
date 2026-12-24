@@ -3953,6 +3953,8 @@ fn main() {
         reader::fushi::fushi_pair_start,
         reader::fushi::fushi_pair_confirm,
         reader::fushi::fushi_forget,
+        reader::fushi::fushi_fetch,
+        reader::fushi::fushi_dictionaries,
         reader::popover::show_popover,
         reader::popover::reader_popup_ready,
         reader::popover::reader_popup_focus,
@@ -4487,7 +4489,7 @@ fn finish_setup(
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let handle = app.clone();
     let (service, store) = (service.clone(), store.clone());
-    // Only pre-build Kimochi's own popover window at boot when the Yomitan API or Fushi is selected (or in
+    // Only pre-build the Yomitan API popover window at boot when custom-api is selected (or in
     // the popup smoke test). For Yomitan / Hachidori / 10ten users this avoids spawning an idle
     // ~200 MB WebView process at startup; `show_popover` still creates level 0 lazily on demand
     // via `prepare_level` (e.g. for Notebook popovers or if the user switches to custom-api).
@@ -4496,7 +4498,7 @@ fn finish_setup(
             .get_path(&["yomitanSettings", "popupType"])
             .ok()
             .flatten()
-            .and_then(|v| v.as_str().map(|s| matches!(s, "custom-api" | "fushi")))
+            .and_then(|v| v.as_str().map(|s| s == "custom-api"))
             .unwrap_or(false);
         #[cfg(debug_assertions)]
         let smoke = std::env::var_os("KIMOCHI_READER_POPUP_SMOKE").is_some();
@@ -6152,7 +6154,7 @@ mod tests {
 
     #[test]
     fn popup_host_follows_the_effective_engine_at_boot_and_on_switch() {
-        for engine in ["hachidori", "tenten", "custom-api", extensions::NONE] {
+        for engine in ["hachidori", "tenten", "fushi", "custom-api", extensions::NONE] {
             assert!(!needs_popup_host(engine, false));
         }
         for engine in ["yomitan", "owotan"] {

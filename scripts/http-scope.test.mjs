@@ -89,7 +89,7 @@ test('the extension windows get event listening and the same HTTP scope as netwo
   const dir = new URL('../src-tauri/capabilities/', import.meta.url)
   const read = async (name) => JSON.parse(await readFile(new URL(name, dir), 'utf8'))
   const extension = await read('extension-windows.json')
-  assert.deepEqual(extension.windows.slice().sort(), ['ext-hachidori', 'ext-tenten'])
+  assert.deepEqual(extension.windows.slice().sort(), ['ext-fushi', 'ext-hachidori', 'ext-tenten'])
   const names = extension.permissions.map((permission) =>
     typeof permission === 'string' ? permission : permission.identifier
   )

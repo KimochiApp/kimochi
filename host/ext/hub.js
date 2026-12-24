@@ -129,6 +129,7 @@ export class Hub {
       })
       // In memory only, like the seed: `persist` stands down for this session.
       this.migrateStorage()
+      this.pinStorage()
       return
     }
     const fresh = !file || typeof file !== 'object' || !('local' in file)
@@ -144,6 +145,19 @@ export class Hub {
       this.hostState = file.host ?? {}
     }
     if (this.migrateStorage()) await this.persist().catch(() => {})
+    this.pinStorage()
+  }
+
+  /**
+   * The descriptor's `storagePinned` keys of `local`, which the host owns: put there at every
+   * start, and left alone by whatever the extension writes or clears.
+   */
+  pinStorage() {
+    Object.assign(this.store.local, json(this.descriptor.storagePinned ?? {}))
+  }
+
+  pinned(area, key) {
+    return area === 'local' && Object.hasOwn(this.descriptor.storagePinned ?? {}, key)
   }
 
   /**
@@ -419,6 +433,8 @@ export class Hub {
           rec.captureHint = args.capture ?? null
         }
         await this.backgroundAwake(ctx)
+        if (this.descriptor.minePicture?.(args.message))
+          args = { ...args, message: await this.withPicture(args.message) }
         return this.mediaImages(
           args.message,
           await this.deliver(this.extensionTargets(ctx, args.message), args.message, this.senderFor(rec)),
@@ -729,7 +745,7 @@ export class Hub {
     let changedCount = 0
     for (const key of Object.keys(incoming)) {
       const nextVal = incoming[key]
-      if (nextVal === undefined) continue
+      if (nextVal === undefined || this.pinned(area, key)) continue
       const had = Object.prototype.hasOwnProperty.call(store, key)
       const prevVal = store[key]
       if (had && JSON.stringify(prevVal) === JSON.stringify(nextVal)) continue
@@ -748,7 +764,7 @@ export class Hub {
     const changes = {}
     let changedCount = 0
     for (const key of keys) {
-      if (!Object.prototype.hasOwnProperty.call(store, key)) continue
+      if (!Object.prototype.hasOwnProperty.call(store, key) || this.pinned(area, key)) continue
       changes[key] = { oldValue: clone(store[key]) }
       delete store[key]
       changedCount += 1
@@ -762,6 +778,7 @@ export class Hub {
     const changes = {}
     let changedCount = 0
     for (const key of Object.keys(store)) {
+      if (this.pinned(area, key)) continue
       changes[key] = { oldValue: clone(store[key]) }
       delete store[key]
       changedCount += 1
@@ -820,6 +837,19 @@ export class Hub {
       return found
     }
     throw Error(`tabs.${action} is not available`)
+  }
+
+  /**
+   * A card's request with the captured frame in it (descriptor `minePicture`), as bare base64.
+   * Without one to give, the card is made without a picture; `captureVisibleTab` reports why.
+   */
+  async withPicture(message) {
+    try {
+      const picture = await this.captureVisibleTab({ options: { format: 'jpeg', quality: 90 } })
+      return { ...message, screenshotBase64: picture.slice(picture.indexOf(',') + 1) }
+    } catch {
+      return message
+    }
   }
 
   /**
@@ -989,6 +1019,7 @@ export class Hub {
     await this.persist().catch((error) =>
       this.report({ check: 'ext-host-storage-save-failed', error: describe(error) })
     )
+    if (!previous && this.descriptor.quietInstall) return { event: 'startup' }
     return previous
       ? { event: 'installed', details: { reason: 'update', previousVersion: previous.version } }
       : { event: 'installed', details: { reason: 'install' } }

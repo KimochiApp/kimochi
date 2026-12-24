@@ -124,7 +124,7 @@ test('popupTypeOf is its inverse for every engine', () => {
 
 test('the Yomitan API engine needs no host (it talks to the browser), the others their own', () => {
   assert.equal(hostEngineOf('custom-api'), 'none')
-  assert.equal(hostEngineOf('fushi'), 'none')
+  assert.equal(hostEngineOf('fushi'), 'fushi')
   assert.equal(hostEngineOf('yomitan'), 'yomitan')
   assert.equal(hostEngineOf('hachidori'), 'hachidori')
   assert.equal(hostEngineOf('tenten'), 'tenten')

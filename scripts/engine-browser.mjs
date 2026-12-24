@@ -50,6 +50,7 @@ export async function startServers(port, { preview: withPreview = true } = {}) {
     app: `http://127.0.0.1:${port}`,
     hachidori: `http://127.0.0.1:${port + 10}`,
     tenten: `http://127.0.0.1:${port + 11}`,
+    fushi: `http://127.0.0.1:${port + 12}`,
     preview: withPreview ? `http://localhost:${port + 4000}` : null
   }
   // The extension origins listen a moment after the dev server.

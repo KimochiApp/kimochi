@@ -14,7 +14,12 @@
  * 10 s.
  */
 import { emit } from '@tauri-apps/api/event'
-import type { ExtensionEngine, ExtensionStatus, ExtensionUpdate } from '@ui/extension-download'
+import {
+  isExtensionEngine,
+  type ExtensionEngine,
+  type ExtensionStatus,
+  type ExtensionUpdate
+} from '@ui/extension-download'
 import type { ModelState } from '@ui/model-download'
 
 const ENGINES: Record<
@@ -35,6 +40,13 @@ const ENGINES: Record<
     previous: '1.28.0',
     total: 18_304_130,
     file: '10ten-ja-reader-chrome.zip'
+  },
+  fushi: {
+    name: 'Fushi',
+    version: '3.4.2',
+    previous: '3.4.1',
+    total: 1_249_296,
+    file: 'fushi-v3.4.2-dc08f81f08b3-chrome.zip'
   },
   owotan: {
     name: 'OwOtan',
@@ -226,7 +238,7 @@ export function startSeededDownloads(): void {
 }
 
 const engineOf = (args: Record<string, unknown> | undefined): ExtensionEngine =>
-  args?.engine === 'hachidori' || args?.engine === 'tenten' ? args.engine : 'yomitan'
+  isExtensionEngine(args?.engine) ? args.engine : 'yomitan'
 
 /** Merged into the preview's command table. */
 export const EXTENSION_HANDLERS: Record<string, (args: Record<string, unknown> | undefined) => unknown> = {

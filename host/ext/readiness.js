@@ -1,4 +1,6 @@
 /* eslint @typescript-eslint/explicit-function-return-type: "off" -- Plain JS host adapter. */
+import { fushiReadiness } from './fushi.js'
+
 /** Read-only adapters for the engines' own settings/status protocols. No extension edits. */
 export function hachidoriReadiness(reply, installation = null) {
   const entries = installation?.entries ?? []
@@ -104,8 +106,51 @@ function tentenPhase(state) {
 /** Steady-state safety-net poll once Hachidori is ready (re-triggered immediately on changes). */
 const READY_POLL_MS = 60000
 
+/** How often the reader's Fushi server is asked whether it is still there, and while it isn't. */
+const FUSHI_READY_MS = 30000
+const FUSHI_WAITING_MS = 3000
+
+/**
+ * Fushi's own watch: its extension knows nothing of the server (fushi.js), so native is asked. One
+ * missed answer after a good one is let pass, so a hiccup does not close the pop-up being read.
+ */
+function watchFushi({ win, invoke, publish }) {
+  let stopped = false
+  let timer = null
+  let last = ''
+  let missed = 0
+  let ready = false
+  const send = (status) => {
+    if (stopped || JSON.stringify(status) === last) return
+    last = JSON.stringify(status)
+    publish(status)
+  }
+  const poll = async () => {
+    const status = await invoke('fushi_dictionaries').then(
+      (dictionaries) => fushiReadiness({ dictionaries }),
+      (error) => fushiReadiness({ error })
+    )
+    if (stopped) return
+    missed = status.phase === 'failed' ? missed + 1 : 0
+    if (!(ready && missed === 1)) {
+      ready = status.phase === 'ready'
+      send(status)
+    }
+    timer = win.setTimeout(poll, ready && !missed ? FUSHI_READY_MS : FUSHI_WAITING_MS)
+  }
+  send({ phase: 'starting', message: 'Looking for your Fushi server…' })
+  void poll()
+  const stop = () => {
+    stopped = true
+    win.clearTimeout(timer)
+  }
+  win.addEventListener('pagehide', stop, { once: true })
+  return stop
+}
+
 /** One observer per hub; a normal content context uses the same APIs as the settings pages. */
-export function watchReadiness({ win, engine, chrome, publish, subscribe = () => {} }) {
+export function watchReadiness({ win, engine, chrome, publish, invoke, subscribe = () => {} }) {
+  if (engine === 'fushi') return watchFushi({ win, invoke, publish })
   let stopped = false
   let timer = null
   let port = null

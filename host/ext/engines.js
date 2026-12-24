@@ -13,6 +13,11 @@
  */
 import hachidoriManifest from '../../extensions/hachidori.manifest.json'
 import tentenManifest from '../../extensions/tenten.manifest.json'
+import fushiManifest from '../../extensions/fushi.manifest.json'
+import { GATEWAY } from './fushi.js'
+
+/** Fushi's reader, up to and including the script that looks words up; those after it are for videos. */
+const fushiReader = fushiManifest.content_scripts[0].js
 
 export const ENGINES = {
   hachidori: {
@@ -141,6 +146,57 @@ export const ENGINES = {
     // Bugsnag error reporting (@birchill/bugsnag-zero) posts to these from the background and
     // the options page; a desktop app does not phone home on the user's behalf.
     deniedHosts: ['notify.bugsnag.com', 'sessions.bugsnag.com'],
+    alarms: true
+  },
+  fushi: {
+    id: 'fushi',
+    name: 'Fushi',
+    manifest: fushiManifest,
+    optionsPage: fushiManifest.options_page,
+    background: {
+      type: 'classic',
+      script: fushiManifest.background.service_worker,
+      // background.js line 3 `importScripts(…)`, which only a worker has: loaded before it instead
+      // (frame.js). ext-host.test.mjs checks the list against the release.
+      imports: [
+        'fushi-defaults.js',
+        'auto-config.js',
+        'locales/en.js',
+        'i18n.js',
+        'connection-diagnostics.js',
+        'mine-outcome.js',
+        'self-update.js',
+        'site-cookie-export.js',
+        'dict-media-key.js',
+        'profile-selection.js'
+      ]
+    },
+    // Plays word audio (offscreen.js `playWordAudio`).
+    offscreen: 'offscreen.html',
+    contentScripts: fushiReader.slice(0, fushiReader.indexOf('content.js') + 1),
+    // vendor/content.css styles the pop-up, which fetches it into its shadow root itself; on the
+    // page it would restyle Kimochi's own elements.
+    contentCss: [],
+    // Each of its pop-ups is a fixed element of its own on <body> with this attribute (content.js
+    // `FUSHI_SESSION_HOST_ATTR`): the pop-up, one per level opened inside it, its resize grip and
+    // its audio menu. So the elements found are the parts themselves (`popupHosts`), and the first
+    // level is `popupRoot`.
+    popupSelector: '[data-fushi-session-host]',
+    popupHosts: true,
+    popupRoot: '#fushi-popup-host',
+    // content.js `document.addEventListener('mousemove', …)`.
+    pointerEvents: ['mousemove'],
+    // It outlines the match itself, over the page; the driver works the range out (`matched`).
+    matchHighlights: [],
+    matchSelection: false,
+    storageSeed: {},
+    // The stand-in server address (fushi.js). Its settings page can write these; they stay.
+    storagePinned: GATEWAY,
+    // Its first run opens its settings page, to be connected there. Kimochi does that.
+    quietInstall: true,
+    // Its cards take the picture with the request (`/api/mine` `screenshotBase64`).
+    minePicture: (message) => message?.type === 'mine' && !message.screenshotBase64,
+    deniedHosts: [],
     alarms: true
   }
 }

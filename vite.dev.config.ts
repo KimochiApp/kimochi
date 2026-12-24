@@ -50,7 +50,7 @@ const appConfig = appConfigExport as UserConfig
 const here = (file: string): string => fileURLToPath(new URL(file, import.meta.url))
 const port = Number(process.env.KIMOCHI_DEV_PORT ?? 1430)
 /** Engine id → its dev origin's port. Fixed offsets so a second checkout moves them together. */
-const EXTENSION_PORTS: Record<string, number> = { hachidori: port + 10, tenten: port + 11 }
+const EXTENSION_PORTS: Record<string, number> = { hachidori: port + 10, tenten: port + 11, fushi: port + 12 }
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',

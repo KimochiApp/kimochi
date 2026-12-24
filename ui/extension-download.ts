@@ -12,10 +12,10 @@ import {
   type ModelAction,
   type ModelState
 } from './model-download.js'
-import { isApiEngine, type DictionaryEngine } from './settings.js'
+import type { DictionaryEngine } from './settings.js'
 
-export type ExtensionEngine = 'yomitan' | 'hachidori' | 'tenten' | 'owotan'
-export const EXTENSION_ENGINES: readonly ExtensionEngine[] = ['yomitan', 'hachidori', 'tenten', 'owotan']
+export type ExtensionEngine = 'yomitan' | 'hachidori' | 'tenten' | 'fushi' | 'owotan'
+export const EXTENSION_ENGINES: readonly ExtensionEngine[] = ['yomitan', 'hachidori', 'tenten', 'fushi', 'owotan']
 
 /**
  * An app update moved the engine's pin: the new release downloads in the background while the
@@ -72,11 +72,11 @@ function normalizeUpdate(raw: unknown): ExtensionUpdate | null {
 }
 
 /**
- * The download an engine needs: its own, or none for the Yomitan API and Fushi, which look words up
- * through the browser's Yomitan or a server.
+ * The download an engine needs: its own, or none for the Yomitan API, which looks words up through
+ * the browser's Yomitan.
  */
 export function downloadEngineFor(engine: DictionaryEngine): ExtensionEngine | null {
-  return isApiEngine(engine) ? null : engine
+  return engine === 'custom-api' ? null : engine
 }
 
 /** A native payload as an `ExtensionStatus`, or null when it is not one. */

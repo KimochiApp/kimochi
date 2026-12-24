@@ -10,7 +10,7 @@ import {
 } from '@ui/dictionary-readiness'
 import { percent } from '@ui/model-download'
 import { onEvent } from './tauri'
-import { DICTIONARY_ENGINES, hostEngineOf, isApiEngine, type DictionaryEngine } from './dictionaryEngine'
+import { DICTIONARY_ENGINES, hostEngineOf, type DictionaryEngine } from './dictionaryEngine'
 import { useExtensionStatus } from './extensions'
 
 export interface DictionaryReadiness {
@@ -88,13 +88,14 @@ export function useDictionaryReadiness(engine: DictionaryEngine): DictionaryRead
       stop?.()
     }
   }, [host])
-  const reported: Reported = isApiEngine(engine)
-    ? { engine: host, phase: 'ready', settingsReady: true, message: '' }
-    : status?.engine === host
-      ? status
-      : { engine: host, phase: 'starting', settingsReady: false, message: 'Starting the dictionary…' }
+  const reported: Reported =
+    engine === 'custom-api'
+      ? { engine: host, phase: 'ready', settingsReady: true, message: '' }
+      : status?.engine === host
+        ? status
+        : { engine: host, phase: 'starting', settingsReady: false, message: 'Starting the dictionary…' }
   const download: DownloadState =
-    !isApiEngine(engine) && downloadStatus?.engine === engine ? downloadStatus.state : null
+    engine !== 'custom-api' && downloadStatus?.engine === engine ? downloadStatus.state : null
   const downloading = download === 'downloading' || download === 'verifying'
   if (downloading && !setupBeganWithDownload(engine)) rememberSetup(engine)
   const downloadPercent =

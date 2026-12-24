@@ -108,7 +108,6 @@ import {
   DICTIONARY_ENGINE_KEY,
   NO_ENGINE,
   NO_ENGINE_MESSAGE,
-  dictionaryApiUrl,
   dictionaryEngineOf,
   effectiveDictionaryEngine,
   fullscreenDictionary,
@@ -124,7 +123,6 @@ import {
   radialMenuColorOf,
   resolveHookCardAppearance,
   resolveHostEngine,
-  isApiEngine,
   isYomitanHosted,
   DICTIONARY_ENGINES,
   resolveOverlayCardAppearance,
@@ -749,8 +747,8 @@ const readEngineMirror = () => {
   }
 }
 const hostedEngine = resolveHostEngine(readEngineMirror(), window.__kimochiDictionaryEngine)
-/** Hachidori or 10ten, run by the generic extension host (`window.__kimochiExtensionHost`). */
-const extensionHosted = hostedEngine === 'hachidori' || hostedEngine === 'tenten'
+/** Hachidori, 10ten or Fushi, run by the generic extension host (`window.__kimochiExtensionHost`). */
+const extensionHosted = ['hachidori', 'tenten', 'fushi'].includes(hostedEngine)
 const extensionHost = () => window.__kimochiExtensionHost ?? null
 /** Yomitan's name, or OwOtan's (a Yomitan fork the same host runs), for what the overlay reports. */
 const yomitanHostedName = isYomitanHosted(hostedEngine) ? DICTIONARY_ENGINES[hostedEngine].name : 'Yomitan'
@@ -1003,7 +1001,7 @@ controller = createController({
   popupFocusable: () => {
     if (notebook.active && !notebook.active.nested) return true
     if (extensionHosted) return Boolean(extensionHost()?.popupFocusable?.())
-    return !isApiEngine(setting('yomitanSettings')?.popupType)
+    return (setting('yomitanSettings')?.popupType ?? 'builtin') !== 'custom-api'
   },
   redraw: () => draw(),
   // Wayland: a game can confine the pointer to its surface, and the compositor then stops it at the
@@ -1147,7 +1145,8 @@ controller = createController({
     lookup: (term, { media = false, maxEntries } = {}) =>
       native
         .invoke('yomitan_ankifields', {
-          baseUrl: dictionaryApiUrl(setting('yomitanSettings')),
+          // Empty means the helper's default address, as for the API pop-up (api-lookup.js).
+          baseUrl: setting('yomitanSettings')?.customApiUrl?.trim() || 'http://127.0.0.1:19633',
           text: term,
           includeMedia: media,
           maxEntries: maxEntries ?? null
@@ -1217,11 +1216,12 @@ const notebook = createNotebookTerms({
   // Words inside the card go where the text's do: to the Yomitan API, which the card asks itself,
   // or to the engine here, which answers for it (`notebook:dictionary`).
   lookup: () => {
-    if (!isApiEngine(setting('yomitanSettings')?.popupType)) return state.yomitan.ready ? { engine: 'overlay' } : null
+    if ((setting('yomitanSettings')?.popupType ?? 'builtin') !== 'custom-api')
+      return state.yomitan.ready ? { engine: 'overlay' } : null
     const reader = setting('superTexthooker') ?? {}
     return {
       engine: 'api',
-      baseUrl: dictionaryApiUrl(setting('yomitanSettings')),
+      baseUrl: setting('yomitanSettings')?.customApiUrl?.trim() || 'http://127.0.0.1:19633',
       ...popupAudio(reader),
       ankiConfig: popupAnkiConfig(reader),
       preferredWidth: reader.popoverWidth || 480,
@@ -1239,7 +1239,7 @@ const notebook = createNotebookTerms({
     pauseApiLookup()
     if (popupShown() || remoteReadingPopup) dismissEnginePopup()
   },
-  replaces: () => isApiEngine(setting('yomitanSettings')?.popupType),
+  replaces: () => (setting('yomitanSettings')?.popupType ?? 'builtin') === 'custom-api',
   invoke: (command, args) => window.__TAURI__.core.invoke(command, args),
   emit: (event, payload) => window.__TAURI__.event.emit(event, payload),
   listen: (event, handler) => native.listen(event, handler),
@@ -5656,6 +5656,11 @@ function hoverLeaveRects() {
       const usable = live(range)
       if (usable) ranges.push(usable)
     }
+  // Fushi draws its own mark, over the page: its host knows the text.
+  if (hostedEngine === 'fushi') {
+    const usable = live(extensionHost()?.matchedRange?.() ?? {})
+    if (usable) ranges.push(usable)
+  }
   const word = ranges.flatMap(rangeRects)
   const wordBox = boundingRect(word)
   const remotePopups = remoteReadingPopup && gnomeOverlay?.shared ? remoteReadingRects : []
@@ -5793,7 +5798,7 @@ async function capturePopups() {
  * and 10ten have no buttons it can reach.
  */
 function controlPopup(control) {
-  if (isApiEngine(setting('yomitanSettings')?.popupType)) {
+  if ((setting('yomitanSettings')?.popupType ?? 'builtin') === 'custom-api') {
     void globalThis.__TAURI__?.event?.emit('popover:control', control)
     return false
   }
@@ -7770,8 +7775,8 @@ function apiLookupOrigin() {
 }
 
 /**
- * The Yomitan API or Fushi: no host and nothing downloaded. Words are split and looked up through
- * the browser's Yomitan, or a Fushi server, over its API, so the lookup hook (Shift over the text) is all
+ * The Yomitan API: no host and nothing downloaded. Words are split and looked up through the
+ * browser's Yomitan over its API, so the lookup hook (Shift over the text) is all
  * there is to install; the pointer replay and the controller see it as a ready dictionary.
  */
 async function startApiEngine() {
@@ -7781,8 +7786,9 @@ async function startApiEngine() {
   log({ check: 'dictionary-api-ready' })
 }
 
-/** The Yomitan API or Fushi is the engine: it needs no host, so this document installed none. */
-const apiEngine = hostedEngine === NO_ENGINE && isApiEngine(dictionaryEngineOf(setting('yomitanSettings')?.popupType))
+/** The Yomitan API is the engine: it needs no host, so this document installed none. */
+const apiEngine =
+  hostedEngine === NO_ENGINE && dictionaryEngineOf(setting('yomitanSettings')?.popupType) === 'custom-api'
 
 ;(apiEngine
   ? startApiEngine()

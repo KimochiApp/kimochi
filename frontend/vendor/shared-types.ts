@@ -97,7 +97,7 @@ export type YomitanSettings = {
   customApiUrl: string
   /** The Fushi server's address. */
   fushiUrl?: string
-  /** Yomitan API and Fushi only: fetch the overlay's words while the reader isn't looking anything up
+  /** Yomitan API only: fetch the overlay's words while the reader isn't looking anything up
       (`yomitan_warm`), so their pop-ups open from the cache. Off unless turned on. */
   prefetchScreen?: boolean
 }

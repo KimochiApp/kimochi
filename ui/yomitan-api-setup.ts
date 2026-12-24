@@ -8,7 +8,6 @@
  * open with Yomitan's "Enable Yomitan API" on, so "installed but not answering" is the normal
  * state of a closed browser, not a broken install.
  */
-import { DEFAULT_YOMITAN_API_URL } from './settings.js'
 
 /** Who installed the helper: Kimochi's Go helper, upstream's Python script, or something else. */
 export type HostMethod = 'kimochi' | 'official' | 'unknown'
@@ -53,7 +52,8 @@ export interface ApiStatus {
   error: string | null
 }
 
-export { DEFAULT_YOMITAN_API_URL }
+/** Where the helper serves the API unless the user set another address. */
+export const DEFAULT_YOMITAN_API_URL = 'http://127.0.0.1:19633'
 
 /** The API address to use: the one the user typed, else the helper's default. */
 export function resolveYomitanApiUrl(customApiUrl: unknown): string {

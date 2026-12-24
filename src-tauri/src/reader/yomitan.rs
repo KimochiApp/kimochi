@@ -10,8 +10,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use super::fushi;
-
 const HTTP_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// /ankiFields returns one entry per (match length, reading) — longest match
@@ -138,9 +136,6 @@ async fn tokenize(base_url: &str, text: &str, scan_length: u32) -> Result<Value,
     };
     let result = cell
         .get_or_init(|| async {
-            if let Some(server) = fushi::address(&key.0) {
-                return fushi::tokenize(server, &key.1).await;
-            }
             let url = format!("{}/tokenize", key.0);
             let req = TokenizeRequest { text: &key.1, scan_length: key.2 };
             let res = client().post(&url).json(&req).send().await.map_err(|e| e.to_string())?;
@@ -556,9 +551,6 @@ pub async fn ankifields_first(
     include_media: bool,
     max_entries: u32,
 ) -> Result<Value, String> {
-    if let Some(server) = fushi::address(base_url) {
-        return fushi::ankifields(server, text, include_media, max_entries).await;
-    }
     let url = format!("{}/ankiFields", base_url.trim_end_matches('/'));
     let req = AnkiFieldsRequest { markers: ANKI_MARKERS, max_entries, field_type: "term", include_media, text };
     let res = client().post(&url).json(&req).send().await.map_err(|e| e.to_string())?;
@@ -597,12 +589,8 @@ pub async fn yomitan_ankifields(
 
 #[tauri::command]
 pub async fn yomitan_probe(base_url: String) -> Result<u64, String> {
-    let started = std::time::Instant::now();
-    if let Some(server) = fushi::address(&base_url) {
-        fushi::tokenize(server, "テスト").await?;
-        return Ok(started.elapsed().as_millis() as u64);
-    }
     let url = format!("{}/tokenize", base_url.trim_end_matches('/'));
+    let started = std::time::Instant::now();
     let res = client()
         .post(&url)
         .json(&TokenizeRequest { text: "テスト", scan_length: 10 })
@@ -745,9 +733,6 @@ pub async fn dictionary_media_for_term(base_url: &str, term: &str) -> Result<Vec
     if base.is_empty() || term.is_empty() || is_endpoint_unsupported(base, "dictionaryMedia") {
         return Ok(Vec::new());
     }
-    if let Some(server) = fushi::address(base) {
-        return fushi::images(server, term).await;
-    }
     let term_key = (base.to_string(), term.to_string());
     let per_entry = {
         let cached = {
@@ -868,7 +853,7 @@ fn trim_dictionary_info(value: &mut Value) {
 /// from Yomitan 26.11.25.0+'s `/dictionaryInfo`. Returns `None` on Yomitan < 26.11.25.0 (HTTP 400).
 pub async fn dictionary_info(base_url: &str) -> Result<Option<Value>, String> {
     let base = base_url.trim_end_matches('/');
-    if base.is_empty() || fushi::address(base).is_some() || is_endpoint_unsupported(base, "dictionaryInfo") {
+    if base.is_empty() || is_endpoint_unsupported(base, "dictionaryInfo") {
         return Ok(None);
     }
     {
@@ -913,7 +898,7 @@ fn display_options_cache() -> &'static MetaCache {
 /// layout, compact tags, pitch-accent toggles). Returns `None` on Yomitan < 26.11.25.0 (HTTP 400).
 pub async fn display_options(base_url: &str) -> Result<Option<Value>, String> {
     let base = base_url.trim_end_matches('/');
-    if base.is_empty() || fushi::address(base).is_some() || is_endpoint_unsupported(base, "displayOptions") {
+    if base.is_empty() || is_endpoint_unsupported(base, "displayOptions") {
         return Ok(None);
     }
     {

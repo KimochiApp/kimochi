@@ -20,8 +20,7 @@ export function resolveEngine(win) {
   const engine = stored ?? win.__kimochiDictionaryEngine ?? 'yomitan'
   // 'builtin' is Yomitan's stored name. The Yomitan API pop-up ('custom-api') needs no host: it
   // talks to the browser's Yomitan (the mirror holds 'none' for it; a stored spelling here too).
-  // Nor does Fushi ('fushi'), which is a server.
-  if (engine === 'custom-api' || engine === 'fushi') return 'none'
+  if (engine === 'custom-api') return 'none'
   return engine === 'builtin' ? 'yomitan' : engine
 }
 

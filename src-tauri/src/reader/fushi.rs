@@ -1,11 +1,11 @@
-//! Fushi as a dictionary: words split and looked up by a Fushi server the reader runs (the
-//! headless `fushi-server`, or a Fushi app sharing its library over Interconnect, which speaks the
-//! same protocol), drawn in Kimochi's own pop-up.
+//! The Fushi server the reader runs (the headless `fushi-server`, or a Fushi app sharing its library
+//! over Interconnect, which speaks the same protocol), for Fushi's own extension.
 //!
-//! The pop-up, the scanner and the word cursor already work from the Yomitan API's answers
-//! (`yomitan.rs`), addressed by a base URL. A Fushi server is a base URL of its own kind,
-//! `fushi+https://host:38765` ([`address`]); `yomitan.rs` keeps its caches and turns for it, and
-//! asks here instead of over the Yomitan API. `fushi_render.rs` puts the answers in its shapes.
+//! The extension (`host/ext/`, engine `fushi`) looks words up and draws its own pop-up. It never
+//! learns where the server is or how to sign in to it: the host answers its settings with a
+//! made-up address (`GATEWAY` in `host/ext/fushi.js`) and sends every request to that address
+//! here ([`fushi_fetch`]), which forwards the ones a dictionary needs ([`ROUTES`]) to the paired
+//! server and hands back the reply.
 //!
 //! A server answers only a paired device. Pairing (`fushi_pair_start`, `fushi_pair_confirm`): the
 //! server shows a six-digit PIN, and proving it was read gives this computer a token of its own.
@@ -25,10 +25,6 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 
-use super::fushi_render::{self as render, Styles};
-use super::yomitan::{DictionaryMediaItem, DictionaryMediaTarget};
-
-const SCHEME: &str = "fushi+";
 const FILE: &str = "fushi-server.json";
 const TIMEOUT: Duration = Duration::from_secs(6);
 /// The user name of the token's Basic authorization; Fushi reads only the password.
@@ -38,11 +34,6 @@ const NOT_PAIRED: &str = "Kimochi isn't connected to this Fushi server. Connect 
 const CHANGED: &str =
     "This Fushi server's certificate has changed, so Kimochi didn't use it. Connect it again in Settings → Dictionary.";
 const REFUSED: &str = "Fushi no longer accepts this computer. Connect it again in Settings → Dictionary.";
-
-/// The server's address in a base URL that names one (`fushi+https://…`).
-pub fn address(base_url: &str) -> Option<&str> {
-    base_url.strip_prefix(SCHEME).map(|url| url.trim_end_matches('/'))
-}
 
 /// The server this computer is paired with, as kept in [`FILE`].
 #[derive(Serialize, Deserialize, Clone)]
@@ -55,12 +46,10 @@ struct Server {
     device: String,
 }
 
-/// A paired server and what is kept while Kimochi runs.
+/// A paired server and its HTTP client.
 struct Connection {
     server: Server,
     client: Client,
-    /// The dictionaries' stylesheets and the server's revision of them: sent only when changed.
-    styles: Mutex<(String, Arc<Styles>)>,
 }
 
 /// A pairing between its two steps.
@@ -265,72 +254,12 @@ impl Connection {
     fn new(server: Server) -> Result<Self, String> {
         let trust = server.fingerprint.clone().map_or(Trust::System, Trust::Pinned);
         let client = client(&server.address, trust)?;
-        Ok(Self { server, client, styles: Default::default() })
+        Ok(Self { server, client })
     }
 
     async fn post(&self, path: &str, body: Value) -> Result<Value, String> {
         let url = format!("{}{path}", self.server.address);
         answer(self.client.post(url).basic_auth(USER, Some(&self.server.token)).json(&body)).await
-    }
-
-    /// `popupJson` of a lookup (null when nothing matched), with the styles kept up to date.
-    async fn lookup(&self, text: &str, language: &str, max_entries: u32) -> Result<(Value, Arc<Styles>), String> {
-        let revision = self.styles.lock().unwrap_or_else(|p| p.into_inner()).0.clone();
-        let answer = self
-            .post(
-                "/api/lookup/dictionary",
-                json!({ "term": text, "language": language, "popupOnly": true, "maximumTerms": max_entries,
-                    "stylesRevision": revision }),
-            )
-            .await?;
-        let mut styles = self.styles.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(sent) = answer.get("dictionaryStyles").filter(|v| v.is_object()) {
-            let revision = answer.get("dictionaryStylesRevision").and_then(Value::as_str).unwrap_or("");
-            *styles = (revision.to_string(), Arc::new(serde_json::from_value(sent.clone()).unwrap_or_default()));
-        }
-        let popup = match answer.get("popupJson").and_then(Value::as_str) {
-            Some(text) => serde_json::from_str(text).map_err(|_| "The Fushi server's answer couldn't be read.")?,
-            None => Value::Null,
-        };
-        Ok((popup, styles.1.clone()))
-    }
-
-    async fn image(&self, target: &DictionaryMediaTarget) -> Result<DictionaryMediaItem, String> {
-        let answer = self
-            .post("/api/lookup/dictionary/media", json!({ "dictionary": target.dictionary, "path": target.path }))
-            .await?;
-        let text = |key: &str| answer.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
-        Ok(DictionaryMediaItem {
-            dictionary: target.dictionary.clone(),
-            path: target.path.clone(),
-            media_type: text("contentType").unwrap_or_else(|| "application/octet-stream".into()),
-            content: text("data").ok_or("no image")?,
-        })
-    }
-
-    /// Each target's image, asked for once each and a few at a time; None for one it does not have.
-    async fn images(self: &Arc<Self>, targets: &[DictionaryMediaTarget]) -> Vec<Option<DictionaryMediaItem>> {
-        const AT_ONCE: usize = 6;
-        let mut found = std::collections::HashMap::new();
-        let mut distinct: Vec<&DictionaryMediaTarget> = Vec::new();
-        for target in targets {
-            if !distinct.contains(&target) {
-                distinct.push(target);
-            }
-        }
-        for some in distinct.chunks(AT_ONCE) {
-            let asked: Vec<_> = some
-                .iter()
-                .map(|target| {
-                    let (connection, target) = (self.clone(), (*target).clone());
-                    tokio::spawn(async move { connection.image(&target).await.ok() })
-                })
-                .collect();
-            for (target, answer) in some.iter().zip(asked) {
-                found.insert(*target, answer.await.ok().flatten());
-            }
-        }
-        targets.iter().map(|target| found.get(target).cloned().flatten()).collect()
     }
 }
 
@@ -339,51 +268,265 @@ fn connection(address: &str) -> Result<Arc<Connection>, String> {
     state().connection.clone().filter(|c| c.server.address == address).ok_or_else(|| NOT_PAIRED.into())
 }
 
-// ---------------------------------------------------------------- lookups, for yomitan.rs
+// ---------------------------------------------------------------- the extension's requests
 
-/// `text` split into words, as `/tokenize` answers. A server that cannot split it (no dictionary
-/// yet) has no words in it.
-pub async fn tokenize(address: &str, text: &str) -> Result<Value, String> {
-    let answer = connection(address)?.post("/api/lookup/lemmas", json!({ "texts": [text] })).await?;
-    Ok(render::tokenize(text, &answer).unwrap_or_else(|| json!([])))
+/// The address the extension is given in place of the server's. `.invalid` never resolves, so a
+/// request the host misses fails instead of leaving this computer. `GATEWAY` in host/ext/fushi.js.
+const GATEWAY: &str = "http://fushi.invalid:19633";
+/// Largest reply handed back. A dictionary font is tens of megabytes at most.
+const LIMIT: usize = 48 * 1024 * 1024;
+/// The `invalid:`-style prefix the host reads to tell why the server can't be used
+/// (`fushiReadiness` in host/ext/readiness.js).
+const SERVER: &str = "fushi: ";
+
+/// What the extension may ask the server: looking words up, their pictures, sounds and fonts, and
+/// making cards. Nothing that lists, changes or downloads the library, and nothing about pairing.
+/// Each with its longest wait: a card may fetch its media first.
+const ROUTES: &[(&str, &str, u64)] = &[
+    ("POST", "/api/extension/status", 6),
+    ("POST", "/api/lookup/dictionary", 15),
+    ("POST", "/api/lookup/lemmas", 10),
+    ("POST", "/api/lookup/audio", 20),
+    ("POST", "/api/lookup/audio/list", 20),
+    ("GET", "/api/lookup/audio/file", 30),
+    ("GET", "/api/media/dictionary", 20),
+    ("GET", "/api/extension/fonts/dictionary", 60),
+    ("POST", "/api/extension/popup-size", 6),
+    ("POST", "/api/extension/profiles", 8),
+    ("POST", "/api/extension/favorite", 8),
+    ("POST", "/api/mine", 90),
+    ("POST", "/api/duplicate", 15),
+    ("POST", "/api/anki/open", 10),
+    ("POST", "/api/srs/term-status", 8),
+    ("POST", "/api/srs/term-status-batch", 8),
+    ("POST", "/api/srs/open", 8),
+];
+/// Reply headers worth handing back; the rest (cookies among them) stay here.
+const REPLY_HEADERS: &[&str] = &[
+    "content-type",
+    "content-length",
+    "server-timing",
+    "x-fushi-lookup-cache",
+    "x-fushi-lookup-id",
+    "x-fushi-profile-active",
+    "x-fushi-profile-missing",
+];
+/// The one request header of the extension's own that is passed on: its chosen Fushi profile.
+const PROFILE: &str = "x-fushi-profile-id";
+
+/// A request of the extension's, checked: the path and query to ask for, and how long to wait.
+/// The query's `token` is the extension's stand-in, dropped here; the real one goes in a header.
+fn route(method: &str, path: &str) -> Result<(String, Duration), String> {
+    // Resolved as a URL first, so an encoded or dotted path is judged as the server would see it.
+    let base = Url::parse(GATEWAY).map_err(|e| format!("native: {e}"))?;
+    let mut url = base.join(path).map_err(|_| "invalid: not a path")?;
+    if !path.starts_with('/') || url.origin() != base.origin() {
+        return Err("invalid: not a path on the Fushi server".into());
+    }
+    let (_, _, seconds) = ROUTES
+        .iter()
+        .find(|(m, p, _)| *m == method && *p == url.path())
+        .ok_or_else(|| format!("invalid: {method} {} is not part of looking words up", url.path()))?;
+    let kept: Vec<(String, String)> = url.query_pairs().into_owned().filter(|(key, _)| key != "token").collect();
+    url.set_query(None);
+    if !kept.is_empty() {
+        url.query_pairs_mut().extend_pairs(kept);
+    }
+    let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
+    Ok((format!("{}{query}", url.path()), Duration::from_secs(*seconds)))
 }
 
-/// A lookup's first `max_entries` entries, as `/ankiFields` answers. Fushi's servers have no word
-/// audio to send.
-pub async fn ankifields(address: &str, text: &str, media: bool, max_entries: u32) -> Result<Value, String> {
-    let connection = connection(address)?;
-    let language = language();
-    let (popup, styles) = connection.lookup(text, &language, max_entries).await?;
-    let rendered = render::entries(&popup, &styles, &language, media);
-    let mut files = Vec::new();
-    if media {
-        let targets: Vec<_> = rendered.images.into_iter().flatten().collect();
-        let mut named = std::collections::HashSet::new();
-        for image in connection.images(&targets).await.into_iter().flatten() {
-            let name = render::media_filename(&DictionaryMediaTarget {
-                dictionary: image.dictionary.clone(),
-                path: image.path.clone(),
-            });
-            if named.insert(name.clone()) {
-                files.push(json!({ "dictionary": image.dictionary, "path": image.path,
-                    "mediaType": image.media_type, "content": image.content, "ankiFilename": name }));
+/// A lookup's body, naming the language being read, which Fushi picks its deinflection by: the
+/// extension itself names none.
+fn with_language(body: &str, language: &str) -> String {
+    match serde_json::from_str::<Value>(body) {
+        Ok(Value::Object(mut fields)) => {
+            fields.entry("language").or_insert_with(|| json!(language));
+            Value::Object(fields).to_string()
+        }
+        _ => body.to_string(),
+    }
+}
+
+/// An audio reply with its files' addresses at the [`GATEWAY`]: the server writes its own there,
+/// which the extension could neither reach (the certificate is self-signed) nor should know.
+fn at_gateway(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(at_gateway),
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                let Some(url) = value.as_str().filter(|_| key == "url").and_then(|text| Url::parse(text).ok()) else {
+                    at_gateway(value);
+                    continue;
+                };
+                if url.path() == "/api/lookup/audio/file" {
+                    let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
+                    *value = json!(format!("{GATEWAY}{}{query}", url.path()));
+                }
             }
         }
+        _ => {}
     }
-    Ok(json!({ "fields": rendered.fields, "audioMedia": [], "dictionaryMedia": files }))
 }
 
-/// Each entry's images in document order, as `yomitan_dictionary_media` answers.
-pub async fn images(address: &str, text: &str) -> Result<Vec<Vec<DictionaryMediaItem>>, String> {
-    let connection = connection(address)?;
-    let language = language();
-    let (popup, styles) = connection.lookup(text, &language, super::yomitan::MAX_ENTRIES).await?;
-    let targets = render::entries(&popup, &styles, &language, false).images;
-    if targets.iter().all(Vec::is_empty) {
-        return Ok(Vec::new());
+struct Reply {
+    status: StatusCode,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Connection {
+    /// Forward one request of the extension's to the server.
+    async fn forward(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<String>,
+        profile: Option<String>,
+        language: &str,
+    ) -> Result<Reply, String> {
+        let (path, timeout) = route(method, path)?;
+        let url = format!("{}{path}", self.server.address);
+        let mut request = if method == "GET" { self.client.get(url) } else { self.client.post(url) };
+        request = request.timeout(timeout).basic_auth(USER, Some(&self.server.token));
+        if let Some(profile) = profile.filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())) {
+            request = request.header(PROFILE, profile);
+        }
+        if method != "GET" {
+            let body = body.unwrap_or_else(|| "{}".into());
+            let body = if path == "/api/lookup/dictionary" { with_language(&body, language) } else { body };
+            request = request.header("content-type", "application/json").body(body);
+        }
+        let mut response = request.send().await.map_err(|e| format!("{SERVER}{}", unreachable(e)))?;
+        let status = response.status();
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(format!("{SERVER}{REFUSED}"));
+        }
+        let mut headers: Vec<(String, String)> = REPLY_HEADERS
+            .iter()
+            .filter_map(|name| Some((name.to_string(), response.headers().get(*name)?.to_str().ok()?.to_string())))
+            .collect();
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| format!("{SERVER}{}", unreachable(e)))? {
+            if body.len() + chunk.len() > LIMIT {
+                return Err("native: the Fushi server's answer is too large".into());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        if path.starts_with("/api/lookup/audio") && !path.starts_with("/api/lookup/audio/file") {
+            if let Ok(mut value) = serde_json::from_slice::<Value>(&body) {
+                at_gateway(&mut value);
+                body = value.to_string().into_bytes();
+                headers.retain(|(name, _)| name != "content-length");
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if path.starts_with("/api/media/dictionary") {
+            drawable(&mut headers, &mut body).await;
+        }
+        Ok(Reply { status, headers, body })
     }
-    let mut found = connection.images(&targets.concat()).await.into_iter();
-    Ok(targets.iter().map(|entry| found.by_ref().take(entry.len()).flatten().collect()).collect())
+}
+
+/// A dictionary picture this computer's WebKitGTK can draw: AVIF, which many of its builds cannot,
+/// as PNG. One that will not convert is left as it is.
+#[cfg(target_os = "linux")]
+async fn drawable(headers: &mut Vec<(String, String)>, body: &mut Vec<u8>) {
+    if body.get(4..12) != Some(b"ftypavif") {
+        return;
+    }
+    let avif = body.clone();
+    let converted =
+        tauri::async_runtime::spawn_blocking(move || crate::platform::dictionary_images::convert_cached(&avif)).await;
+    if let Ok(Ok(png)) = converted {
+        *body = png;
+        headers.retain(|(name, _)| name != "content-length" && name != "content-type");
+        headers.push(("content-type".into(), "image/png".into()));
+    }
+}
+
+/// The server the extension's requests go to: the paired one, while Fushi is the dictionary and it
+/// is the server Settings names.
+fn active() -> Result<Arc<Connection>, String> {
+    let app = state().app.clone();
+    let chosen = app.and_then(|app| {
+        let shared = app.try_state::<crate::Shared>()?;
+        if crate::extensions::chosen_engine(&shared.settings) != "fushi" {
+            return None;
+        }
+        let value = shared.settings.get_path(&["yomitanSettings", "fushiUrl"]).ok().flatten()?;
+        value.as_str().map(|url| url.trim_end_matches('/').to_string())
+    });
+    connection(chosen.as_deref().unwrap_or("")).map_err(|e| format!("{SERVER}{e}"))
+}
+
+/// The paths of the extension's own origin that are the server's: what a dictionary's `<img>` and
+/// `url()` load (`mediaReplies` in host/ext/fushi.js).
+const MEDIA: &[&str] = &["/api/media/dictionary", "/api/extension/fonts/dictionary"];
+
+pub fn is_media(path: &str) -> bool {
+    MEDIA.contains(&path)
+}
+
+/// Whether a server's file may be served from the extension's origin: nothing that could run there.
+fn inert(content_type: &str) -> bool {
+    let kind = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    ["image/", "font/", "audio/"].iter().any(|prefix| kind.starts_with(prefix))
+        || ["text/css", "application/octet-stream", "application/font-woff", "application/vnd.ms-fontobject"]
+            .contains(&kind.as_str())
+}
+
+/// A dictionary's picture, font or stylesheet for `fushi://localhost` (`extensions::respond`):
+/// `(status, content type, body)`. Blocks, so never call it on the main thread.
+pub fn media(uri: &tauri::http::Uri) -> (u16, String, Vec<u8>) {
+    let path = uri.path_and_query().map(|path| path.as_str()).unwrap_or("");
+    let reply = tauri::async_runtime::block_on(async { active()?.forward("GET", path, None, None, "").await });
+    let Ok(reply) = reply else { return (502, "text/plain".into(), Vec::new()) };
+    let kind = reply.headers.iter().find(|(name, _)| name == "content-type").map(|(_, value)| value.as_str());
+    let kind = kind.unwrap_or("application/octet-stream").to_string();
+    match reply.status.as_u16() {
+        200 if inert(&kind) => (200, kind, reply.body),
+        200 => (415, "text/plain".into(), Vec::new()),
+        status => (status, "text/plain".into(), Vec::new()),
+    }
+}
+
+/// A request of the Fushi extension's (`host/ext/fushi.js`), answered by the paired server: one
+/// binary frame, JSON `{status, statusText, headers}` ended by LF and then the body, as
+/// `extension_fetch` answers. Rejects with `fushi: …` when the server itself can't be used.
+#[tauri::command]
+pub async fn fushi_fetch(
+    method: String,
+    path: String,
+    body: Option<String>,
+    profile: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
+    let reply = active()?.forward(&method, &path, body, profile, &language()).await?;
+    let mut frame = serde_json::to_vec(&json!({
+        "status": reply.status.as_u16(),
+        "statusText": reply.status.canonical_reason().unwrap_or(""),
+        "headers": reply.headers,
+    }))
+    .map_err(|e| format!("native: {e}"))?;
+    frame.push(b'\n');
+    frame.extend_from_slice(&reply.body);
+    Ok(tauri::ipc::Response::new(frame))
+}
+
+/// Whether look-ups can work, for the engine's readiness: how many dictionaries the paired server
+/// has, or null for a server that does not say. Rejects as [`fushi_fetch`] does.
+#[tauri::command]
+pub async fn fushi_dictionaries() -> Result<Option<usize>, String> {
+    let connection = active()?;
+    let url = format!("{}/api/library/dictionaries", connection.server.address);
+    let request = connection.client.get(url).basic_auth(USER, Some(&connection.server.token));
+    let response = request.send().await.map_err(|e| format!("{SERVER}{}", unreachable(e)))?;
+    if response.status() == StatusCode::UNAUTHORIZED {
+        return Err(format!("{SERVER}{REFUSED}"));
+    }
+    let answer = response.json::<Value>().await.unwrap_or_default();
+    let list = answer.as_array().or_else(|| answer.get("dictionaries").and_then(Value::as_array));
+    Ok(list.map(Vec::len))
 }
 
 // ---------------------------------------------------------------- connecting
@@ -671,12 +814,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_marked_base_url_is_a_fushi_server() {
-        assert_eq!(address("fushi+https://h:38765/"), Some("https://h:38765"));
-        assert_eq!(address("http://127.0.0.1:19633"), None);
-    }
-
-    #[test]
     fn plain_http_is_for_this_computer_only() {
         assert_eq!(validate(" https://nas.local:38765/ ").unwrap(), "https://nas.local:38765");
         assert!(validate("http://127.0.0.1:38765").is_ok() && validate("http://[::1]:38765").is_ok());
@@ -694,7 +831,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_unpaired_address_is_never_sent_the_token() {
-        assert_eq!(tokenize("https://elsewhere:38765", "猫").await.unwrap_err(), NOT_PAIRED);
+        assert_eq!(connection("https://elsewhere:38765").err().unwrap(), NOT_PAIRED);
+        assert_eq!(connection("").err().unwrap(), NOT_PAIRED);
     }
 
     #[tokio::test]
@@ -724,49 +862,82 @@ mod tests {
         assert!(!status.reachable && status.error.unwrap().contains("isn't a Fushi server"));
     }
 
+    #[test]
+    fn only_what_a_dictionary_needs_reaches_the_server() {
+        let (path, _) = route("GET", "/api/media/dictionary?dictionary=%E8%BE%9E&path=a%2Fb.png&token=fmk1.x").unwrap();
+        assert_eq!(path, "/api/media/dictionary?dictionary=%E8%BE%9E&path=a%2Fb.png");
+        assert_eq!(route("POST", "/api/mine").unwrap().0, "/api/mine");
+        for (method, path) in [
+            ("GET", "/api/library/dictionaries"),
+            ("DELETE", "/api/mine"),
+            ("GET", "/api/mine"),
+            ("POST", "/api/pair/v2"),
+            ("POST", "/api/extension/site-cookies"),
+            ("POST", "/api/lookup/dictionary/../../library/dictionaries"),
+            ("POST", "/api/lookup/dictionary/%2e%2e/%2e%2e/pair/v2"),
+            ("POST", "//elsewhere/api/mine"),
+            ("POST", "https://elsewhere/api/mine"),
+            ("POST", "@elsewhere/api/mine"),
+        ] {
+            assert!(route(method, path).is_err(), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn a_lookup_names_the_language_unless_it_already_does() {
+        let language =
+            |body: &str| serde_json::from_str::<Value>(&with_language(body, "ko")).unwrap()["language"].clone();
+        assert_eq!(language(r#"{"term":"먹다"}"#), "ko");
+        assert_eq!(language(r#"{"term":"猫","language":"ja"}"#), "ja");
+        assert_eq!(with_language("not json", "ko"), "not json");
+    }
+
+    #[test]
+    fn audio_addresses_point_back_at_the_gateway() {
+        let mut one = json!({ "url": "https://nas:38765/api/lookup/audio/file?id=a1", "contentType": "audio/mpeg" });
+        at_gateway(&mut one);
+        assert_eq!(one["url"], "http://fushi.invalid:19633/api/lookup/audio/file?id=a1");
+        let mut list = json!({ "audioSources": [{ "name": "n", "url": "https://nas/api/lookup/audio/file?id=b" }] });
+        at_gateway(&mut list);
+        assert_eq!(list["audioSources"][0]["url"], "http://fushi.invalid:19633/api/lookup/audio/file?id=b");
+        let mut other = json!({ "url": "https://example.com/word.mp3" });
+        at_gateway(&mut other);
+        assert_eq!(other["url"], "https://example.com/word.mp3");
+    }
+
     #[tokio::test]
-    async fn styles_are_kept_until_the_server_sends_new_ones() {
+    async fn a_forwarded_request_carries_the_real_token_and_no_other() {
         let address = serve(|request| {
-            assert!(request.to_ascii_lowercase().contains("authorization: basic a2ltb2noatpzzwnyzxq="));
-            let mut answer = json!({ "popupJson": "[]", "dictionaryStylesRevision": "r1" });
-            if request.contains("\"stylesRevision\":\"\"") {
-                answer["dictionaryStyles"] = json!({ "D": "li{}" });
-            }
-            (200, answer)
+            let head = request.to_ascii_lowercase();
+            assert!(head.contains("authorization: basic a2ltb2noatpzzwnyzxq="));
+            assert!(!head.contains("stand-in"));
+            assert!(request.contains(r#""language":"ja""#) && head.contains("x-fushi-profile-id: 7"));
+            (200, json!({ "popupJson": null }))
         })
         .await;
-        let connection = paired(&address);
-        for _ in 0..2 {
-            let (_, styles) = connection.lookup("猫", "ja", 2).await.unwrap();
-            assert_eq!(styles.get("D").map(String::as_str), Some("li{}"));
-        }
-        assert_eq!(connection.styles.lock().unwrap().0, "r1");
+        let body = Some(r#"{"term":"猫"}"#.into());
+        let reply = paired(&address)
+            .forward("POST", "/api/lookup/dictionary?token=stand-in", body, Some("7".into()), "ja")
+            .await
+            .unwrap();
+        assert_eq!((reply.status, reply.body.as_slice()), (StatusCode::OK, br#"{"popupJson":null}"#.as_slice()));
+    }
+
+    #[tokio::test]
+    async fn a_missing_picture_is_an_answer_and_a_refused_token_is_not() {
+        let missing = serve(|_| (404, Value::Null)).await;
+        let path = "/api/media/dictionary?dictionary=D&path=gone.png";
+        let reply = paired(&missing).forward("GET", path, None, None, "ja").await.unwrap();
+        assert_eq!(reply.status, StatusCode::NOT_FOUND);
+        let revoked = serve(|_| (401, Value::Null)).await;
+        let error = paired(&revoked).forward("GET", path, None, None, "ja").await.err().unwrap();
+        assert_eq!(error, format!("fushi: {REFUSED}"));
     }
 
     #[tokio::test]
     async fn a_revoked_token_says_to_connect_again() {
         let address = serve(|_| (401, Value::Null)).await;
         assert_eq!(paired(&address).post("/api/lookup/lemmas", json!({})).await.unwrap_err(), REFUSED);
-    }
-
-    #[tokio::test]
-    async fn images_keep_their_order_and_are_asked_for_once() {
-        let asked = Arc::new(Mutex::new(0));
-        let count = asked.clone();
-        let address = serve(move |request| {
-            *count.lock().unwrap() += 1;
-            if request.contains("gone.png") {
-                return (404, Value::Null);
-            }
-            let data = if request.contains("a.png") { "QQ==" } else { "Qg==" };
-            (200, json!({ "contentType": "image/png", "data": data }))
-        })
-        .await;
-        let target = |path: &str| DictionaryMediaTarget { dictionary: "D".into(), path: path.into() };
-        let targets = [target("b.png"), target("gone.png"), target("a.png"), target("b.png")];
-        let found: Vec<_> = paired(&address).images(&targets).await.into_iter().map(|i| i.map(|i| i.content)).collect();
-        assert_eq!(found, [Some("Qg==".into()), None, Some("QQ==".into()), Some("Qg==".into())]);
-        assert_eq!(*asked.lock().unwrap(), 3);
     }
 
     /// Against a real server, whose certificate is self-signed:
@@ -786,13 +957,34 @@ mod tests {
         };
         let other = Connection::new(server(Some("00".repeat(32)))).unwrap();
         assert_eq!(other.post("/api/lookup/lemmas", json!({ "texts": ["猫"] })).await.unwrap_err(), CHANGED);
-        state().connection = Some(Arc::new(Connection::new(server(fingerprint)).unwrap()));
-        let words = tokenize(&address, "あの日は怖くて、何も食べられなかったんだ。").await.unwrap();
-        println!("{words:#}");
-        let entries = ankifields(&address, "食べられなかったんだ。", true, 2).await.unwrap();
-        println!("{entries:#}");
-        assert_eq!(entries["fields"].as_array().unwrap().len(), 2);
-        assert_eq!(ankifields(&address, "zzzqqq", false, 2).await.unwrap()["fields"], json!([]));
+        let connection = Connection::new(server(fingerprint)).unwrap();
+        let ask = |term: &str| Some(json!({ "term": term, "maximumTerms": 2, "stylesRevision": "" }).to_string());
+        let found = connection
+            .forward("POST", "/api/lookup/dictionary", ask("食べられなかったんだ。"), None, "ja")
+            .await
+            .unwrap();
+        let found: Value = serde_json::from_slice(&found.body).unwrap();
+        assert!(found["popupJson"].as_str().is_some_and(|json| json.contains("食べる")));
+        assert_eq!(found["result"]["bestLength"], 9);
+        let missed = connection.forward("POST", "/api/lookup/dictionary", ask("zzzqqq"), None, "ja").await.unwrap();
+        assert!(serde_json::from_slice::<Value>(&missed.body).unwrap()["popupJson"].is_null());
+        state().connection = Some(Arc::new(connection));
         println!("{:?}", check(address).await);
+    }
+
+    #[test]
+    fn only_inert_media_is_served_from_the_extensions_origin() {
+        assert!(is_media("/api/media/dictionary"));
+        for path in ["/api/lookup/dictionary", "/api/media/dictionary/x", "/background.js"] {
+            assert!(!is_media(path), "{path}");
+        }
+        for kind in ["image/png", "Image/SVG+xml; charset=utf-8", "font/woff2", "text/css", "application/octet-stream"]
+        {
+            assert!(inert(kind), "{kind}");
+        }
+        for kind in ["text/html", "application/javascript", "text/javascript", "application/xhtml+xml", "text/xml", ""]
+        {
+            assert!(!inert(kind), "{kind}");
+        }
     }
 }

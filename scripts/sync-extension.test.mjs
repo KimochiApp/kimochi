@@ -532,16 +532,17 @@ test('the relay bus stamps {from, to, seq} per sender, survives a reload, and re
 
 test('every pin names its size, and its committed record copies are the release bytes', async () => {
   const ids = await extensionIds()
-  assert.deepEqual(ids, ['hachidori', 'owotan', 'tenten', 'yomitan'])
+  assert.deepEqual(ids, ['fushi', 'hachidori', 'owotan', 'tenten', 'yomitan'])
   for (const id of ids) {
     const source = await loadSource(id)
     assert.ok(source.asset.size > 1_000_000, `${id} asset.size`)
     // OwOtan publishes no Chrome package Kimochi can run: Kimochi builds one from its tag
     // (scripts/build-owotan.mjs) and hosts it, with the source, on downloads.kimochiapp.com.
+    // Fushi's extension ships inside its app, so it is the same (scripts/build-fushi.mjs).
     assert.match(
       source.asset.url,
-      id === 'owotan'
-        ? /^https:\/\/downloads\.kimochiapp\.com\/extensions\/owotan\/[^/]+\/owotan-[^/]+-chrome\.zip$/
+      id === 'owotan' || id === 'fushi'
+        ? new RegExp(`^https://downloads\\.kimochiapp\\.com/extensions/${id}/[^/]+/${id}-[^/]+-chrome\\.zip$`)
         : /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//,
       `${id} is pinned to its release`
     )

@@ -155,7 +155,7 @@ import { ANKI_CARDS_HANDLERS, addDemoCard } from './preview-anki-cards'
 import { DEMO_CONTENT } from './demo-content'
 import { HOOK_DEFAULTS, customProcessRecord, gameKey, hookSettings, type HookGames } from '../../ui/hook-games'
 import { studioJson } from './studio/bridge'
-import type { ExtensionHost } from '../bridge/dictionaryEngine'
+import { isExtensionEngine, type ExtensionHost } from '../bridge/dictionaryEngine'
 
 export type PreviewPage = 'panel' | 'reader-popup' | 'welcome'
 
@@ -2186,7 +2186,7 @@ function syncDictionaryEngine(): void {
     // Storage blocked: nothing is mirrored, so windows host Yomitan.
     return
   }
-  if (engine !== 'hachidori' && engine !== 'tenten') return
+  if (engine === 'none' || !isExtensionEngine(engine)) return
   const target = window as unknown as {
     __kimochiExtensionHost?: ExtensionHost
     __kimochiExtensionOrigins?: Record<string, string>

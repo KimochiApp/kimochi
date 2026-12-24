@@ -1022,7 +1022,7 @@ export class GameDictionary {
       return
     }
     if (state.kind === 'error') {
-      article.innerHTML = `<p class="gd-status gd-status-error"><b>The dictionary did not answer.</b> ${escapeHtml(state.message ?? '')}</p>`
+      article.innerHTML = `<p class="gd-status gd-status-error"><b>The Yomitan API did not answer.</b> ${escapeHtml(state.message ?? '')}</p>`
       return
     }
     if (state.kind === 'empty') {

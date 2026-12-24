@@ -224,7 +224,13 @@ export default function MainPanel(): JSX.Element {
     let alive = true
     listen<{ engine?: unknown }>(SWITCH_EVENT, ({ payload }) => {
       const engine = payload?.engine
-      if (engine === 'yomitan' || engine === 'hachidori' || engine === 'tenten' || engine === 'owotan')
+      if (
+        engine === 'yomitan' ||
+        engine === 'hachidori' ||
+        engine === 'tenten' ||
+        engine === 'fushi' ||
+        engine === 'owotan'
+      )
         rememberEngineSwitch(engine, 'here')
     })
       .then((stop) => (alive ? (unlisten = stop) : stop()))

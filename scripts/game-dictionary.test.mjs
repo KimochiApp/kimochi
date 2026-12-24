@@ -216,7 +216,6 @@ test('Read along opens the full-screen dictionary whenever it is chosen, with ev
   assert.equal(fullscreenDictionary(null), false)
   // The Yomitan API's entries are drawn by Kimochi; every other engine fills the space with its pop-up.
   assert.equal(fullscreenDictionarySource('custom-api'), 'entries')
-  assert.equal(fullscreenDictionarySource('fushi'), 'entries')
   assert.equal(fullscreenDictionarySource('builtin'), 'popup')
   assert.equal(fullscreenDictionarySource('hachidori'), 'popup')
   assert.equal(fullscreenDictionarySource('tenten'), 'popup')

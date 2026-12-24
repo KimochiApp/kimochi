@@ -34,7 +34,7 @@ const extensionPageStub = (engine: string): string => `<!doctype html>
   body { margin: 0; padding: 24px; color: CanvasText; background: Canvas; }
   p { max-width: 46ch; margin: 0; opacity: .7; }
 </style>
-<p>${engine === 'tenten' ? '10ten' : 'Hachidori'}'s own settings page shows here in the app. The browser preview does
+<p>${{ tenten: '10ten', fushi: 'Fushi' }[engine] ?? 'Hachidori'}'s own settings page shows here in the app. The browser preview does
 not have the engine, so this stands in for it.</p>
 `
 

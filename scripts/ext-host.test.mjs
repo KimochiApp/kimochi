@@ -669,7 +669,7 @@ const keepAlive = setInterval(() => {}, 1000)
 after(() => clearInterval(keepAlive))
 
 test('the host stands down for Yomitan, builtin and custom-api, and installs for the two extensions', () => {
-  for (const mirror of ['yomitan', 'builtin', 'custom-api', 'fushi']) {
+  for (const mirror of ['yomitan', 'builtin', 'custom-api']) {
     const world = new World()
     const win = world.load(world.window({ href: `${APP}/app/panel.html`, label: 'log', mirror }))
     assert.equal(result(win, 'typeof __kimochiExtensionHost'), 'undefined', mirror)

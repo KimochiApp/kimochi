@@ -226,7 +226,8 @@ mod tests {
         }
     }
 
-    const FILES: [&str; 3] = ["chrome-local.json", "chrome-local-hachidori.json", "chrome-local-tenten.json"];
+    const FILES: [&str; 4] =
+        ["chrome-local.json", "chrome-local-hachidori.json", "chrome-local-tenten.json", "chrome-local-fushi.json"];
 
     fn dictionaries() -> Value {
         json!({"local": {"dictionaryState": {"dictionaries": ["Jitendex"]}}, "sync": {}, "host": {"store": "S1"}})

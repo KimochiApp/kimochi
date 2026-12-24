@@ -141,7 +141,7 @@ function YomitanApiSetup(): JSX.Element {
   )
 }
 
-/** Fushi: its server's address and pairing. Skippable, like the rest. */
+/** Fushi, once downloaded: its server's address and pairing, then whether it has dictionaries. Skippable. */
 function FushiSetup(): JSX.Element {
   const navigate = useNavigate()
   const [settings, setSettings] = useSetting<YomitanSettings>('yomitanSettings', {
@@ -149,6 +149,7 @@ function FushiSetup(): JSX.Element {
     customApiUrl: ''
   })
   const [state, setState] = useState<FushiState>('unset')
+  const ready = useDictionaryReadiness('fushi').phase === 'ready' && state === 'connected'
   return (
     <Step title="Connect to Fushi" lede="Look words up with the dictionaries on your Fushi server.">
       <SettingsSection title="Fushi server" grouped>
@@ -158,13 +159,14 @@ function FushiSetup(): JSX.Element {
           onState={setState}
         />
       </SettingsSection>
+      {state === 'connected' && <DictionaryReadiness engine="fushi" />}
       <StepActions>
-        {state !== 'connected' && (
+        {!ready && (
           <Button asChild>
             <Link to={NEXT}>Set up later</Link>
           </Button>
         )}
-        <Button variant="primary" disabled={state !== 'connected'} onClick={() => void navigate(NEXT)}>
+        <Button variant="primary" disabled={!ready} onClick={() => void navigate(NEXT)}>
           Continue
         </Button>
       </StepActions>

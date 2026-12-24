@@ -27,8 +27,7 @@ import {
 import type { PanelStateEvent } from '../bridge/types'
 import { useCapabilities } from '../bridge/capabilities'
 import { useExtensionStatus } from '../bridge/extensions'
-import { isApiEngine, useDictionaryEngine } from '../bridge/dictionaryEngine'
-import { downloadEngineFor } from '@ui/extension-download'
+import { useDictionaryEngine } from '../bridge/dictionaryEngine'
 import { offersSteamStep, useSteamLibrary } from '../bridge/steamLibrary'
 import DictionarySettingsPanel from '../panels/DictionarySettingsPanel'
 import { EngineChooser } from '../panels/settings/EngineChooser'
@@ -85,12 +84,12 @@ const STEP_OF: Record<string, StepId> = {
 
 /**
  * Whether the dictionary the setting names can be used: its download is ready (the Yomitan API
- * and Fushi have none). Null until native answers (and on a backend without engine downloads).
+ * has none). Null until native answers (and on a backend without engine downloads).
  */
 function useDictionaryReady(): boolean | null {
   const [engine] = useDictionaryEngine()
-  const status = useExtensionStatus(downloadEngineFor(engine))
-  if (isApiEngine(engine)) return true
+  const status = useExtensionStatus(engine === 'custom-api' ? null : engine)
+  if (engine === 'custom-api') return true
   return status ? status.state === 'ready' : null
 }
 
