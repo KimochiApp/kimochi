@@ -182,6 +182,7 @@ fn send<T: Serialize + Clone>(app: &AppHandle, level: usize, event: &'static str
 }
 
 /// The page of `window` draws the pop-ups from here on; one still open in another page closes.
+#[cfg(target_os = "linux")]
 fn host_frames(window: &tauri::WebviewWindow, zoom: f64) {
     let host = FrameHost { label: window.label().into(), zoom };
     let previous = FRAME_HOST.lock().unwrap_or_else(|p| p.into_inner()).replace(host);
