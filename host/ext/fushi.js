@@ -256,7 +256,8 @@ export function installFushiPage(win, { report }) {
 /**
  * What it draws on the page outside its pop-ups' shadow roots; the rest of its page stylesheet is
  * for video sites. Its toast, its pop-up's scrollbar, and its mark over the matched word, not drawn
- * where Kimochi outlines the word. Its pop-up opens without its zoom: Fushi measures it part way
+ * where Kimochi outlines the word; nor its resize grip in the full-screen dictionary, which sizes it.
+ * Its pop-up opens without its zoom: Fushi measures it part way
  * through, and so placed it past the window's right edge.
  */
 export const PAGE_CSS = `#fushi-toast {
@@ -278,7 +279,8 @@ export const PAGE_CSS = `#fushi-toast {
   background: rgba(128, 128, 128, 0.5) content-box;
 }
 #fushi-toast[data-visible="0"] { opacity: 0; }
-:root:has([data-ocr-theme="transparent"], .gd-sentence) #fushi-highlight-overlay { display: none; }`
+:root:has([data-ocr-theme="transparent"], .gd-sentence) #fushi-highlight-overlay { display: none; }
+:root:has(.gd-sentence) #fushi-popup-resize-grip { display: none !important; }`
 
 /**
  * Where the reader's Fushi server stands, from native's answer (`fushi_dictionaries`): how many

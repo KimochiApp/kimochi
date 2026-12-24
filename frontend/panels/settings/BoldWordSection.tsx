@@ -16,7 +16,7 @@ export function BoldWordSection(): ReactNode {
   const [stored, save] = useSetting<boolean>('cardBoldWord', SETTINGS_DEFAULTS.cardBoldWord)
   const enabled = stored !== false
   const [engine] = useDictionaryEngine()
-  const ownNotes = ANKI_ROUTE[engine] === 'engine'
+  const ownNotes = ANKI_ROUTE[engine] === 'engine' || ANKI_ROUTE[engine] === 'server'
   // Yomitan's field markers, which OwOtan keeps.
   const yomitanTemplates = engine === 'yomitan' || engine === 'owotan'
 
@@ -36,7 +36,7 @@ export function BoldWordSection(): ReactNode {
                   <code>{'{cloze-prefix}<b>{cloze-body}</b>{cloze-suffix}'}</code> in its Anki settings.
                 </>
               ) : (
-                <>For {DICTIONARY_ENGINES[engine].name}, use its own Anki settings.</>
+                <>{DICTIONARY_ENGINES[engine].name} fills in its cards itself.</>
               )}
             </span>
           </Callout>

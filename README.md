@@ -171,7 +171,7 @@ npm run bundle   # a debug bundle for this OS, under src-tauri/target/debug/bund
 ```
 
 No dictionary engine or OCR model is in the repository. The app downloads the engine you choose
-(Yomitan, Hachidori or 10ten) from its pinned upstream release (`extensions/<id>.source.json`),
+(Yomitan, Hachidori, 10ten or Fushi) from its pinned upstream release (`extensions/<id>.source.json`),
 checks every file against `extensions/<id>.sha256.json` and runs it unmodified; OCR models are
 downloaded the same way (`src-tauri/ocr-models.json`). For development,
 `node scripts/sync-extension.mjs --all --if-missing` fills a gitignored copy of the engines in

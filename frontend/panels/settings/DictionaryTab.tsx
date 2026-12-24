@@ -382,9 +382,11 @@ function AnkiLink({ engine }: { engine?: DictionaryEngine }): ReactNode {
   const description =
     engine === 'tenten'
       ? '10ten does not add Anki cards.'
-      : engine
-        ? `Set up how ${DICTIONARY_ENGINES[engine].name} adds cards.`
-        : 'Deck, note type and fields.'
+      : engine === 'fushi'
+        ? 'Your Fushi server adds the cards.'
+        : engine
+          ? `Set up how ${DICTIONARY_ENGINES[engine].name} adds cards.`
+          : 'Deck, note type and fields.'
   const open = (): void => {
     setSetting('settingsActiveTab', 'anki').catch((error) =>
       console.error('Open Settings → Anki failed:', nativeError(error).message)

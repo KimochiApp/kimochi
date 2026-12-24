@@ -54,7 +54,7 @@ export async function startServers(port, { preview: withPreview = true } = {}) {
     preview: withPreview ? `http://localhost:${port + 4000}` : null
   }
   // The extension origins listen a moment after the dev server.
-  for (const origin of [origins.hachidori, origins.tenten]) {
+  for (const origin of [origins.hachidori, origins.tenten, origins.fushi]) {
     for (let i = 0; ; i++) {
       const ok = await fetch(`${origin}/manifest.json`).then(
         (r) => r.ok,

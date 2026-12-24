@@ -246,7 +246,9 @@ function ConnectionSection({
       footnote={
         ANKI_ROUTE[engine] === 'engine'
           ? `${name} uses its own AnkiConnect address, in its Anki settings under Mining.`
-          : undefined
+          : ANKI_ROUTE[engine] === 'server'
+            ? `Cards from ${name} don't use this connection.`
+            : undefined
       }
     >
       <SettingsRow
@@ -340,6 +342,17 @@ function CardsSection({
       <div className="texthooker anki-kimochi-sections">
         <AnkiSetup settings={settings} connection={connection} title={`Adding cards with the ${name}`} />
       </div>
+    )
+  }
+
+  if (route === 'server') {
+    return (
+      <SettingsSection title="Cards">
+        <SettingsRow
+          label={`Your ${name} server adds the cards.`}
+          description={`They go where that server keeps them: its Anki, or ${name}'s own reviews. Set it up in ${name}.`}
+        />
+      </SettingsSection>
     )
   }
 

@@ -1798,11 +1798,11 @@ the next time it starts the helper.
 
 ## Fushi server
 
-The Fushi engine (`popupType: 'fushi'`, experimental) looks words up on a
-[Fushi](https://github.com/hajisensai/Fushi) server the reader runs: the headless `fushi-server`,
-or a Fushi app sharing its library (Interconnect), which speaks the same protocol on the same port
-(38765). Like the Yomitan API it installs no extension host, and Kimochi's own pop-up draws the
-entries. Kimochi neither bundles nor starts a server.
+The Fushi engine (`popupType: 'fushi'`, experimental) runs Fushi's browser extension in the
+extension host, as published, and looks words up on a [Fushi](https://github.com/hajisensai/Fushi)
+server the reader runs: the headless `fushi-server`, or a Fushi app sharing its library
+(Interconnect), which speaks the same protocol on the same port (38765). Kimochi neither bundles nor
+starts a server.
 
 | Command | Signature |
 | --- | --- |
@@ -1810,14 +1810,16 @@ entries. Kimochi neither bundles nor starts a server.
 | `fushi_pair_start` | `({url}) -> void`: the server shows a six-digit PIN |
 | `fushi_pair_confirm` | `({pin}) -> FushiStatus`: one try per PIN; pairing replaces the server paired before |
 | `fushi_forget` | `() -> void`: deletes this computer's token (the server lists the device until it is removed there) |
+| `fushi_dictionaries` | `() -> number \| null`: how many dictionaries the paired server has; null when it doesn't say |
+| `fushi_fetch` | `({method, path, body, profile}) -> ArrayBuffer`: a request of the extension's, answered by the paired server: JSON `{status, statusText, headers}`, a line break, then the body |
 
-The lookup commands above (`yomitan_tokenize`, `yomitan_prefetch`, `yomitan_warm`,
-`yomitan_ankifields`, `yomitan_dictionary_media`, `yomitan_probe`, and `show_popover`) take a Fushi
-server as the `baseUrl` `fushi+<address>` (`dictionaryApiUrl` in `ui/settings.ts`), with the same
-caches and turns. `reader/fushi.rs` asks the server (`/api/lookup/lemmas`,
-`/api/lookup/dictionary`, `/api/lookup/dictionary/media`) and `reader/fushi_render.rs` puts the
-answers in the Yomitan API's shapes, making the definitions' HTML from their structured content.
-`yomitan_dictionary_info` and `yomitan_display_options` answer `null`. There is never word audio.
+The extension is configured with a stand-in address, `http://fushi.invalid:19633`, and a stand-in
+token; `host/ext/fushi.js` hands its requests to `fushi_fetch`. Native sends on only the routes looking
+words up needs (`ROUTES` in `reader/fushi.rs`), only while Fushi is the dictionary and the paired
+server is the one Settings names, with the real token, a timeout per route and a 48 MiB limit.
+Pictures, fonts and stylesheets are loaded by URL, from `fushi://localhost/api/media/dictionary` and
+`/api/extension/fonts/dictionary`, which native answers from the server (`fushi::media`): nothing that
+could run there, and AVIF as PNG on Linux. Both reject with `fushi: …` when the server can't be used.
 
 `FushiStatus` is `{address, reachable, name, paired, connected, fingerprint, certificateChanged,
 latencyMs, error}`; a server that doesn't answer is an answer, and only a refused address
@@ -1827,7 +1829,7 @@ are kept in `<app data>/fushi-server.json` (mode 600 on Unix) and never reach a 
 diagnostic; the token is sent only to the address it was paired with, and redirects are not
 followed. A self-signed certificate is pinned when pairing and any other is refused
 (`certificateChanged`) until the reader connects again; a certificate this system trusts (a server
-behind a proxy) is checked the usual way. None of the four is callable from `overlay`.
+behind a proxy) is checked the usual way. None of the four that pair is callable from `overlay`.
 
 ## Save dialogs
 

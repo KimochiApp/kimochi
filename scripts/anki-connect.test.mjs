@@ -100,7 +100,7 @@ test('each engine has its way of adding cards', () => {
     hachidori: 'engine',
     tenten: 'none',
     'custom-api': 'kimochi',
-    fushi: 'kimochi',
+    fushi: 'server',
     owotan: 'engine'
   })
 })

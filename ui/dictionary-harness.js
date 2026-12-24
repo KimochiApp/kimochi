@@ -9,7 +9,7 @@
  * `window.__harness.log`, and in the console as `[report] …`, so a devtools-driven tester can read
  * the outcome without guessing.
  *
- * Query: `?engine=hachidori|tenten|yomitan` (default hachidori; yomitan runs the overlay's Yomitan
+ * Query: `?engine=hachidori|tenten|fushi|yomitan` (default hachidori; yomitan runs the overlay's Yomitan
  * path over `/spike/shim.js` instead, see dictionary-harness-yomitan.js), `?hachidori=<origin>&tenten=<origin>`
  * (defaults http://127.0.0.1:1440 and :1441, the dev server's extension ports), `?scope=<selector>`
  * (the scan scope passed to `start`, as the Log passes `[data-yomitan-scan]`; default none),
@@ -27,12 +27,15 @@
  */
 ;(() => {
   const params = new URLSearchParams(location.search)
-  const engine = ['tenten', 'yomitan', 'owotan'].includes(params.get('engine')) ? params.get('engine') : 'hachidori'
+  const engine = ['tenten', 'fushi', 'yomitan', 'owotan'].includes(params.get('engine'))
+    ? params.get('engine')
+    : 'hachidori'
   // OwOtan is a Yomitan fork that the Yomitan host runs, at the app origin like Yomitan.
   const yomitanHosted = engine === 'yomitan' || engine === 'owotan'
   const origins = {
     hachidori: (params.get('hachidori') ?? 'http://127.0.0.1:1440').replace(/\/+$/, ''),
-    tenten: (params.get('tenten') ?? 'http://127.0.0.1:1441').replace(/\/+$/, '')
+    tenten: (params.get('tenten') ?? 'http://127.0.0.1:1441').replace(/\/+$/, ''),
+    fushi: (params.get('fushi') ?? 'http://127.0.0.1:1442').replace(/\/+$/, '')
   }
   try {
     localStorage['kimochi.dictionaryEngine'] = engine
