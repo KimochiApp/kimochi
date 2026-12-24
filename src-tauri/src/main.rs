@@ -1108,7 +1108,8 @@ fn regions(window: tauri::WebviewWindow, state: State<Shared>, rects: Vec<Region
         // Linux overlays start hidden. Map X11 panels as well as native Wayland
         // layers when they publish words or editor regions, and hide empty surfaces.
         let visible = !usable.is_empty()
-            && (state.view.lock().unwrap().overlay_visible || platform::region_editing())
+            // Only the crop editor shows on a hidden overlay, not Read along or the controller menu.
+            && (state.view.lock().unwrap().overlay_visible || platform::crop_editing())
             && !platform::capture::suppressed();
         if visible && platform::wayland_overlay_unavailable() {
             // A hide action disables input; restore whole-window input on show.
