@@ -8,6 +8,10 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Fixed
+
+- Game Mode: after Read along with the Full screen dictionary, Yomitan's and OwOtan's pop-up goes
+  back to its normal size instead of staying as large as the full-screen one.
 - Steam Deck and Bazzite: **Notebook** cards now show in Gaming Mode, over the game and in the Log. Before, looking up a Notebook name or term there showed nothing unless the dictionary was set to full screen. The **Yomitan API**'s pop-ups, which had the same problem, show there too. Thanks to Sayash for the report!
 
 ## [1.5.6] - 2026-12-23
