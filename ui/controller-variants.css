@@ -43,6 +43,7 @@
   --cm-accent-soft: rgb(17 68 255 / 0.2);
   --cm-accent-line: rgb(84 114 228 / 0.7);
   --cm-focus: #5472e4;
+  --cm-danger-text: #ff9592;
   --cm-shadow: 0 2px 8px rgb(0 0 0 / 0.35), 0 28px 64px -12px rgb(0 0 0 / 0.7);
   --cm-shadow-pop: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -8px rgb(0 0 0 / 0.6);
   --cm-scrim: rgb(0 0 0 / 0.5);
@@ -121,6 +122,7 @@
   --cm-accent-soft: rgb(0 71 241 / 0.08);
   --cm-accent-line: rgb(0 51 220 / 0.36);
   --cm-focus: #8da4ef;
+  --cm-danger-text: #ce2c31;
   --cm-shadow: 0 2px 6px rgb(15 17 26 / 0.12), 0 24px 56px -12px rgb(15 17 26 / 0.4);
   --cm-shadow-pop: 0 1px 2px rgb(15 17 26 / 0.1), 0 10px 28px -8px rgb(15 17 26 / 0.3);
   --cm-scrim: rgb(15 17 26 / 0.32);
@@ -373,6 +375,37 @@
   outline: 2px solid var(--cm-focus);
   outline-offset: -2px;
   background: var(--cm-press);
+}
+/* A line's menu, under it (ui/controller-history.js `openMenu`). */
+[data-cm-variant] .cm-history-menu {
+  margin: 0 0 8px 16px;
+  padding: 4px;
+  border-radius: var(--cm-radius-lg);
+  background: var(--cm-bar);
+  box-shadow:
+    var(--cm-shadow-pop),
+    inset 0 0 0 1px var(--cm-line-strong);
+}
+[data-cm-variant] .cm-history .cm-history-action {
+  min-height: var(--cm-row-h);
+  padding: 0 14px;
+  font: 520 var(--cm-text-md) var(--cm-font);
+  background: transparent;
+  box-shadow: none;
+}
+[data-cm-variant] .cm-history .cm-history-action[aria-current='true'] {
+  outline: 2px solid var(--cm-focus);
+  outline-offset: -2px;
+  background: var(--cm-press);
+}
+[data-cm-variant] .cm-history .cm-history-action.cm-danger {
+  color: var(--cm-danger-text);
+}
+[data-cm-variant] .cm-history-entry .cm-history-translation {
+  font-family: var(--cm-font);
+  font-size: var(--cm-text-md);
+  line-height: 1.45;
+  color: var(--cm-text-2);
 }
 [data-cm-variant] .cm-history-text {
   font-family: var(--cm-font-text);
@@ -682,6 +715,7 @@
   border-radius: 12px;
 }
 [data-cm-variant='halo'] .cm-history button:focus-visible,
+[data-cm-variant='halo'] .cm-history .cm-history-action[aria-current='true'],
 [data-cm-variant='halo'] .cm-history-entry[aria-current='true'] {
   outline: none;
   background: var(--cm-raised);

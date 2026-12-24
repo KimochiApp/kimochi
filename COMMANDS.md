@@ -863,11 +863,12 @@ without a CFRunLoop has not been tested in-app.
 | Command | Signature |
 | --- | --- |
 | `texthooker_send` | `({text}) -> ()` |
+| `clipboard_write` | `({text}) -> ()` — copies to the clipboard (Recent text's Copy, from the overlay, which has no clipboard permission); emits `clipboard:self-write` `{text}` first, so the Log's clipboard input skips it |
 | `history_add` | `({text, detached?, groups?, engine?, merge?, frame?, session?}) -> entry` — `session`: the Log session the lines go to (the Log opens it first) |
 | `history_add_many` | `({entries: [{text, detached?, groups?, engine?, merge?, frame?, session?}]}) -> [entry]` — as `history_add` for each, in order (merging against the ones before), in one history write and one `settings:changed`: Auto OCR's passages from one refresh reach the Log together. An invalid item is answered `{text, invalid}` and the rest still go in; at most 50 (as many as the history keeps), longer refreshes are sent in batches |
 | `history_delete` | `({id}) -> ()` |
 | `history_clear` | `() -> ()` |
-| `log_recent` | `({limit?}) -> [{id, text, timestamp, source}]` — the Log's newest lines (open session's `lines.json`, newest first, default 50), whatever their source; the controller's Recent text |
+| `log_recent` | `({limit?}) -> [{id, text, timestamp, source, translation, showTranslation, line: {session, id, uid, text, ts}}]` — the Log's newest lines (open session's `lines.json`, newest first, default 50), whatever their source; the controller's Recent text. `line` is what its menu sends back to the Log (`reader:request` `store` `deleteLine` / `setLineTranslation` / `setLineTranslationVisible`, with `sessionId`) to delete or translate that line |
 | `reading_history_append` | `({events: [{op, uid, at, ts?, text?, originalText?, via?, engine?, session?, sessionName?, source?: {window?, app?, exe?}, language?, tz?}]}) -> number` — the Log's lines read, for the reading history; returns how many were kept |
 | `reading_history_summary` | `() -> {lines, chars, first, last}` |
 | `reading_history_stats` | `({idleSec?, skipFastLines?, dayStartHour?, tz?}) -> {sessions: [{id, name}], buckets: [{day, session, hour, chars, ms, lines, last}]}` — the Stats tab's reading, summed by reading day, session and local hour by the reading-time rule, with stats entries added ("Stats entries and the local stats API"); `tz`: this computer's zone, for backfilled lines from before the history kept zones |

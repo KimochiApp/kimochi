@@ -3239,6 +3239,19 @@ fn texthooker_send(app: tauri::AppHandle, text: String) -> Reply<()> {
     Ok(())
 }
 
+/// Copies `text` to the system clipboard (Recent text's Copy). Says so first
+/// (`clipboard:self-write`), so the Log, when the clipboard is its input, does not take the
+/// copy back in as a new line.
+#[tauri::command]
+fn clipboard_write(app: tauri::AppHandle, text: String) -> Reply<()> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    if text.trim().is_empty() {
+        return Err("invalid: nothing to copy".into());
+    }
+    let _ = app.emit("clipboard:self-write", json!({ "text": text }));
+    app.clipboard().write_text(text).map_err(|e| format!("native: clipboard: {e}"))
+}
+
 #[tauri::command]
 fn trigger_action(app: tauri::AppHandle, state: State<Shared>, name: String) -> Reply<()> {
     if !actions::ACTIONS.contains(&name.as_str()) {
@@ -4071,6 +4084,7 @@ fn main() {
         hotkeys_suspend,
         trigger_action,
         texthooker_send,
+        clipboard_write,
         browser_bridge::browser_bridge_status,
         browser_bridge::browser_scan_result,
         browser_bridge::browser_rescan,
