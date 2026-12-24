@@ -66,6 +66,8 @@
  *   ?outline=0       ?cards=transparent: no outline over the Notebook entry looked up (Settings → Overlay →
  *                    Outline the word being looked up)
  *   ?read=1          controller-history: open the chosen entry's words
+ *   ?menu=1          controller-history: open the chosen entry's menu (Read words, Copy, Read aloud,
+ *                    Translate, Delete line; ?signedin=0 without Read aloud and Translate)
  *   ?crop=1          overlay-hover: the saved crop's outline too (default: the window outline only)
  *   ?initial=1       region-select: open with a box drawn, ready to adjust
  *   ?picture=1       region-select: dim the screen and show the window's picture
@@ -544,6 +546,28 @@ const controller = createController({
     toast(id === 'controls' ? 'Opens Kimochi (the main window)' : 'Opens Settings → OCR')
   },
   history: async () => history,
+  // Recent text's line menu (ui/recent-text-actions.js in the app): pretend, with a toast for each.
+  lineActions: {
+    can: () => ({
+      copy: true,
+      speak: params.get('signedin') !== '0',
+      translate: params.get('signedin') !== '0',
+      remove: true
+    }),
+    copy: async (text: string) => toast(`Copied: ${text}`),
+    speak: async (text: string) => {
+      await pause(600)
+      toast(`Reading aloud: ${text}`)
+    },
+    translate: async () => {
+      await pause(600)
+      return 'Would you like to take a walk to the sea together?'
+    },
+    showTranslation: async () => {},
+    remove: async () => {
+      await pause(200)
+    }
+  },
   scan: async () => {
     toast('Scanned (the stage’s text)')
     return true
@@ -933,6 +957,11 @@ async function play(): Promise<void> {
     }
     case 'controller-history':
       await controller.recentText()
+      // A opens the line's menu; Read words is its first item.
+      if (flag('menu') || flag('read')) {
+        await pause(100)
+        await send('a')
+      }
       if (flag('read')) {
         await pause(100)
         await send('a')

@@ -87,6 +87,7 @@ import { normalizeOcrResult, scanGroups } from './ocr-result.js'
 import { logSections } from './log-sections.js'
 import { publishOcrResult, publishOcrResults, listHistory } from './output.js'
 import { speak } from './tts.js'
+import { createRecentTextActions } from './recent-text-actions.js'
 import { ForegroundTracker, shouldShowScannedText } from './foreground.js'
 import {
   isNativeWaylandSourceId,
@@ -922,6 +923,8 @@ let gamescopeMenuCenter = null
 /** The reader paused the game (Pause game, `setManualPause`); read by the controller's menu. */
 let manualPause = false
 let controller = null
+/** Signed in to a Kimochi account (`cloudAccess`): Read aloud and Kimochi cloud translation. */
+let cloudAccess = false
 controller = createController({
   host: document.querySelector('#controller'),
   words: wordsContainer,
@@ -979,6 +982,16 @@ controller = createController({
     const lines = await native.invoke('log_recent', { limit: 50 }).catch(() => [])
     return lines.length ? lines : native.invoke('settings_get', { key: 'scannedTextHistory' })
   },
+  // A line's menu in Recent text: the Log's own line actions that make sense over a game.
+  lineActions: createRecentTextActions({
+    invoke: (command, args) => native.invoke(command, args),
+    emit: (event, payload) => window.__TAURI__.event.emit(event, payload),
+    listen: (event, fn) => native.listen(event, fn),
+    cloudAccess: () => cloudAccess,
+    japanese: () => isJapanese(languageNow()),
+    logSettings: () => native.getSetting('superTexthooker'),
+    speak: (text) => speak(text, { audioSettings: setting('audioSettings') })
+  }),
   // With automatic OCR on, Scan catches the loop up at once instead of a separate scan;
   // either way it resolves once the text on screen is current.
   scan: async () => {
@@ -6838,6 +6851,7 @@ startupListeners.push(
 // Which pids and app names are ours, so our own windows are recognised by process
 // where the platform can tell; the default names stand until it says.
 const capabilitiesReady = native.watchCapabilities(async (caps) => {
+  cloudAccess = Boolean(caps.cloudAccess)
   // An engine downloaded or verified can change which one watches.
   ocrEngines = caps.ocrEngines ?? {}
   lookupButtonSupport = caps.keys?.lookupButtons ?? 'unsupported'
