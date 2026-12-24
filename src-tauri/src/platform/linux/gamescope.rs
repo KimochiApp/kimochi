@@ -462,6 +462,13 @@ pub fn overlay_bounds(window: &tauri::WebviewWindow) -> Option<kimochi_capture::
     }
     Some(super::x11::monitors().first()?.rect.to_desktop(super::x11::scale()))
 }
+/// What a full-screen page has to place its pop-ups in, in its own CSS pixels, and its zoom
+/// (reader/popover.rs). The overlay's page measures the screen whatever its window's zoom is.
+pub fn page_area(window: &tauri::WebviewWindow) -> Result<(kimochi_capture::Rect, f64), String> {
+    let screen = super::x11::monitors().first().ok_or("Gamescope: no screen")?.rect.to_desktop(super::x11::scale());
+    let zoom = controls_zoom(window);
+    Ok((kimochi_capture::Rect { x: 0., y: 0., width: screen.width / zoom, height: screen.height / zoom }, zoom))
+}
 /// Place the overlay, which always covers the screen. False for any other window.
 pub fn place_overlay(window: &tauri::WebviewWindow) -> Result<bool, String> {
     if !active() || window.label() != "overlay" {

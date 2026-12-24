@@ -4,6 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Dictionary</title>
+    <script>
+      // In a frame of the overlay or the Log (Gaming Mode, ui/popup-frames.ts). Tauri gives its API
+      // to a window's top page only; this page has the same origin, so it uses its parent's.
+      if (window.parent !== window && !window.__TAURI_INTERNALS__) {
+        try {
+          window.__TAURI_INTERNALS__ = window.parent.__TAURI_INTERNALS__
+          window.__TAURI_EVENT_PLUGIN_INTERNALS__ = window.parent.__TAURI_EVENT_PLUGIN_INTERNALS__
+        } catch (e) {
+          /* A parent of another origin: a plain page. */
+        }
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

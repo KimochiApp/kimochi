@@ -9,7 +9,10 @@
 import '@ui/install-pointer-dedupe'
 import { StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { installPopupFrames } from '@ui/popup-frames'
 import { reportError, reportUncaughtErrors } from './reportErrors'
 import { WindowErrorBoundary } from '../shell/WindowErrorBoundary'
 import '../kit/kit.css'
@@ -90,6 +93,17 @@ bootMark('preloaded')
 
 // Never leave the first frame over a window whose render failed or stalled.
 setTimeout(() => bootReady(label), 10_000)
+
+// Gaming Mode: a Notebook card and the Yomitan API's pop-ups open in this page.
+if (known === 'log' && (window as { __KIMOCHI_PLATFORM__?: { gamescope?: boolean } }).__KIMOCHI_PLATFORM__?.gamescope)
+  void installPopupFrames({
+    host: label,
+    listen,
+    pressedOutside: (target) => {
+      // The chip a card is of opens it again itself.
+      if (!target?.closest('.notebook-chip')) void invoke('hide_popover', { level: 0 }).catch(() => undefined)
+    }
+  })
 
 bootMark('render-start')
 createRoot(document.getElementById('root')!, {

@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+- Steam Deck and Bazzite: **Notebook** cards now show in Gaming Mode, over the game and in the Log. Before, looking up a Notebook name or term there showed nothing unless the dictionary was set to full screen. The **Yomitan API**'s pop-ups, which had the same problem, show there too. Thanks to Sayash for the report!
+
 ## [1.5.6] - 2026-12-23
 
 - Steam Deck: with the Deck connected to a TV or monitor in Gaming Mode, text boxes, the controller's cursor, the radial menu and the dictionary pop-up no longer appear twice, one copy smaller or shifted. They now line up with the game on external displays, including 4K TVs, and follow along when you dock or undock while Kimochi is running. Thanks to Nikachu for the report!

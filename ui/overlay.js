@@ -58,6 +58,7 @@ import { restoreLatinLookalikes, writtenOnlyInLatin } from './latin-lookalikes.j
 import { JAPANESE_WORDS, SCAN_LENGTH, dominantVertical, readingUnits, segmentText } from './word-nav.js'
 import { boxUnits } from './text-units.js'
 import { createNotebookTerms } from './notebook-terms.js'
+import { installPopupFrames, POPUP_FRAME_CLASS } from './popup-frames.js'
 import { AutoScanner } from './autoscan.js'
 import { resolveWatcher, observerModeOf } from './watcher.js'
 import { SceneScanner } from './scene-scanner.js'
@@ -5570,6 +5571,9 @@ function syncHoverPause(pointer, readWordRects = null) {
  * `livePopups` nor the extension's rectangle sees them.
  */
 let apiPopupCards = []
+/** Those drawn in this page: in Gaming Mode they are frames here, not windows (popup-frames.ts). */
+const popupsFramed = window.__KIMOCHI_PLATFORM__?.gamescope === true
+const framedPopupCards = () => (popupsFramed && document.querySelector(`.${POPUP_FRAME_CLASS}`) ? apiPopupCards : [])
 let layerPopupPointerInside = false
 void native.listen('popover:cards', ({ payload }) => {
   apiPopupCards = Array.isArray(payload) ? payload : []
@@ -6024,6 +6028,8 @@ function hitRects(readWordRects = null) {
     // place and size under `visibility: hidden`: taken as a frame, it took every click there over
     // every window until Kimochi quit (#324).
     if (frame.classList?.contains('yomitan-popup')) continue
+    // Gaming Mode's Notebook card and API pop-ups: `framedPopupCards`.
+    if (frame.classList?.contains(POPUP_FRAME_CLASS)) continue
     if (frame.id === 'extension-page' && !state.dictionaryOpen) continue
     // The extension host's background and offscreen frames are never meant to be seen, and a frame
     // under `visibility: hidden` is not seen either (`checkVisibility()` alone says it is).
@@ -6035,6 +6041,7 @@ function hitRects(readWordRects = null) {
   rects.push(...popupRects())
   // An extension engine's popup: a shadow host in this document, reported by its host.
   if (extensionPopupRect) add(extensionPopupRect, true, false, true)
+  for (const card of framedPopupCards()) rects.push({ ...card, focus: true, shift: false, popup: true })
   // The Yomitan API's pop-ups are windows of their own, which this one is above once it has been
   // hidden for a capture and shown again: with the mouse taken everywhere, it leaves them theirs.
   if (controller.takesScreen) {
@@ -6119,7 +6126,10 @@ function extensionPopupState() {
 function overPopupAt(local) {
   if (extensionPopupRect && inRect(extensionPopupRect, local.x, local.y)) return true
   const origin = state.origin
-  return Boolean(origin) && popupRects().some((rect) => inRect(rect, local.x + origin.x, local.y + origin.y))
+  return (
+    Boolean(origin) &&
+    [...popupRects(), ...framedPopupCards()].some((rect) => inRect(rect, local.x + origin.x, local.y + origin.y))
+  )
 }
 
 /** Whether a dictionary pop-up is showing in this window. */
@@ -7706,6 +7716,7 @@ function followRealMouse(event) {
       checkPopupLeave({ x: state.origin.x + lastMouseMove.x, y: state.origin.y + lastMouseMove.y })
   })
 }
+if (popupsFramed) startupListeners.push(installPopupFrames({ host: 'overlay', listen: native.listen, log }))
 startupListeners.push(
   notebook.ready,
   // A Notebook card asks this window's engine about its text (PopoverApp.tsx): the word at the

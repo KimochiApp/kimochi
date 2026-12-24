@@ -5,6 +5,7 @@ import { getSettings } from '@texthooker/lib/settings'
 import { readImageAsObjectURL, serializeEntryForPopover } from '@texthooker/lib/notebook'
 import { useNotebookEntry } from '@texthooker/hooks/useNotebookEntry'
 import { desktopPointOf } from '@ui/desktop-point'
+import { pagePointOf } from '@texthooker/lib/popupFrame'
 
 interface Props {
   entryId: string
@@ -52,7 +53,7 @@ export function NotebookMatchChip({ entryId, text, sentence }: Props) {
     const chipRect = e.currentTarget.getBoundingClientRect()
     // Desktop points, which is what show_popover takes. On Wayland `event.screenX/Y` are
     // window-local, so translate from the window's desktop bounds instead.
-    let cursor = desktopPointOf(e.nativeEvent)
+    let cursor = pagePointOf(e) ?? desktopPointOf(e.nativeEvent)
     let originX = cursor.x - e.clientX
     let originY = cursor.y - e.clientY
     try {

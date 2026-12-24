@@ -136,6 +136,67 @@ const EDGE_PAD: f64 = 8.0;
 /// How long a lookup may take before the popup opens on a loading state instead of the entry.
 const SHOW_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
 
+/// Gaming Mode: the window whose page draws the pop-ups, in frames of its own (ui/popup-frames.ts).
+/// Gamescope draws the app in front and one overlay, so a window of the pop-up's own is never on
+/// screen there (#513).
+#[derive(Clone)]
+struct FrameHost {
+    label: String,
+    /// The page's zoom: its CSS pixels, which the cards are placed in, times this are desktop points.
+    zoom: f64,
+}
+static FRAME_HOST: Mutex<Option<FrameHost>> = Mutex::new(None);
+
+fn frame_host() -> Option<FrameHost> {
+    FRAME_HOST.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// Whether pop-ups open inside the page that asks for them instead of in windows.
+pub fn framed() -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::platform::gamescope::active();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+#[derive(Serialize, Clone)]
+struct FrameMessage<T: Serialize + Clone> {
+    host: String,
+    level: usize,
+    event: &'static str,
+    payload: T,
+}
+
+fn send_frame<T: Serialize + Clone>(app: &AppHandle, host: &str, level: usize, event: &'static str, payload: T) {
+    let _ = app.emit_to(host, "popover:frame", FrameMessage { host: host.into(), level, event, payload });
+}
+
+/// Send an event to one pop-up's page: its window, or its frame in the page that hosts it.
+fn send<T: Serialize + Clone>(app: &AppHandle, level: usize, event: &'static str, payload: T) {
+    match frame_host() {
+        Some(host) => send_frame(app, &host.label, level, event, payload),
+        None => {
+            let _ = app.emit_to(label(level), event, payload);
+        }
+    }
+}
+
+/// The page of `window` draws the pop-ups from here on; one still open in another page closes.
+fn host_frames(window: &tauri::WebviewWindow, zoom: f64) {
+    let host = FrameHost { label: window.label().into(), zoom };
+    let previous = FRAME_HOST.lock().unwrap_or_else(|p| p.into_inner()).replace(host);
+    let Some(previous) = previous.filter(|previous| previous.label != window.label()) else { return };
+    for level in (0..LEVELS).rev().filter(|&level| VISIBLE[level].swap(false, Ordering::Relaxed)) {
+        send_frame(window.app_handle(), &previous.label, level, "hide", ());
+    }
+}
+
+/// A desktop point in the coordinates the cards are placed in.
+fn card_point(x: f64, y: f64) -> (f64, f64) {
+    let zoom = frame_host().map_or(1.0, |host| host.zoom);
+    (x / zoom, y / zoom)
+}
+
 /// Which levels are on screen. Used by the desktop pointer poll to avoid work while none is.
 static VISIBLE: [AtomicBool; LEVELS] = [const { AtomicBool::new(false) }; LEVELS];
 
@@ -147,6 +208,7 @@ static CARDS: std::sync::Mutex<[Option<Card>; LEVELS]> = std::sync::Mutex::new([
 
 /// The topmost visible pop-up whose card holds a desktop point, with that card.
 fn level_at(x: f64, y: f64) -> Option<(usize, Card)> {
+    let (x, y) = card_point(x, y);
     let cards = CARDS.lock().unwrap_or_else(|p| p.into_inner());
     (0..LEVELS).rev().find_map(|level| {
         let card = cards[level]?;
@@ -268,15 +330,12 @@ pub fn pointer(app: &AppHandle, x: f64, y: f64, shift: bool) {
     // Moving onto another pop-up or off all pop-ups while Shift is held must stop the previous
     // pop-up's scanner so its pending dwell timer cannot open a stale child behind the reader.
     if prev < LEVELS && current.map(|(l, _)| l) != Some(prev) {
-        let _ = app.emit_to(
-            label(prev),
-            "popover:pointer",
-            PopupPointer { x: -1.0, y: -1.0, screen_x: x, screen_y: y, shift: false },
-        );
+        send(app, prev, "popover:pointer", PopupPointer { x: -1.0, y: -1.0, screen_x: x, screen_y: y, shift: false });
     }
     let Some((level, (cx, cy, _, _))) = current else {
         return;
     };
+    let (x, y) = card_point(x, y);
     // The window's origin, where `show_popover` put it.
     let (ox, oy) = ((cx - SHADOW_PAD).round(), (cy - SHADOW_PAD_TOP).round());
     let scale = if crate::platform::desktop_unit() == crate::platform::DesktopUnit::Points {
@@ -284,8 +343,9 @@ pub fn pointer(app: &AppHandle, x: f64, y: f64, shift: bool) {
     } else {
         app.get_webview_window(&label(level)).and_then(|w| w.scale_factor().ok()).unwrap_or(1.0)
     };
-    let _ = app.emit_to(
-        label(level),
+    send(
+        app,
+        level,
         "popover:pointer",
         PopupPointer { x: (x - ox) / scale, y: (y - oy) / scale, screen_x: x, screen_y: y, shift },
     );
@@ -378,13 +438,22 @@ async fn on_popup_main<T: Send + 'static>(
     operation: impl FnOnce(tauri::WebviewWindow) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let handle = app.clone();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.run_on_main_thread(move || {
-        let result = handle
+    on_main(app, move || {
+        handle
             .get_webview_window(&label(level))
             .ok_or_else(|| "Dictionary window is unavailable".to_string())
-            .and_then(operation);
-        let _ = tx.send(result);
+            .and_then(operation)
+    })
+    .await
+}
+
+async fn on_main<T: Send + 'static>(
+    app: &AppHandle,
+    operation: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(operation());
     })
     .map_err(|e| e.to_string())?;
     rx.await.map_err(|e| e.to_string())?
@@ -541,6 +610,7 @@ fn place_card(
 #[allow(clippy::too_many_arguments)] // Preserve Super Texthooker invoke payload compatibility.
 pub async fn show_popover(
     app: AppHandle,
+    caller: tauri::WebviewWindow,
     term: String,
     cursor_x: f64,
     cursor_y: f64,
@@ -607,9 +677,12 @@ pub async fn show_popover(
         })
     });
 
-    prepare_level(&app, level);
-    if tokio::time::timeout(std::time::Duration::from_secs(5), wait_until_ready(level)).await.is_err() {
-        return Err("Dictionary popup is still loading; retry shortly".into());
+    let framed = framed();
+    if !framed {
+        prepare_level(&app, level);
+        if tokio::time::timeout(std::time::Duration::from_secs(5), wait_until_ready(level)).await.is_err() {
+            return Err("Dictionary popup is still loading; retry shortly".into());
+        }
     }
     // Wait for the lookup before moving the window, so the popup showing now stays put with its
     // word until the next one is ready to replace it.
@@ -659,10 +732,28 @@ pub async fn show_popover(
         None
     };
 
+    #[cfg(target_os = "linux")]
+    let page = if framed {
+        let window = caller.clone();
+        let (page, zoom) = on_main(&app, move || crate::platform::gamescope::page_area(&window)).await?;
+        if LOOKUP_GEN[level].load(Ordering::Relaxed) != gen {
+            return Ok(());
+        }
+        host_frames(&caller, zoom);
+        Some(page)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    let page: Option<kimochi_capture::Rect> = {
+        let _ = &caller;
+        None
+    };
+
     // Read current work areas and place the native window in one main-thread
     // visit. No cached geometry can outlive an output switch or work-area change.
     let logical = crate::platform::tauri_places_in_desktop_points();
-    let (window, (x, y, width, height), rect, work, area) = on_popup_main(&app, level, move |window| {
+    let place = move |window: Option<&tauri::WebviewWindow>| {
         #[cfg(target_os = "linux")]
         let displays = shell_displays.unwrap_or_else(crate::platform::desktop_display_infos);
         #[cfg(not(target_os = "linux"))]
@@ -681,10 +772,11 @@ pub async fn show_popover(
                 cursor_x >= b.x && cursor_x < b.x + b.width && cursor_y >= b.y && cursor_y < b.y + b.height
             })
             .or_else(|| displays.first());
-        let (work, area) = match (target, panel_area) {
-            (Some(m), _) => (m.work_area, "display"),
-            (None, Some(panel)) => (panel, "panel"),
-            (None, None) => (kimochi_capture::Rect { x: 0., y: 0., width: 1920., height: 1080. }, "default"),
+        let (work, area) = match (page, target, panel_area) {
+            (Some(page), _, _) => (page, "page"),
+            (None, Some(m), _) => (m.work_area, "display"),
+            (None, None, Some(panel)) => (panel, "panel"),
+            (None, None, None) => (kimochi_capture::Rect { x: 0., y: 0., width: 1920., height: 1080. }, "default"),
         };
         let (mon_x, mon_y, mon_w, mon_h) = (work.x, work.y, work.width, work.height);
 
@@ -697,16 +789,26 @@ pub async fn show_popover(
             width: width + 2.0 * SHADOW_PAD,
             height: height + SHADOW_PAD_TOP + SHADOW_PAD,
         };
-        if !logical && LOOKUP_GEN[level].load(Ordering::Relaxed) == gen {
-            let _ = crate::platform::desktop_place(&window, rect);
+        if let Some(window) = window.filter(|_| !logical && LOOKUP_GEN[level].load(Ordering::Relaxed) == gen) {
+            let _ = crate::platform::desktop_place(window, rect);
         }
-        Ok((window, card, rect, work, area))
-    })
-    .await?;
+        (card, rect, work, area)
+    };
+    let (window, ((x, y, width, height), rect, work, area)) = if framed {
+        (None, on_main(&app, move || Ok(place(None))).await?)
+    } else {
+        on_popup_main(&app, level, move |window| {
+            let placed = place(Some(&window));
+            Ok((Some(window), placed))
+        })
+        .await?
+    };
     if LOOKUP_GEN[level].load(Ordering::Relaxed) != gen {
         return Ok(());
     }
-    if logical {
+    if framed {
+        send(&app, level, "place", rect);
+    } else if let Some(window) = window.filter(|_| logical) {
         let _ = window.set_size(LogicalSize::new(rect.width, rect.height));
         let _ = window.set_position(LogicalPosition::new(rect.x, rect.y));
     }
@@ -722,7 +824,7 @@ pub async fn show_popover(
         "anchored": anchor.is_some(),
         "area": area,
         "work": [work.x, work.y, work.width, work.height],
-        "by": if logical { "tauri" } else { "platform" },
+        "by": if framed { "frame" } else if logical { "tauri" } else { "platform" },
     }));
 
     let audio_autoplay_v = audio_autoplay.unwrap_or(true);
@@ -761,7 +863,7 @@ pub async fn show_popover(
             return Ok(());
         }
         let shown = ShowPayload::Notebook { entry, sentence: sentence.clone(), lookup: notebook_lookup.clone() };
-        let _ = app.emit_to(label(level), "popover:show", shown);
+        send(&app, level, "popover:show", shown);
     } else if let Some(all_media_val) = cached_all_media {
         if LOOKUP_GEN[level].load(Ordering::Relaxed) != gen {
             return Ok(());
@@ -769,7 +871,7 @@ pub async fn show_popover(
         let entries = extract_entries(&all_media_val);
         let audio = extract_media(&all_media_val, "audioMedia");
         let dictionary = extract_media(&all_media_val, "dictionaryMedia");
-        let _ = app.emit_to(label(level), "popover:show", loaded(true, entries, audio, dictionary));
+        send(&app, level, "popover:show", loaded(true, entries, audio, dictionary));
     } else if fields.is_some() {
         let payload = match &first {
             Some(Ok(entries)) => loaded(true, entries.clone(), Vec::new(), Vec::new()),
@@ -779,38 +881,54 @@ pub async fn show_popover(
         if LOOKUP_GEN[level].load(Ordering::Relaxed) != gen {
             return Ok(());
         }
-        let _ = app.emit_to(label(level), "popover:show", payload);
+        send(&app, level, "popover:show", payload);
     }
 
     #[cfg(target_os = "linux")]
     let card_input = kimochi_capture::Rect { x: SHADOW_PAD, y: SHADOW_PAD_TOP, width, height };
-    let shown_now = on_popup_main(&app, level, move |window| {
-        if LOOKUP_GEN[level].load(Ordering::Relaxed) != gen
-            || (level > 0 && !VISIBLE[level - 1].load(Ordering::Relaxed))
-        {
-            return Ok(false);
-        }
-        // On Wayland layer-shell, restrict the surface's input region to the visible card so
-        // GTK's invisible CSD resize border and transparent shadow padding never intercept hover,
-        // clicks, or wheel events meant for the scanned word or parent pop-up underneath.
-        #[cfg(target_os = "linux")]
-        if crate::platform::wayland_layer_overlay() {
-            let _ = crate::platform::set_input_regions(&window, Some(&[card_input]));
-        }
-        crate::platform::order_front(&window)?;
-        VISIBLE[level].store(true, Ordering::Relaxed);
-        if focus.unwrap_or(false) {
-            crate::platform::promote_to_key(&window)?;
-        }
-        Ok(true)
-    })
-    .await?;
+    let superseded = move || {
+        LOOKUP_GEN[level].load(Ordering::Relaxed) != gen || (level > 0 && !VISIBLE[level - 1].load(Ordering::Relaxed))
+    };
+    let shown_now = if framed {
+        let handle = app.clone();
+        on_main(&app, move || {
+            if superseded() {
+                return Ok(false);
+            }
+            send(&handle, level, "show", serde_json::json!({ "focus": focus.unwrap_or(false) }));
+            VISIBLE[level].store(true, Ordering::Relaxed);
+            Ok(true)
+        })
+        .await?
+    } else {
+        on_popup_main(&app, level, move |window| {
+            if superseded() {
+                return Ok(false);
+            }
+            // On Wayland layer-shell, restrict the surface's input region to the visible card so
+            // GTK's invisible CSD resize border and transparent shadow padding never intercept hover,
+            // clicks, or wheel events meant for the scanned word or parent pop-up underneath.
+            #[cfg(target_os = "linux")]
+            if crate::platform::wayland_layer_overlay() {
+                let _ = crate::platform::set_input_regions(&window, Some(&[card_input]));
+            }
+            crate::platform::order_front(&window)?;
+            VISIBLE[level].store(true, Ordering::Relaxed);
+            if focus.unwrap_or(false) {
+                crate::platform::promote_to_key(&window)?;
+            }
+            Ok(true)
+        })
+        .await?
+    };
     if !shown_now {
         return Ok(());
     }
     announce_cards(&app);
     // The next level, ready before the reader Shift-scans a word inside this one.
-    prepare_level(&app, level + 1);
+    if !framed {
+        prepare_level(&app, level + 1);
+    }
 
     let Some(handle) = fields else {
         // Notebook popovers carry all their data in the initial event.
@@ -840,15 +958,11 @@ pub async fn show_popover(
                 }
                 match result {
                     Ok(entries) => {
-                        let _ = app2.emit_to(
-                            label(level),
-                            "popover:show",
-                            loaded(true, entries.clone(), Vec::new(), Vec::new()),
-                        );
+                        send(&app2, level, "popover:show", loaded(true, entries.clone(), Vec::new(), Vec::new()));
                         entries
                     }
                     Err(err) => {
-                        let _ = app2.emit_to(label(level), "popover:show", failed(err));
+                        send(&app2, level, "popover:show", failed(err));
                         return;
                     }
                 }
@@ -867,11 +981,12 @@ pub async fn show_popover(
             match update {
                 MediaUpdate::Unchanged => {}
                 MediaUpdate::Delta(delta) => {
-                    let _ = app2.emit_to(label(level), "popover:media", delta);
+                    send(&app2, level, "popover:media", delta);
                 }
                 MediaUpdate::Full => {
-                    let _ = app2.emit_to(
-                        label(level),
+                    send(
+                        &app2,
+                        level,
                         "popover:show",
                         loaded(false, s.entries.clone(), s.audio.clone(), s.dictionary.clone()),
                     );
@@ -1119,14 +1234,23 @@ async fn hide_from(app: &AppHandle, from: usize) {
     }
     let mut any = from == 0;
     for level in (from..LEVELS).rev() {
-        if !VISIBLE[level].load(Ordering::Relaxed) || app.get_webview_window(&label(level)).is_none() {
+        let host = frame_host();
+        if !VISIBLE[level].load(Ordering::Relaxed)
+            || (host.is_none() && app.get_webview_window(&label(level)).is_none())
+        {
             if let Ok(mut cards) = CARDS.lock() {
                 cards[level] = None;
             }
             continue;
         }
         any = true;
-        let _ = on_popup_main(app, level, move |window| hide_on_main(&window, level)).await;
+        if host.is_some() {
+            crate::debug_report::count("popover-hide");
+            send(app, level, "hide", ());
+            VISIBLE[level].store(false, Ordering::Relaxed);
+        } else {
+            let _ = on_popup_main(app, level, move |window| hide_on_main(&window, level)).await;
+        }
         if let Ok(mut cards) = CARDS.lock() {
             cards[level] = None;
         }
@@ -1194,6 +1318,7 @@ pub async fn smoke(app: AppHandle) -> Result<(), String> {
     for _ in 0..3 {
         show_popover(
             app.clone(),
+            window.clone(),
             "猫".into(),
             300.,
             300.,

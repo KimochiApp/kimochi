@@ -2,7 +2,6 @@ import { invoke } from '@tauri-apps/api/core'
 /* eslint react-hooks/preserve-manual-memoization: "off" -- The imported popup derives mutable display locals; this build does not enable React Compiler. */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { ArrowLeft } from 'lucide-react'
 import { Button } from '@kit'
 import { popupOpacityOf, SETTINGS_DEFAULTS } from '@ui/settings'
@@ -22,6 +21,7 @@ import {
   type PopupLookup
 } from '@texthooker/hooks/usePopupScan'
 import { audioItemForEntry, stopAudio } from '@texthooker/lib/audio'
+import { isPopupFrame, listenToPopup, popupFrameReady } from '@texthooker/lib/popupFrame'
 import { indexDictionaryInfo, type DictionaryInfoEntry } from '@texthooker/lib/dictionaryInfo'
 import { hasGlossaryImages, type DictionaryMediaItem } from '@texthooker/lib/dictionaryMedia'
 import { DEFAULT_DISPLAY_PREFS, resolveDisplayPrefs, type YomitanDisplayOptions } from '@texthooker/lib/displayOptions'
@@ -172,7 +172,7 @@ function PopoverApp() {
       /** Every pop-up's, rather than addressed to this window alone. */
       shared = false
     ) => {
-      const registration = shared ? listen<T>(event, handler) : getCurrentWebviewWindow().listen<T>(event, handler)
+      const registration = shared ? listen<T>(event, handler) : listenToPopup<T>(event, handler)
       registrations.push(registration)
       const u = await registration
       if (cancelled) {
@@ -224,40 +224,43 @@ function PopoverApp() {
 
     // Every pop-up hears every hide: this one closes when its level or one below it does.
     // Clear the previous lookup state on hide so re-opening this window never flashes stale text.
-    void register<{ level?: number } | null>(
-      'popover:hide',
-      (e) => {
-        if ((e.payload?.level ?? 0) <= level) {
-          stopAudio()
-          setVisible(false)
-          setPayload(null)
-          setXrefStack([])
-          xrefGen.current += 1
-        }
-      },
-      true
-    )
+    const hidden = (e: { payload: { level?: number } | null }): void => {
+      if ((e.payload?.level ?? 0) <= level) {
+        stopAudio()
+        setVisible(false)
+        setPayload(null)
+        setXrefStack([])
+        xrefGen.current += 1
+      }
+    }
+    void register('popover:hide', hidden, true)
+    // A frame is also closed on its own, when another page opens a pop-up (ui/popup-frames.ts).
+    if (isPopupFrame) void register('popover:hide', hidden)
 
     // The overlay's controller mode: the right stick scrolls, the shoulder buttons jump from
     // one definition to the next.
-    void register<{ scroll?: number; step?: number; focus?: string }>('popover:control', (e) => {
-      if (level !== 0) return
-      const scroller = document.querySelector<HTMLElement>('.popover-scroll')
-      if (!scroller) return
-      // Stepped into (a Notebook card): its one button lit, the D-pad scrolling the text.
-      const { focus } = e.payload
-      const button = document.querySelector<HTMLElement>('.nb-hero-actions button')
-      if (focus === 'enter' || focus === 'refocus') button?.setAttribute('data-pad-focus', '')
-      if (focus === 'exit') button?.removeAttribute('data-pad-focus')
-      if (focus === 'press') button?.click()
-      if (focus === 'up' || focus === 'down')
-        scroller.scrollBy({ top: focus === 'up' ? -CARD_SCROLL_STEP : CARD_SCROLL_STEP, behavior: 'smooth' })
-      if (e.payload.scroll) {
-        scroller.scrollTop += e.payload.scroll
-        lastStep = null
-      }
-      if (e.payload.step) jumpEntry(scroller, e.payload.step)
-    })
+    void register<{ scroll?: number; step?: number; focus?: string }>(
+      'popover:control',
+      (e) => {
+        if (level !== 0) return
+        const scroller = document.querySelector<HTMLElement>('.popover-scroll')
+        if (!scroller) return
+        // Stepped into (a Notebook card): its one button lit, the D-pad scrolling the text.
+        const { focus } = e.payload
+        const button = document.querySelector<HTMLElement>('.nb-hero-actions button')
+        if (focus === 'enter' || focus === 'refocus') button?.setAttribute('data-pad-focus', '')
+        if (focus === 'exit') button?.removeAttribute('data-pad-focus')
+        if (focus === 'press') button?.click()
+        if (focus === 'up' || focus === 'down')
+          scroller.scrollBy({ top: focus === 'up' ? -CARD_SCROLL_STEP : CARD_SCROLL_STEP, behavior: 'smooth' })
+        if (e.payload.scroll) {
+          scroller.scrollTop += e.payload.scroll
+          lastStep = null
+        }
+        if (e.payload.step) jumpEntry(scroller, e.payload.step)
+      },
+      true
+    )
 
     // Mirror the main window's resolved theme onto our document root.
     void register<ResolvedTheme>(
@@ -268,7 +271,7 @@ function PopoverApp() {
       true
     )
 
-    void Promise.all(registrations).then(() => invoke('reader_popup_ready'))
+    void Promise.all(registrations).then(() => (isPopupFrame ? popupFrameReady() : invoke('reader_popup_ready')))
 
     return () => {
       cancelled = true
@@ -301,7 +304,8 @@ function PopoverApp() {
   // transparent shadow margin around it must not take focus from the page
   // being scanned.
   const focusPopup = useCallback(() => {
-    void invoke('reader_popup_focus')
+    // A frame has no window to focus: a press in it takes the keys.
+    if (!isPopupFrame) void invoke('reader_popup_focus')
   }, [])
 
   // Clicking back into a parent pop-up dismisses any child pop-ups nested on top of it
