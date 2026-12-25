@@ -374,9 +374,9 @@ mod windows_dll {
 
     /// The MSVC runtime DLLs ONNX Runtime imports.
     const VC_RUNTIME: &[&str] = if cfg!(target_arch = "x86_64") {
-        &["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"]
+        &["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll"]
     } else {
-        &["vcruntime140.dll", "msvcp140.dll"]
+        &["vcruntime140.dll", "msvcp140.dll", "msvcp140_1.dll"]
     };
 
     /// Points the process's stderr at `NUL` while ONNX Runtime loads. On Windows on ARM its copy

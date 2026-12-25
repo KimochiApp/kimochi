@@ -5,6 +5,7 @@ import { mkdir, copyFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cargoTargetDir } from './cargo-target-dir.mjs'
+import { STATIC_CRT } from './static-crt.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 if (process.platform === 'win32') {
@@ -18,6 +19,7 @@ if (process.platform === 'win32') {
       'cargo',
       [
         'build',
+        ...STATIC_CRT,
         '--locked',
         '--release',
         '--manifest-path',
