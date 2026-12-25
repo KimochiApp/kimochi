@@ -165,6 +165,9 @@ pub fn dispatch(app: &tauri::AppHandle, service: &Shared, name: &str) {
                     let app = app.clone();
                     std::thread::spawn(move || {
                         crate::gamepad::set_navigation(&app, false, false);
+                        // The page has to leave the menu or Read along too: it renews navigation
+                        // while one is open, which took the input back and showed the overlay again.
+                        let _ = app.emit("controller-nav-cancel", json!({ "reason": "overlay hidden" }));
                     });
                 }
             }

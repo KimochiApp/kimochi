@@ -462,6 +462,13 @@ pub fn overlay_bounds(window: &tauri::WebviewWindow) -> Option<kimochi_capture::
     }
     Some(super::x11::monitors().first()?.rect.to_desktop(super::x11::scale()))
 }
+/// What a full-screen page has to place its pop-ups in, in its own CSS pixels, and its zoom
+/// (reader/popover.rs). The overlay's page measures the screen whatever its window's zoom is.
+pub fn page_area(window: &tauri::WebviewWindow) -> Result<(kimochi_capture::Rect, f64), String> {
+    let screen = super::x11::monitors().first().ok_or("Gamescope: no screen")?.rect.to_desktop(super::x11::scale());
+    let zoom = controls_zoom(window);
+    Ok((kimochi_capture::Rect { x: 0., y: 0., width: screen.width / zoom, height: screen.height / zoom }, zoom))
+}
 /// Place the overlay, which always covers the screen. False for any other window.
 pub fn place_overlay(window: &tauri::WebviewWindow) -> Result<bool, String> {
     if !active() || window.label() != "overlay" {
@@ -569,11 +576,23 @@ pub fn region_keyboard(window: &tauri::WebviewWindow, on: bool) -> Result<(), St
 pub fn is_visible(window: &tauri::WebviewWindow) -> bool {
     window.is_visible().unwrap_or(false)
 }
+/// `hide` left the overlay fully transparent, and `show` has not run since.
+static TRANSPARENT: AtomicBool = AtomicBool::new(false);
+/// Whether `show` or `hide` has to run for the overlay to be `visible`. An action maps the window
+/// before its page has anything to draw (`actions::dispatch`), and that leaves it transparent: it
+/// takes the input, but only `show` puts it on the screen (#515).
+pub fn out_of_step(window: &tauri::WebviewWindow, visible: bool) -> bool {
+    needs_change(is_visible(window), TRANSPARENT.load(Ordering::SeqCst), visible)
+}
+fn needs_change(mapped: bool, transparent: bool, visible: bool) -> bool {
+    mapped != visible || (visible && transparent)
+}
 pub fn show(window: &tauri::WebviewWindow) -> Result<(), String> {
     if active() && window.label() == "overlay" {
         // Gamescope caches external-overlay buffers independently of X mapping.
         // Its opacity property handler explicitly repaints the composition.
         property(window, b"_NET_WM_WINDOW_OPACITY", u32::MAX)?;
+        TRANSPARENT.store(false, Ordering::SeqCst);
     }
     if active() && controls(window) {
         // Only one own control panel requests Steam-overlay focus at a time.
@@ -598,6 +617,7 @@ pub fn hide(window: &tauri::WebviewWindow) -> Result<(), String> {
     if active() && window.label() == "overlay" {
         let _ = window.emit("controller-nav-cancel", serde_json::json!({"reason": "overlay hidden"}));
         property(window, b"_NET_WM_WINDOW_OPACITY", 0)?;
+        TRANSPARENT.store(true, Ordering::SeqCst);
     }
     if active() && controls(window) {
         control_focus(window, false);
@@ -651,6 +671,15 @@ pub fn yield_to_steam(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod input_tests {
     use super::*;
+    #[test]
+    fn an_overlay_mapped_while_transparent_is_still_shown() {
+        // The crop editor, opened again: the action mapped the window that `hide` made transparent.
+        assert!(needs_change(true, true, true));
+        assert!(!needs_change(true, false, true));
+        assert!(needs_change(false, true, true));
+        assert!(needs_change(true, true, false));
+        assert!(!needs_change(false, true, false));
+    }
     #[test]
     fn the_external_overlay_covers_a_4k_output_and_keeps_its_page_size() {
         let (screen, output) = ((1920, 1080), Some((3840, 2160)));

@@ -18,17 +18,23 @@ pipewire > "$RIG/log/pipewire.log" 2>&1 &
 sleep 0.3
 wireplumber > "$RIG/log/wireplumber.log" 2>&1 &
 
+extensions=$HOME/.local/share/gnome-shell/extensions
+mkdir -p "$extensions"; cp -r "$HERE/rig@kimochi" "$extensions/"
+enabled="'rig@kimochi'"
 if [ "${RIG_NO_EXTENSION:-0}" != 1 ]; then
-  dir=$HOME/.local/share/gnome-shell/extensions/kimochi-overlay@hamstu.github.io
+  dir=$extensions/kimochi-overlay@hamstu.github.io
   rev=$(sha256sum "$EXT_SRC/implementation.js" | cut -d' ' -f1)
   mkdir -p "$dir/revisions"
   cp "$EXT_SRC/metadata.json" "$EXT_SRC/extension.js" "$dir/"
   cp "$EXT_SRC/implementation.js" "$dir/revisions/$rev.js"
   printf %s "$rev" > "$dir/revision"
-  gsettings set org.gnome.shell enabled-extensions "['kimochi-overlay@hamstu.github.io']"
+  enabled="$enabled, 'kimochi-overlay@hamstu.github.io'"
 fi
+gsettings set org.gnome.shell enabled-extensions "[$enabled]"
 gsettings set org.gnome.shell disable-user-extensions false
 gsettings set org.gnome.desktop.interface enable-animations false
+# The pointer starts in the top left corner, which would open the overview at its first move.
+gsettings set org.gnome.desktop.interface enable-hot-corners false
 gsettings set org.gnome.mutter experimental-features "[$( [ "${SCALE:-1}" != 1 ] && echo "'scale-monitor-framebuffer'")]"
 
 export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=gnome
@@ -42,13 +48,14 @@ for _ in $(seq 300); do
     && [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break
   sleep 0.1
 done
-# A new session opens in the Activities overview, which hides every window (and the overlay).
-gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Set \
-  org.gnome.Shell OverviewActive '<false>' >/dev/null 2>&1
+# rig@kimochi closes the overview a new session opens in, once the Shell has started.
+for _ in $(seq 150); do [ -e "$RIG/started" ] && break; sleep 0.1; done
 xauth=$(ls "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth.* 2>/dev/null | head -1)
+# Not always :0: X sockets are shared with the host (--network host), whose own desktop may have it.
+display=$(ls /tmp/.X11-unix | sed -n 's/^X//p' | sort -n | head -1)
 cat > "$RIG/env" <<ENV
 export XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR HOME=$HOME DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
-export WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 ${xauth:+XAUTHORITY=$xauth}
+export WAYLAND_DISPLAY=wayland-0 DISPLAY=:${display:-0} ${xauth:+XAUTHORITY=$xauth}
 export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=gnome
 ENV
 touch "$RIG/ready"

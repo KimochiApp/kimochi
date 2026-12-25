@@ -63,7 +63,7 @@ import { onLogDoubleClick, onLogMouseDown, stopEditing } from './lib/lineEdit'
 import { onRevealRequest, pendingReveal, requestNotesFilter, takeReveal } from './lib/noteNav'
 import { isNote } from './lib/types'
 import { suppressPanelLookups, usePanelDictionary } from '../shell/panelDictionary'
-import { openSettings } from '../bridge/tauri'
+import { openSettings, panel } from '../bridge/tauri'
 import { useAccount } from '../bridge/account'
 import { translationAvailable } from '../../ui/account'
 import { isEngineRejection } from '../../ui/engine-rejection.js'
@@ -194,6 +194,9 @@ export function Transcript({ onOpenNotebook, visible }: TranscriptProps) {
       listen<{ entryId: string }>('notebook:edit-request', (e) => {
         void invoke('hide_popover')
         openNotebook.current(e.payload.entryId)
+        // Gaming Mode shows one app: from the overlay's card, this window is behind the game.
+        if ((window as { __KIMOCHI_PLATFORM__?: { gamescope?: boolean } }).__KIMOCHI_PLATFORM__?.gamescope)
+          void panel('log', 'show')
       })
     ]
     return () => {

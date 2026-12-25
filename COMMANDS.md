@@ -647,6 +647,15 @@ occurrence when `cardBoldWord` is on (default on).
   Log has the keyboard and keeps getting the pointer's moves over a pop-up; it does not scan
   the line under one.
 
+**Gaming Mode.** Gamescope draws the app in front and one overlay, never a pop-up window of
+Kimochi's, so there `show_popover` opens no window: the page that called it (the overlay or the Log)
+draws the pop-up in a frame of its own (ui/popup-frames.ts). Native sends that window `popover:frame`
+`{host, level, event, payload}`: `place` `{x, y, width, height}`, `show` `{focus}`, `hide`, and every
+event above that is addressed to one level's window, which the page hands to its frame. `cursorX/Y`,
+`anchor` and `popover:cards` are then the calling page's CSS pixels, which differ from desktop points
+in the Log, zoomed by `KIMOCHI_GAMESCOPE_UI_SCALE` (`pagePointOf`,
+frontend/texthooker/lib/popupFrame.ts).
+
 ### Notebook terms on the overlay
 
 The overlay underlines the current session's Notebook names and terms and opens an entry's card in

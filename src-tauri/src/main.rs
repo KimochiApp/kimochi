@@ -468,6 +468,10 @@ fn apply_appearance(app: &tauri::AppHandle, value: Option<&Value>) {
         Some("dark") => Some(tauri::Theme::Dark),
         _ => None,
     };
+    // On Linux the desktop's scheme is written over Tauri's choice with every new window.
+    #[cfg(target_os = "linux")]
+    platform::appearance::apply(app, theme);
+    #[cfg(not(target_os = "linux"))]
     app.set_theme(theme);
 }
 
@@ -1104,13 +1108,14 @@ fn regions(window: tauri::WebviewWindow, state: State<Shared>, rects: Vec<Region
         // Linux overlays start hidden. Map X11 panels as well as native Wayland
         // layers when they publish words or editor regions, and hide empty surfaces.
         let visible = !usable.is_empty()
-            && (state.view.lock().unwrap().overlay_visible || platform::region_editing())
+            // Only the crop editor shows on a hidden overlay, not Read along or the controller menu.
+            && (state.view.lock().unwrap().overlay_visible || platform::crop_editing())
             && !platform::capture::suppressed();
         if visible && platform::wayland_overlay_unavailable() {
             // A hide action disables input; restore whole-window input on show.
             let _ = window.set_ignore_cursor_events(false);
         }
-        if platform::gamescope::is_visible(&window) != visible {
+        if platform::gamescope::out_of_step(&window, visible) {
             let result = if visible {
                 platform::gamescope::show(&window)
             } else {
@@ -4520,7 +4525,7 @@ fn finish_setup(
         let smoke = false;
         custom_api || smoke
     };
-    if prebuild_reader_popup {
+    if prebuild_reader_popup && !reader::popover::framed() {
         let reader_popup = reader::popover::build_window(&handle, 0)?;
         boot::mark("reader-popup-built");
         make_panel(&handle, &service, &reader_popup);
