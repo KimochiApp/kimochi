@@ -33,8 +33,8 @@ npm run capture:dictionary-previews
 ```
 
 Runs every engine in headless Chrome over one line of game dialogue (`frontend/dev/dictionary-preview.html`),
-points at 食べられなかった with Shift held, and writes all eight pictures here. Options:
-`--engine yomitan,hachidori,tenten,custom-api`, `--theme light,dark`, `--dicts <dir>` (folder of
+points at 食べられなかった with Shift held, and writes the pictures here. Options:
+`--engine yomitan,hachidori,tenten,custom-api,fushi,owotan`, `--theme light,dark`, `--dicts <dir>` (folder of
 Yomitan dictionary zips, default `../yomitan-dicts` or `$KIMOCHI_YOMITAN_DICTS`), `--api <url>`
 (Yomitan API, default `http://127.0.0.1:19633`), `--offline`, `--port <n>` (dev server, default
 1470). What each engine needs:
@@ -47,6 +47,8 @@ Yomitan dictionary zips, default `../yomitan-dicts` or `$KIMOCHI_YOMITAN_DICTS`)
 - **Yomitan API:** a running Yomitan API. Its answer is recorded to
   `scripts/fixtures/dictionary-previews/yomitan-api.json`, which `--offline` (or an unreachable
   API) replays.
+- **Fushi:** a running Fushi server with JMdict (`--fushi <url>`, default `https://127.0.0.1:38765`)
+  and a paired device's token in `$KIMOCHI_FUSHI_TOKEN`; skipped without one.
 
 Only JMdict and CC100 content appears: glossaries from other dictionaries in a Yomitan API answer
 are left out.

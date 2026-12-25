@@ -126,7 +126,8 @@ const DICTIONARY: Control = {
     { value: 'yomitan', label: 'Yomitan' },
     { value: 'hachidori', label: 'Hachidori' },
     { value: 'tenten', label: '10ten' },
-    { value: 'custom-api', label: 'Yomitan API' }
+    { value: 'custom-api', label: 'Yomitan API' },
+    { value: 'fushi', label: 'Fushi' }
   ],
   default: 'yomitan',
   help: 'Yomitan’s and Hachidori’s pop-ups have buttons A can move into.'

@@ -90,7 +90,7 @@
                 && !(lib.hasPrefix ".env" (builtins.baseNameOf path))
                 && !(builtins.elem (lib.removePrefix "${self}/" path) [
                   "flake.nix" "flake.lock" "nix" "README.md"
-                  "extensions/yomitan" "extensions/hachidori" "extensions/tenten"
+                  "extensions/yomitan" "extensions/hachidori" "extensions/tenten" "extensions/fushi"
                   "src-tauri/resources/meikiocr" "src-tauri/resources/mangaocr"
                   "src-tauri/resources/screenai" "src-tauri/resources/hookd"
                 ]);

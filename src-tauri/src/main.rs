@@ -3967,6 +3967,12 @@ fn main() {
         reader::yomitan_install::install_yomitan_native_host,
         reader::yomitan_host::yomitan_host_status,
         reader::yomitan_host::yomitan_api_check,
+        reader::fushi::fushi_check,
+        reader::fushi::fushi_pair_start,
+        reader::fushi::fushi_pair_confirm,
+        reader::fushi::fushi_forget,
+        reader::fushi::fushi_fetch,
+        reader::fushi::fushi_dictionaries,
         reader::popover::show_popover,
         reader::popover::reader_popup_ready,
         reader::popover::reader_popup_focus,
@@ -4315,6 +4321,7 @@ fn main() {
             }
             // Before any window is built: the windows ask which profile's files to open.
             account::install(&handle).map_err(std::io::Error::other)?;
+            reader::fushi::install(&handle);
             {
                 // Self-updates: the shared status every window reads, and (in a bundle) the
                 // quiet periodic check. The reporter writes to the evidence log like the engine
@@ -6166,7 +6173,7 @@ mod tests {
 
     #[test]
     fn popup_host_follows_the_effective_engine_at_boot_and_on_switch() {
-        for engine in ["hachidori", "tenten", "custom-api", extensions::NONE] {
+        for engine in ["hachidori", "tenten", "fushi", "custom-api", extensions::NONE] {
             assert!(!needs_popup_host(engine, false));
         }
         for engine in ["yomitan", "owotan"] {

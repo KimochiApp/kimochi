@@ -140,7 +140,7 @@ test('the recorded Yomitan API answer shows only JMdict and CC100', async () => 
 test('the preview pictures are named for an engine and theme and stay small', async () => {
   const names = (await readdir(previews)).filter((name) => name !== 'README.md')
   for (const name of names) {
-    assert.match(name, /^(yomitan|hachidori|tenten|custom-api|owotan)-(light|dark)\.(webp|png|jpe?g)$/, name)
+    assert.match(name, /^(yomitan|hachidori|tenten|custom-api|fushi|owotan)-(light|dark)\.(webp|png|jpe?g)$/, name)
     const { size } = await stat(path.join(previews, name))
     assert.ok(size <= 150 * 1024, `${name} is ${Math.round(size / 1024)} KB (at most 150 KB)`)
   }

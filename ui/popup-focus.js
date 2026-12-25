@@ -243,4 +243,16 @@ export const HACHIDORI_FOCUS = {
   audio: '.gsm-hoshidicts-audio-button'
 }
 
-export default { createPopupFocus, nearestInDirection, YOMITAN_FOCUS, HACHIDORI_FOCUS, FOCUS_ATTRIBUTE }
+/**
+ * Fushi's pop-up (vendor/popup.js): each `.entry` has its buttons beside its headword.
+ * @type {FocusSpec}
+ */
+export const FUSHI_FOCUS = {
+  entries: '.entry',
+  controls: '.entry .inline-action-button',
+  preferred: '.mine-button',
+  audio: '.audio-button',
+  current: '.entry-current'
+}
+
+export default { createPopupFocus, nearestInDirection, YOMITAN_FOCUS, HACHIDORI_FOCUS, FUSHI_FOCUS, FOCUS_ATTRIBUTE }

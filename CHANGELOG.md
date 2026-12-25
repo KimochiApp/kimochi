@@ -10,6 +10,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ### Added
 
+- New experimental dictionary engine: **Fushi**. If you run a [Fushi](https://github.com/hajisensai/Fushi) server, or share your library from the Fushi app, Kimochi can look words up with its dictionaries in Fushi's own pop-up, with its pictures, word audio, pitch accents and card mining. Choose it in Settings → Dictionary, or when you first set Kimochi up, enter the server's address, and connect with the PIN it shows. Thanks to foob2483 for the idea!
 - Controller **Recent text**: pressing A (or clicking) on a line now opens a menu with the Log's line actions: **Read words**, **Copy**, **Read aloud**, **Translate** (the English shows under the line) and **Delete line** (press A twice). B closes the menu. Thanks to vicky for the idea!
 
 ### Fixed

@@ -103,7 +103,7 @@ button index held as the lookup key (`gamepad::lookup_held`), defaults on a Stea
 back grip no shortcut's chord uses, L4 (17) first, and to `null` elsewhere; an `xinput` left by
 1.0.0 is ignored: Windows picks its backend itself, see below),
 `lastSelectedSource.{sourceId,type,name,appName}`,
-`yomitanSettings.{popupType,customApiUrl}` (`popupType`: `'builtin'` (Built-in Yomitan) \| `'custom-api'` (Yomitan API) \| `'hachidori'` \| `'tenten'`; an empty `customApiUrl` means `http://127.0.0.1:19633`), `serverSettings.{mode}` (`'cloud'`),
+`yomitanSettings.{popupType,customApiUrl,fushiUrl}` (`popupType`: `'builtin'` (Built-in Yomitan) \| `'custom-api'` (Yomitan API) \| `'fushi'` (a Fushi server at `fushiUrl`) \| `'hachidori'` \| `'tenten'`; an empty `customApiUrl` means `http://127.0.0.1:19633`), `serverSettings.{mode}` (`'cloud'`),
 `textOverlayGrouping.{enabled,proximityThreshold,filterSmallText,filterSmallTextThreshold}`
 (`false, 100, true, 0.75`), `overlayOpacity` (80), `liveOverlayEnabled` (false),
 `dictionaryPopupOpacity` (100: how opaque every engine's dictionary pop-up is drawn, 10–100),
@@ -1814,6 +1814,41 @@ sets each browser's `HKCU` key above with `reg add`. A running `yomitan-host.exe
 it open) is renamed to `.exe.old` and the new one renamed into place; the browser runs the new one
 the next time it starts the helper.
 
+## Fushi server
+
+The Fushi engine (`popupType: 'fushi'`, experimental) runs Fushi's browser extension in the
+extension host, as published, and looks words up on a [Fushi](https://github.com/hajisensai/Fushi)
+server the reader runs: the headless `fushi-server`, or a Fushi app sharing its library
+(Interconnect), which speaks the same protocol on the same port (38765). Kimochi neither bundles nor
+starts a server.
+
+| Command | Signature |
+| --- | --- |
+| `fushi_check` | `({url}) -> FushiStatus` |
+| `fushi_pair_start` | `({url}) -> void`: the server shows a six-digit PIN |
+| `fushi_pair_confirm` | `({pin}) -> FushiStatus`: one try per PIN; pairing replaces the server paired before |
+| `fushi_forget` | `() -> void`: deletes this computer's token (the server lists the device until it is removed there) |
+| `fushi_dictionaries` | `() -> number \| null`: how many dictionaries the paired server has; null when it doesn't say |
+| `fushi_fetch` | `({method, path, body, profile}) -> ArrayBuffer`: a request of the extension's, answered by the paired server: JSON `{status, statusText, headers}`, a line break, then the body |
+
+The extension is configured with a stand-in address, `http://fushi.invalid:19633`, and a stand-in
+token; `host/ext/fushi.js` hands its requests to `fushi_fetch`. Native sends on only the routes looking
+words up needs (`ROUTES` in `reader/fushi.rs`), only while Fushi is the dictionary and the paired
+server is the one Settings names, with the real token, a timeout per route and a 48 MiB limit.
+Pictures, fonts and stylesheets are loaded by URL, from `fushi://localhost/api/media/dictionary` and
+`/api/extension/fonts/dictionary`, which native answers from the server (`fushi::media`): nothing that
+could run there, and AVIF as PNG on Linux. Both reject with `fushi: …` when the server can't be used.
+
+`FushiStatus` is `{address, reachable, name, paired, connected, fingerprint, certificateChanged,
+latencyMs, error}`; a server that doesn't answer is an answer, and only a refused address
+(`invalid:`; plain `http://` is for loopback only) rejects. Pairing is Fushi's v2: the PIN is
+proved with an HMAC over both sides' nonces and never sent. The token and the certificate's SHA-256
+are kept in `<app data>/fushi-server.json` (mode 600 on Unix) and never reach a webview, a log or a
+diagnostic; the token is sent only to the address it was paired with, and redirects are not
+followed. A self-signed certificate is pinned when pairing and any other is refused
+(`certificateChanged`) until the reader connects again; a certificate this system trusts (a server
+behind a proxy) is checked the usual way. None of the four that pair is callable from `overlay`.
+
 ## Save dialogs
 
 A save dialog given only a file name opens in the process's working directory, which for an
@@ -2907,7 +2942,7 @@ executable detached elsewhere) and waits for `ping`.
 | Method | Params | Result |
 | --- | --- | --- |
 | `ping` | — | `{version, pid, profileDir}`. `kimochi log`, `session` and `session list` read the Log's files from the answering app's `profileDir` (a development or test build has its own), falling back to the files' profile when no app runs or its `ping` has none |
-| `status` | — | `{running, pid, version, source, cropEnabled, ocrEngine, input, dictionary, dictionaryChosen?, autoOcr, scanning, overlay, textOverlay, status, lastScan, session, profileDir}`. `dictionary` is the pop-up engine in use (`yomitanSettings.popupType`: `builtin`, `custom-api`, `hachidori`, `tenten`); in a language the stored engine cannot read (10ten: Japanese only; Hachidori: its language packs) it is `builtin` and `dictionaryChosen` is the stored choice |
+| `status` | — | `{running, pid, version, source, cropEnabled, ocrEngine, input, dictionary, dictionaryChosen?, autoOcr, scanning, overlay, textOverlay, status, lastScan, session, profileDir}`. `dictionary` is the pop-up engine in use (`yomitanSettings.popupType`: `builtin`, `custom-api`, `fushi`, `hachidori`, `tenten`); in a language the stored engine cannot read (10ten: Japanese only; Hachidori: its language packs) it is `builtin` and `dictionaryChosen` is the stored choice |
 | `settings.get` | `{key?}` | the value (defaults merged), or every setting |
 | `settings.set` | `{key, value}` | the stored value; through `apply_setting`, as `settings_set`. A write of `yomitanSettings` (whole, or a dotted key such as `yomitanSettings.popupType`) also applies the pop-up engine as Settings → Dictionary does: a chosen engine that is not downloaded starts downloading (`{check: 'dictionary-engine-download', engine, from: 'setting'}`), and the windows move to the effective engine (`dictionary-engine-follow`), then onto the chosen one when its download is ready |
 | `action` / `actions` | `{name}` / — | `actions::dispatch`; `ACTIONS` |

@@ -1,7 +1,7 @@
 /**
  * Settings → Dictionary: which dictionary engine looks words up (`DictionaryChooser`, in the shape
- * of the OCR engine chooser), and that engine's own settings in its panel. Yomitan, Hachidori and
- * 10ten keep their dictionaries and options in their own settings pages (the `dictionary`
+ * of the OCR engine chooser), and that engine's own settings in its panel. Yomitan, Hachidori,
+ * 10ten and Fushi keep their dictionaries and options in their own settings pages (the `dictionary`
  * panel); the Yomitan API (Kimochi's own pop-up over the Yomitan in the user's browser) is set up
  * here: its helper and connection (`YomitanApiStatusRows`, and the setup wizard in a dialog, which
  * opens on its own when the Yomitan API is chosen and does not answer within a couple of seconds),
@@ -59,6 +59,8 @@ import { DictionaryOpacityRow } from './DictionaryOpacityRow'
 import { useDictionarySwitch } from './useDictionarySwitch'
 import { PendingSwitchNote } from './PendingSwitchNote'
 import { DictionaryReadiness } from '../../components/DictionaryReadiness'
+import { FushiConnection } from '../../components/FushiConnection'
+import type { FushiState } from '@ui/fushi'
 import { useDictionaryReadiness } from '../../bridge/dictionaryReadiness'
 import { HachidoriPortNotice } from './HachidoriPortNotice'
 import { useHachidoriOrigin } from '../../bridge/hachidoriOrigin'
@@ -87,6 +89,7 @@ export function DictionaryTab(): ReactNode {
   } = useDictionarySwitch('settings')
   const runtime = useDictionaryReadiness(active)
   const hachidoriOrigin = useHachidoriOrigin()
+  const [fushi, setFushi] = useState<FushiState>('unset')
 
   const renderSettings = (engine: DictionaryEngine, inUse: boolean): ReactNode => {
     if (engine !== 'custom-api') {
@@ -99,6 +102,18 @@ export function DictionaryTab(): ReactNode {
             (engine === 'hachidori' && hachidoriOrigin?.session === 'unavailable' ? (
               // Its port is blocked: say why and offer the way out, not the generic failure.
               <HachidoriPortNotice origin={hachidoriOrigin} />
+            ) : engine === 'fushi' ? (
+              <>
+                <SettingsSection title="Fushi server" grouped>
+                  <FushiConnection
+                    address={yomitanSettings.fushiUrl ?? ''}
+                    onSave={(fushiUrl) => void setYomitanSettings({ ...yomitanSettings, fushiUrl })}
+                    onState={setFushi}
+                  />
+                </SettingsSection>
+                {/* Until it is connected, the rows above say what is missing. */}
+                {fushi === 'connected' && <DictionaryReadiness engine={engine} />}
+              </>
             ) : (
               <DictionaryReadiness engine={engine} />
             ))}
@@ -367,9 +382,11 @@ function AnkiLink({ engine }: { engine?: DictionaryEngine }): ReactNode {
   const description =
     engine === 'tenten'
       ? '10ten does not add Anki cards.'
-      : engine
-        ? `Set up how ${DICTIONARY_ENGINES[engine].name} adds cards.`
-        : 'Deck, note type and fields.'
+      : engine === 'fushi'
+        ? 'Your Fushi server adds the cards.'
+        : engine
+          ? `Set up how ${DICTIONARY_ENGINES[engine].name} adds cards.`
+          : 'Deck, note type and fields.'
   const open = (): void => {
     setSetting('settingsActiveTab', 'anki').catch((error) =>
       console.error('Open Settings → Anki failed:', nativeError(error).message)

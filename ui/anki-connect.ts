@@ -156,6 +156,8 @@ export type AnkiRoute =
   | 'kimochi'
   /** The engine adds the card from its own pop-up; its settings are in the engine's settings. */
   | 'engine'
+  /** The reader's own server adds the card, where that server keeps cards (Fushi). */
+  | 'server'
   /** The engine has no Anki support. */
   | 'none'
 
@@ -164,6 +166,7 @@ export const ANKI_ROUTE: Record<DictionaryEngine, AnkiRoute> = {
   hachidori: 'engine',
   tenten: 'none',
   'custom-api': 'kimochi',
+  fushi: 'server',
   // OwOtan keeps Yomitan's Anki mining (AnkiConnect) in its own pop-up and settings.
   owotan: 'engine'
 }

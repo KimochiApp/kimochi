@@ -7,7 +7,7 @@
       scripts/engine-contract.mjs): a few lines of Japanese in plain text nodes, one of them held at
       opacity 0 as the overlay holds its text while the controller reads, and each engine started
       exactly as ui/dictionary-harness.html starts it (same native stand-in, hosts and parameters:
-      ?engine=yomitan|owotan|hachidori|tenten, ?hachidori=, ?tenten=, ?fetch=proxy, ?dictionary=). The
+      ?engine=yomitan|owotan|hachidori|tenten|fushi, ?hachidori=, ?tenten=, ?fetch=proxy, ?dictionary=). The
       suite drives Read along's direct lookups through `window.__contract` and checks the engine's
       own pop-up. By hand: http://127.0.0.1:1430/app/dev/engine-contract.html?engine=tenten&fetch=proxy
       then `await __contract.lookup('kyou')` in the console. Not part of any build.
@@ -149,7 +149,19 @@
 
         /** The extension engines' pop-up, as host/ext/content.js `popupRect` measures it. */
         function extensionPopup() {
-          const { popupSelector, popupParts } = host().descriptor
+          const { popupSelector, popupParts, popupHosts } = host().descriptor
+          if (popupHosts) {
+            // Fushi: the host element is the pop-up. Readings stand between a headword's characters.
+            const popup = host().isPopupVisible() ? document.querySelector(popupSelector) : null
+            const words = popup?.shadowRoot.querySelector('#entries-container')?.cloneNode(true)
+            words?.querySelectorAll('rt').forEach((reading) => reading.remove())
+            const visible = Boolean(popup)
+            return {
+              visible,
+              rect: visible ? box(popup.getBoundingClientRect()) : null,
+              text: words?.textContent ?? null
+            }
+          }
           const root = document.querySelector(popupSelector)?.shadowRoot
           if (!root) return { visible: false, rect: null, text: null }
           let rect = null

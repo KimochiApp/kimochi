@@ -54,10 +54,10 @@ export {
 export type { DictionaryEngine, DictionaryEngineInfo, HostEngine }
 
 /** The engines the extension host runs; the others have no `__kimochiExtensionHost`. */
-export type ExtensionEngine = 'hachidori' | 'tenten'
+export type ExtensionEngine = 'hachidori' | 'tenten' | 'fushi'
 
 export const isExtensionEngine = (engine: DictionaryEngine): engine is ExtensionEngine =>
-  engine === 'hachidori' || engine === 'tenten'
+  engine === 'hachidori' || engine === 'tenten' || engine === 'fushi'
 
 /** `window.__kimochiExtensionHost` (host/ext, DICTIONARY_ENGINES.md §5.5). */
 export interface ExtensionHost {
@@ -94,8 +94,8 @@ function readMirror(): string | null {
 }
 
 /**
- * The engine whose host this document's scripts installed at document start: Yomitan, Hachidori
- * or 10ten, or `'none'` when no host installed: the selected engine was not downloaded, or it is
+ * The engine whose host this document's scripts installed at document start: Yomitan, Hachidori,
+ * 10ten or Fushi, or `'none'` when no host installed: the selected engine was not downloaded, or it is
  * the Yomitan API, which needs none (see `hostEngineOf`).
  */
 export function documentEngine(): HostEngine {

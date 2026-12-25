@@ -23,6 +23,14 @@ import { loadMessages } from './i18n.js'
 import { Router, connectRelay, localUpstream, serveRelay } from './links.js'
 import { createNetworkServer, guardPageFetch } from './network.js'
 import { installGlobals } from './frame.js'
+import {
+  PAGE_CSS,
+  createLookupGuard,
+  mediaReplies,
+  installGatewayAudio,
+  installNestedBridge,
+  installNotices
+} from './fushi.js'
 import { describe, extensionOrigin, originOf, randomId, sleep, tabIdFor, within } from './util.js'
 import { canLookUp, watchReadiness } from './readiness.js'
 
@@ -124,7 +132,13 @@ export function installApp(win, { engine, descriptor }) {
     }
     context = createExtensionContext({ win, engine, descriptor, origin, kind: 'content', link, report, captureHint })
     installGlobals(win, context.chrome)
-    guardPageFetch(win, { denied: descriptor.deniedHosts, report })
+    guardPageFetch(win, { denied: descriptor.deniedHosts, report, gateway: engine === 'fushi' })
+  }
+
+  const lookupGuard = context && engine === 'fushi' ? createLookupGuard() : null
+  if (lookupGuard) {
+    const media = mediaReplies(origin)
+    context.setReplies((message, answer) => media(message, lookupGuard.replies(message, answer)))
   }
 
   // ---------------------------------------------------------------- hub (overlay, harness)
@@ -223,6 +237,7 @@ export function installApp(win, { engine, descriptor }) {
       engine,
       chrome: context.chrome,
       publish: publishReadiness,
+      invoke,
       subscribe: (observe) => {
         hub.observeMessage = observe
       }
@@ -286,11 +301,19 @@ export function installApp(win, { engine, descriptor }) {
     installShadowSelection(win)
     // Hachidori's pop-up root, open as Kimochi reads it (content.js `installOpenPopupRoot`).
     installOpenPopupRoot(win, descriptor)
+    if (engine === 'fushi') {
+      installGatewayAudio(win)
+      installNestedBridge(win, { origin, runtimeId: context.runtimeId })
+      const style = win.document.createElement('style')
+      style.textContent = PAGE_CSS
+      ;(win.document.head ?? win.document.documentElement).append(style)
+    }
     installScope(win, { origin, popupSelector: descriptor.popupSelector, state: scopeState })
     driver = createDriver(win, {
       descriptor,
       context,
       report,
+      cancelLookups: () => lookupGuard?.cancel(),
       backgroundSender: () => ({ id: context.runtimeId, url: `${origin}/${descriptor.background.script}`, origin })
     })
     // 10ten's pop-up size (Settings → Dictionary), and every engine's opacity (Settings → Overlay).
@@ -303,6 +326,7 @@ export function installApp(win, { engine, descriptor }) {
       await new Promise((resolve) => win.document.addEventListener('DOMContentLoaded', resolve, { once: true }))
     }
     await injectContentScripts(win, { origin, descriptor, report })
+    if (engine === 'fushi') installNotices(win)
     contentRunning = true
     win.addEventListener('error', (event) => {
       if (String(event.filename ?? '').startsWith(origin)) {

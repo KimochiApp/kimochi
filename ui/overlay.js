@@ -749,8 +749,8 @@ const readEngineMirror = () => {
   }
 }
 const hostedEngine = resolveHostEngine(readEngineMirror(), window.__kimochiDictionaryEngine)
-/** Hachidori or 10ten, run by the generic extension host (`window.__kimochiExtensionHost`). */
-const extensionHosted = hostedEngine === 'hachidori' || hostedEngine === 'tenten'
+/** Hachidori, 10ten or Fushi, run by the generic extension host (`window.__kimochiExtensionHost`). */
+const extensionHosted = ['hachidori', 'tenten', 'fushi'].includes(hostedEngine)
 const extensionHost = () => window.__kimochiExtensionHost ?? null
 /** Yomitan's name, or OwOtan's (a Yomitan fork the same host runs), for what the overlay reports. */
 const yomitanHostedName = isYomitanHosted(hostedEngine) ? DICTIONARY_ENGINES[hostedEngine].name : 'Yomitan'
@@ -5673,6 +5673,11 @@ function hoverLeaveRects() {
       const usable = live(range)
       if (usable) ranges.push(usable)
     }
+  // Fushi draws its own mark, over the page: its host knows the text.
+  if (hostedEngine === 'fushi') {
+    const usable = live(extensionHost()?.matchedRange?.() ?? {})
+    if (usable) ranges.push(usable)
+  }
   const word = ranges.flatMap(rangeRects)
   const wordBox = boundingRect(word)
   const remotePopups = remoteReadingPopup && gnomeOverlay?.shared ? remoteReadingRects : []

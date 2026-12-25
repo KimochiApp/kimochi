@@ -258,10 +258,10 @@ export function resolveHookCardAppearance(
  * How `yomitanSettings.popupType` is stored. `'builtin'` (Yomitan) and `'custom-api'` predate the
  * other engines and keep their spelling, so no stored setting needs migrating.
  */
-export type PopupType = 'builtin' | 'custom-api' | 'hachidori' | 'tenten' | 'owotan'
+export type PopupType = 'builtin' | 'custom-api' | 'fushi' | 'hachidori' | 'tenten' | 'owotan'
 
 /** The dictionary engine by name, as everything but the stored setting speaks of it. */
-export type DictionaryEngine = 'yomitan' | 'hachidori' | 'tenten' | 'custom-api' | 'owotan'
+export type DictionaryEngine = 'yomitan' | 'hachidori' | 'tenten' | 'custom-api' | 'fushi' | 'owotan'
 
 /**
  * The engines Kimochi's Yomitan host runs (host/yomitan/): Yomitan, and OwOtan, a fork of Yomitan
@@ -446,6 +446,8 @@ export interface Settings {
     /** Which dictionary engine; see `DICTIONARY_ENGINES`. `'builtin'` is Yomitan. */
     popupType: PopupType
     customApiUrl: string
+    /** The Fushi server's address (`ui/fushi.ts`); empty until one is set. */
+    fushiUrl: string
   }
   ocrMode: OcrMode
   scannedTextHistory: ScanHistoryEntry[]
@@ -567,7 +569,7 @@ export const SETTINGS_DEFAULTS: Settings = {
   controllerButtons: DEFAULT_CONTROLLER_BUTTONS,
   gameModeSettings: DEFAULT_GAME_MODE_SETTINGS,
   readAlongBar: DEFAULT_READ_ALONG_BAR,
-  yomitanSettings: { popupType: 'builtin', customApiUrl: '' },
+  yomitanSettings: { popupType: 'builtin', customApiUrl: '', fushiUrl: '' },
   ocrMode: 'googlelens',
   scannedTextHistory: [],
   scannedTextFontSize: 14,
@@ -829,7 +831,20 @@ export const DICTIONARY_ENGINES: Record<DictionaryEngine, DictionaryEngineInfo> 
     runs: 'local',
     optionsPage: null
   },
-  // Last in every list while it is experimental (the chooser and onboarding list in this order).
+  // The experimental ones come last in every list (the chooser and onboarding list in this order).
+  fushi: {
+    name: 'Fushi',
+    tagline: 'Your own Fushi server',
+    description: 'Looks words up on a Fushi server, or a computer sharing its Fushi library.',
+    strengths: ['One set of dictionaries for all your devices', 'Word audio and Anki mining'],
+    requirements: 'A download of about 1 MB. Needs Fushi running on this or another computer.',
+    licence: 'GPL-3.0',
+    upstream: 'https://github.com/hajisensai/Fushi',
+    version: '3.4.2',
+    runs: 'online',
+    optionsPage: 'options.html',
+    experimental: true
+  },
   owotan: {
     name: 'OwOtan',
     tagline: 'Yomitan with a faster dictionary store',
@@ -854,6 +869,7 @@ export const EXPERIMENTAL_HINT = 'Experimental: may have rough edges.'
 const ENGINE_OF: Record<PopupType, DictionaryEngine> = {
   builtin: 'yomitan',
   'custom-api': 'custom-api',
+  fushi: 'fushi',
   hachidori: 'hachidori',
   tenten: 'tenten',
   owotan: 'owotan'
@@ -992,7 +1008,7 @@ export function resolveDictionaryEngine(
  * overlay mirrors it (DICTIONARY_ENGINES.md §2); neither the Yomitan shims nor the generic host
  * install for `'none'`.
  */
-export type HostEngine = 'yomitan' | 'hachidori' | 'tenten' | 'owotan' | 'none'
+export type HostEngine = 'yomitan' | 'hachidori' | 'tenten' | 'fushi' | 'owotan' | 'none'
 export const NO_ENGINE = 'none' as const
 
 /** What lookups say while no engine is downloaded. */

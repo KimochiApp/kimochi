@@ -64,7 +64,7 @@ pub fn defaults() -> Value {
             "sendToWebSocket": false,
             "webSocketUrl": "ws://localhost:6677"
         },
-        "yomitanSettings": { "popupType": "builtin", "customApiUrl": "", "prefetchScreen": false },
+        "yomitanSettings": { "popupType": "builtin", "customApiUrl": "", "fushiUrl": "", "prefetchScreen": false },
         // A dictionary engine waiting for its download before it is switched to ("Use when
         // downloaded"): `dictionary_switch.rs`.
         "dictionaryEnginePending": null,

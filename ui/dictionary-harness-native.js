@@ -26,15 +26,19 @@
  * default 16 KiB; each answer ends in a 0 byte, the end is a lone 1 byte), with `?ipc=<ms>` of
  * latency per call. Without it the page's own fetch is used and GitHub's CORS stops downloads.
  *
+ * `?engine=fushi&fushi=<origin>&fushi-server=<url>&fetch=proxy`: Fushi, whose look-ups a server answers. The URL
+ * takes `fushi_fetch`'s requests in native's place (scripts/capture-dictionary-previews.mjs
+ * `serveFushi` signs them); it must allow this page's origin.
+ *
  * `?frame=none`: the mining-screenshot frame source answers as before any scan.
  */
 ;(() => {
   if (window.__TAURI__ || window.__harnessNative) return
   const params = new URLSearchParams(location.search)
-  const extWindow = /^ext-(hachidori|tenten)$/.exec(params.get('window') ?? '')
+  const extWindow = /^ext-(hachidori|tenten|fushi)$/.exec(params.get('window') ?? '')
   const engine = extWindow
     ? extWindow[1]
-    : ['tenten', 'yomitan', 'owotan'].includes(params.get('engine'))
+    : ['tenten', 'fushi', 'yomitan', 'owotan'].includes(params.get('engine'))
       ? params.get('engine')
       : 'hachidori'
   const label = extWindow
@@ -44,7 +48,8 @@
       : 'overlay'
   const origins = {
     hachidori: (params.get('hachidori') ?? 'http://127.0.0.1:1440').replace(/\/+$/, ''),
-    tenten: (params.get('tenten') ?? 'http://127.0.0.1:1441').replace(/\/+$/, '')
+    tenten: (params.get('tenten') ?? 'http://127.0.0.1:1441').replace(/\/+$/, ''),
+    fushi: (params.get('fushi') ?? 'http://127.0.0.1:1442').replace(/\/+$/, '')
   }
   const HARNESS_FRAME =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAJCAIAAAC0SDtlAAAAFElEQVR4nGM4oaFBEmIY1TAoNAAADHGdgai0BAsAAAAASUVORK5CYII='
@@ -129,7 +134,9 @@
     url.searchParams.set('window', `ext-${engine}`)
     url.searchParams.set('hachidori', origins.hachidori)
     url.searchParams.set('tenten', origins.tenten)
-    for (const key of ['fetch', 'chunk', 'ipc']) if (params.has(key)) url.searchParams.set(key, params.get(key))
+    url.searchParams.set('fushi', origins.fushi)
+    for (const key of ['fushi-server', 'fetch', 'chunk', 'ipc'])
+      if (params.has(key)) url.searchParams.set(key, params.get(key))
     const existing = native.extensionWindow?.handle
     const open = existing && !existing.closed
     if (open && !reload) return { label: `ext-${engine}`, action: 'kept', url: url.href }
@@ -143,9 +150,27 @@
     return { label: `ext-${engine}`, action: open ? 'reloaded' : 'created', url: url.href }
   }
 
+  // Taken before the host replaces it with its own, which sends everything through native.
+  const pageFetch = window.fetch.bind(window)
+  /** reader/fushi.rs `fushi_fetch`: the server's answer, as one JSON line and then its body. */
+  const fushiFetch = async ({ method, path, body } = {}) => {
+    const server = params.get('fushi-server')
+    if (!server) throw Error('fushi: no server (?fushi-server=)')
+    const response = await pageFetch(new URL(path, server), {
+      method,
+      headers: body == null ? {} : { 'Content-Type': 'application/json' },
+      body: body ?? undefined
+    })
+    const { status, statusText } = response
+    const head = new TextEncoder().encode(`${JSON.stringify({ status, statusText, headers: [...response.headers] })}\n`)
+    return new Blob([head, await response.arrayBuffer()]).arrayBuffer()
+  }
+
   const commands = extWindow
-    ? { report, ext_relay: extRelay }
+    ? { report, ext_relay: extRelay, ext_fushi_fetch: fushiFetch, fushi_fetch: fushiFetch }
     : {
+        fushi_fetch: fushiFetch,
+        fushi_dictionaries: () => (params.has('fushi-server') ? 1 : null),
         storage_load: ({ extension } = {}) => JSON.parse(localStorage.getItem(storageKey(extension)) ?? '{}'),
         storage_save: ({ extension, value } = {}) => {
           localStorage.setItem(storageKey(extension), JSON.stringify(value))

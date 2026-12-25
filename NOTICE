@@ -185,6 +185,9 @@ welcome guide are in frontend/assets/engine-icons/ (README there):
     GPL-3.0-or-later; a viewBox added so it scales.
   - yomitan-api.svg: the same Yomitan icon with a curly-brace badge added by
     Kimochi (the Yomitan API), a modified version under GPL-3.0-or-later.
+  - fushi.png: Fushi's icon, fushi/assets/browser_extension/icon-128.png from
+    https://github.com/hajisensai/Fushi (commit 811fcb466b76), GPL-3.0,
+    resized to 64 px.
   - hachidori.png: Hachidori's icon, icons/hachidori-128.png from
     https://github.com/bee-san/hachidori (release 0.3.0), GPL-3.0-or-later,
     resized to 64 px.
@@ -320,6 +323,19 @@ unmodified. Its legal notices (legal.html, legal-npm.html) are part of that
 download. Corresponding source, including the Hoshidicts and MeCab sources the
 build compiles: owotan-20261109.9-0d959e46e789-source.tar.gz in the same
 folder, and the upstream tag 20261109.9.
+
+Fushi: https://github.com/hajisensai/Fushi (GPL-3.0, with additional terms under
+its section 7: ADDITIONAL_TERMS.md), by hajisensai. Not included in Kimochi.
+Its browser extension ("Fushi Reader Bridge") ships inside its app, so Kimochi
+packs it, unmodified, from the upstream tag v3.4.2 (commit
+dc08f81f08b3ddea61478a5a9043da1c5c5f0189) with scripts/build-fushi.mjs, with
+its licence and additional terms beside it. When you choose Fushi, Kimochi
+downloads that package (asset fushi-v3.4.2-dc08f81f08b3-chrome.zip, SHA-256
+8bb64224eb0005b23dd1ee209a21dfe9d5a4e2a8a80cc92f79e6115722584d2a) from
+https://downloads.kimochiapp.com/extensions/fushi/v3.4.2/ and runs it
+unmodified. Corresponding source: fushi-v3.4.2-dc08f81f08b3-source.tar.gz in the
+same folder, and the upstream tag v3.4.2. Kimochi is not affiliated with or
+endorsed by Fushi or its authors. The Fushi server is not part of Kimochi.
 
 
 Text hookers (Windows; downloaded on demand, not bundled)

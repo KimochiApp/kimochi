@@ -109,7 +109,7 @@ fn extract_request_bytes(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, Strin
     }
 }
 
-fn convert_cached(content: &[u8]) -> Result<Vec<u8>, String> {
+pub fn convert_cached(content: &[u8]) -> Result<Vec<u8>, String> {
     if content.is_empty() || content.len() > 32 * 1024 * 1024 {
         return Err("Dictionary AVIF must be between 1 byte and 32 MiB".into());
     }

@@ -37,7 +37,7 @@ import {
   extensionHost,
   isYomitanHosted
 } from '../bridge/dictionaryEngine'
-import { documentPlaceholder } from '../bridge/dictionaryEngine'
+import { DICTIONARY_ENGINES, documentPlaceholder } from '../bridge/dictionaryEngine'
 import { useDictionaryReadiness } from '../bridge/dictionaryReadiness'
 
 const LABEL_ATTRIBUTE = 'data-kimochi-panel'
@@ -142,9 +142,7 @@ export async function preloadPanelDictionary(label: string): Promise<PanelDictio
     const adapter = extensionAdapter()
     if (!adapter) {
       console.warn(`[panel] the ${engine} extension host is not installed in this window`)
-      relay = Promise.reject(
-        new Error(`The ${engine === 'tenten' ? '10ten' : 'Hachidori'} host did not load in this window.`)
-      )
+      relay = Promise.reject(new Error(`The ${DICTIONARY_ENGINES[engine].name} host did not load in this window.`))
       relay.catch(() => undefined)
       return null
     }

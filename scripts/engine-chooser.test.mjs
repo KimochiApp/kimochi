@@ -134,7 +134,7 @@ test('every engine has a picture, and every picture file exists', async () => {
   for (const mode of Object.keys(OCR_MODES)) {
     assert.match(source, new RegExp(`\\n  ${mode}: \\{`), `OCR engine ${mode} has no picture`)
   }
-  for (const engine of ['yomitan', "'custom-api'", 'hachidori', 'tenten', 'owotan']) {
+  for (const engine of ['yomitan', "'custom-api'", 'fushi', 'hachidori', 'tenten', 'owotan']) {
     assert.match(source, new RegExp(`\\n  ${engine}: \\{`), `dictionary engine ${engine} has no picture`)
   }
   const files = [...source.matchAll(/from '\.\.\/assets\/engine-icons\/([^']+)'/g)].map((match) => match[1])

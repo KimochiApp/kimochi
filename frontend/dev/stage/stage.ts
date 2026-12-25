@@ -588,8 +588,7 @@ const controller = createController({
     return !popup.hidden
   },
   notebook: notebook ?? undefined,
-  popupFocusable: () =>
-    Boolean(notebook?.active) || popupType === 'yomitan' || popupType === 'owotan' || popupType === 'hachidori',
+  popupFocusable: () => Boolean(notebook?.active) || ['yomitan', 'owotan', 'hachidori', 'fushi'].includes(popupType),
   redraw: () => draw(),
   dictionary: () => null,
   popupType: () => (popupType === 'yomitan' ? 'builtin' : popupType),

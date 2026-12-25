@@ -1,4 +1,4 @@
-//! The dictionary engines (Yomitan, Hachidori, 10ten), downloaded on demand instead of bundled.
+//! The dictionary engines (Yomitan, Hachidori, 10ten, Fushi, OwOtan), downloaded on demand instead of bundled.
 //!
 //! Kimochi's binary carries no engine. Each is pinned to one upstream GitHub release by
 //! `extensions/<id>.source.json` (asset URL, SHA-256, size) and `extensions/<id>.sha256.json`
@@ -70,7 +70,7 @@ use std::{
 };
 
 /// Every engine the store can download, in the order onboarding offers them.
-pub const IDS: &[&str] = &["yomitan", "hachidori", "tenten", "owotan"];
+pub const IDS: &[&str] = &["yomitan", "hachidori", "tenten", "fushi", "owotan"];
 
 /// The engines served at the app origin root, one at a time: Yomitan, and OwOtan, a Yomitan fork
 /// that Kimochi's Yomitan host runs (ui/settings.ts `isYomitanHosted`). Their releases share
@@ -97,6 +97,12 @@ const PINS: &[(&str, &str, &str, &str)] = &[
         include_str!("../../extensions/tenten.source.json"),
         include_str!("../../extensions/tenten.sha256.json"),
         include_str!("../../extensions/tenten.previous.json"),
+    ),
+    (
+        "fushi",
+        include_str!("../../extensions/fushi.source.json"),
+        include_str!("../../extensions/fushi.sha256.json"),
+        include_str!("../../extensions/fushi.previous.json"),
     ),
     (
         "owotan",
@@ -2177,12 +2183,16 @@ mod tests {
         assert!(engines["yomitan"].files.contains_key("js/comm/api.js"));
         for engine in engines.values() {
             engine.previous();
-            // Upstream's own release, or (OwOtan, which publishes no Chrome build) the one Kimochi
-            // builds from its tag (scripts/build-owotan.mjs) and hosts beside its mirror.
-            assert!(
-                engine.pin.asset.url.starts_with("https://github.com/")
-                    || engine.pin.asset.url.starts_with("https://downloads.kimochiapp.com/extensions/owotan/")
-            );
+            // Upstream's own release, or (OwOtan and Fushi, which publish no Chrome build to
+            // download) the one Kimochi builds from its tag (scripts/build-owotan.mjs,
+            // build-fushi.mjs) and hosts beside its mirror.
+            let hosted = ["owotan", "fushi"].contains(&engine.pin.id.as_str())
+                && engine
+                    .pin
+                    .asset
+                    .url
+                    .starts_with(&format!("https://downloads.kimochiapp.com/extensions/{}/", engine.pin.id));
+            assert!(hosted || engine.pin.asset.url.starts_with("https://github.com/"));
             assert!(engine.pin.asset.size > 1_000_000);
         }
         // The scheme engines are a subset of the downloadable ones.

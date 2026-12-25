@@ -33,7 +33,9 @@ kimochi-capture = { path = "../capture-core" }
 # Chrome Screen AI (screen_ai.rs): the worker's pipe protocol, result decoding and finding a copy.
 # Only the library half; Google's library itself is loaded by the worker binary, never here.
 kimochi-screenai = { path = "../screenai" }
-reqwest = { version = "0.12", features = ["blocking", "gzip", "json", "multipart"] }
+reqwest = { version = "0.12", features = ["blocking", "gzip", "json", "multipart", "rustls-tls-manual-roots"] }
+# Pins a Fushi server's self-signed certificate (reader/fushi.rs). Already in the lock file.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 base64 = "0.22"
 # Verifies downloaded OCR models (model_store.rs). Already in the lock file via Tauri.
 sha2 = "0.10"

@@ -1,0 +1,23 @@
+{
+  "id": "fushi",
+  "name": "Fushi",
+  "upstream": "https://github.com/hajisensai/Fushi",
+  "license": "GPL-3.0",
+  "version": "3.4.2",
+  "tag": "v3.4.2",
+  "commit": "dc08f81f08b3ddea61478a5a9043da1c5c5f0189",
+  "released": "2026-11-29",
+  "build": {
+    "repository": "https://github.com/hajisensai/Fushi",
+    "tag": "v3.4.2",
+    "commit": "dc08f81f08b3ddea61478a5a9043da1c5c5f0189",
+    "recipe": "scripts/build-fushi.mjs"
+  },
+  "asset": {
+    "url": "https://downloads.kimochiapp.com/extensions/fushi/v3.4.2/fushi-v3.4.2-dc08f81f08b3-chrome.zip",
+    "sha256": "8bb64224eb0005b23dd1ee209a21dfe9d5a4e2a8a80cc92f79e6115722584d2a",
+    "size": 1249296
+  },
+  "unpack": {},
+  "sourceArchive": "https://downloads.kimochiapp.com/extensions/fushi/v3.4.2/fushi-v3.4.2-dc08f81f08b3-source.tar.gz"
+}

@@ -21,6 +21,7 @@ import { DICTIONARY_ENGINES, type DictionaryEngine } from '../bridge/dictionaryE
 import yomitan from '../assets/engine-icons/yomitan.svg'
 import yomitanApi from '../assets/engine-icons/yomitan-api.svg'
 import hachidori from '../assets/engine-icons/hachidori.png'
+import fushi from '../assets/engine-icons/fushi.png'
 import tenten from '../assets/engine-icons/tenten.svg'
 import owotan from '../assets/engine-icons/owotan.png'
 import { OCR_PICTURES, type Picture } from './enginePictures'
@@ -29,6 +30,7 @@ import './engine-icon.css'
 const DICTIONARY_PICTURES: Record<DictionaryEngine, Picture> = {
   yomitan: { src: yomitan },
   'custom-api': { src: yomitanApi },
+  fushi: { src: fushi },
   hachidori: { src: hachidori, tile: true },
   tenten: { src: tenten },
   owotan: { src: owotan }

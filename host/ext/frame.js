@@ -19,6 +19,7 @@ import { probeClaims, storeMarker } from './persistence.js'
 import { describe, platformInfo, randomId, within } from './util.js'
 import { extCommand } from './primitives.js'
 import { installPage } from './page.js'
+import { installFushiPage, installGatewayAudio, mediaReplies } from './fushi.js'
 import { installBlobBridge } from './blob-bridge.js'
 import { installRelayLink } from './relay-link.js'
 import { installSpeechSynthesis, needsSpeechSynthesis } from './speech-synthesis.js'
@@ -141,7 +142,13 @@ export function installFrame(win, { engine, descriptor }) {
     })
   }
 
+  if (engine === 'fushi' && kind === 'page') {
+    context.setReplies(mediaReplies(origin))
+    installFushiPage(win, { report })
+  }
+
   if (kind === 'offscreen') {
+    if (engine === 'fushi') installGatewayAudio(win)
     if (descriptor.engineStorage === 'idbfs') keepEngineOnIdbfs(win)
     // The settings page's files and backups reach the engine through here (blob-bridge.js).
     if (engine === 'hachidori') installBlobBridge(win, context.events)
@@ -269,18 +276,28 @@ async function startBackground(win, { origin, descriptor, context, upstream, rep
     base.dataset.kimochiExtension = 'base'
     ;(doc.head ?? doc.documentElement).prepend(base)
   }
+  // A worker's `importScripts`, whose files were loaded ahead of the script that asks for them.
+  const imports = descriptor.background.imports ?? []
+  if (imports.length) win.importScripts = () => {}
   const src = `${origin}/${descriptor.background.script}`
   const present = [...win.document.scripts].some((s) => s.src === src)
   if (!present) {
     try {
-      await new Promise((resolve, reject) => {
-        const script = win.document.createElement('script')
-        if (descriptor.background.type === 'module') script.type = 'module'
-        script.src = src
-        script.onload = () => resolve()
-        script.onerror = () => reject(Error(`Background script ${descriptor.background.script} failed to load`))
-        win.document.head.append(script)
-      })
+      await Promise.all(
+        [...imports, descriptor.background.script].map(
+          (file) =>
+            new Promise((resolve, reject) => {
+              const script = win.document.createElement('script')
+              if (descriptor.background.type === 'module') script.type = 'module'
+              // Fetched together, run in this order.
+              else script.async = false
+              script.src = `${origin}/${file}`
+              script.onload = () => resolve()
+              script.onerror = () => reject(Error(`Background script ${file} failed to load`))
+              win.document.head.append(script)
+            })
+        )
+      )
     } catch (error) {
       report({ check: 'ext-host-background-failed', error: describe(error) })
       void upstream.call('failed', { error: describe(error) }).catch(() => {})

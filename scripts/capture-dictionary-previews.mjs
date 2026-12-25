@@ -3,8 +3,8 @@
  * Captures the dictionary chooser's preview thumbnails (frontend/assets/dictionary-previews/):
  * each engine's real pop-up over one line of game dialogue, light and dark, in headless Chrome.
  *
- *   npm run capture:dictionary-previews -- [--engine yomitan,hachidori,tenten,custom-api,owotan]
- *     [--theme light,dark] [--dicts <dir>] [--api <url> | --offline] [--out <dir>] [--port <n>]
+ *   npm run capture:dictionary-previews -- [--engine yomitan,hachidori,tenten,custom-api,fushi,owotan]
+ *     [--theme light,dark] [--dicts <dir>] [--api <url> | --offline] [--fushi <url>] [--out <dir>] [--port <n>]
  *
  * What runs (nothing touches the desktop or the installed app):
  *
@@ -33,6 +33,10 @@
  *   scripts/fixtures/dictionary-previews/yomitan-api.json; `--offline`, or an unreachable API,
  *   replays that recording.
  *
+ * - Fushi looks words up on a Fushi server: `--fushi` (default https://127.0.0.1:38765), with a
+ *   paired device's token in $KIMOCHI_FUSHI_TOKEN. `serveFushi` signs the requests, so no page sees
+ *   the token, and refuses an answer with another dictionary's entries.
+ *
  * Only JMdict and CC100 content is shown: glossaries and frequencies from other dictionaries in
  * the API answer are left out (`apiPayload`), so the committed images and recording carry nothing
  * but JMdict (EDRDG licence, attributed in the folder's README) and CC100 frequencies.
@@ -42,10 +46,19 @@ import os from 'node:os'
 import path from 'node:path'
 import { evaluate, launchChrome, waitFor } from './cdp.mjs'
 import { ANKI_FIELDS_REQUEST, SCENE, apiPayload } from './dictionary-previews.mjs'
-import { TENTEN_TEXT, excerpts, importIntoHachidori, root, serveFiles, sleep, startServers } from './engine-browser.mjs'
+import {
+  TENTEN_TEXT,
+  excerpts,
+  importIntoHachidori,
+  root,
+  serveFiles,
+  serveFushi,
+  sleep,
+  startServers
+} from './engine-browser.mjs'
 import { ensureExtension } from './sync-extension.mjs'
 
-const ENGINES = ['yomitan', 'hachidori', 'tenten', 'custom-api', 'owotan']
+const ENGINES = ['yomitan', 'hachidori', 'tenten', 'custom-api', 'fushi', 'owotan']
 /** Yomitan, and OwOtan: the Yomitan fork that runs on the same host, the same way. */
 const yomitanHosted = (engine) => engine === 'yomitan' || engine === 'owotan'
 const THEMES = ['light', 'dark']
@@ -73,6 +86,7 @@ function options(argv) {
     dicts: path.resolve(value('--dicts', process.env.KIMOCHI_YOMITAN_DICTS ?? path.join(root, '..', 'yomitan-dicts'))),
     api: value('--api', 'http://127.0.0.1:19633').replace(/\/+$/, ''),
     offline: argv.includes('--offline'),
+    fushi: value('--fushi', 'https://127.0.0.1:38765'),
     out: path.resolve(value('--out', path.join(root, 'frontend/assets/dictionary-previews'))),
     port: Number(value('--port', process.env.KIMOCHI_DEV_PORT ?? 1470)),
     tentenWait: Number(value('--tenten-wait', 300)) * 1000
@@ -169,7 +183,9 @@ async function capture(browser, { engine, theme, origins, data, opts }) {
     url.searchParams.set('theme', theme)
     url.searchParams.set('hachidori', origins.hachidori)
     url.searchParams.set('tenten', origins.tenten)
-    if (engine === 'tenten') url.searchParams.set('fetch', 'proxy')
+    url.searchParams.set('fushi', origins.fushi)
+    if (engine === 'fushi') url.searchParams.set('fushi-server', data.fushi.url)
+    if (engine === 'tenten' || engine === 'fushi') url.searchParams.set('fetch', 'proxy')
     if (yomitanHosted(engine))
       for (const dictionary of data.dictionaries) url.searchParams.append('dictionary', dictionary.url)
     if (engine === 'custom-api') url.searchParams.set('popup', `${origins.preview}/dev/reader-popup.html`)
@@ -282,11 +298,11 @@ async function capture(browser, { engine, theme, origins, data, opts }) {
 async function main() {
   const opts = options(process.argv.slice(2))
   await mkdir(opts.out, { recursive: true })
-  for (const id of ['yomitan', 'hachidori', 'tenten', 'owotan']) await ensureExtension(id, { log })
+  for (const id of ['yomitan', 'hachidori', 'tenten', 'fushi', 'owotan']) await ensureExtension(id, { log })
 
   const results = []
   const skipped = []
-  const data = { dictionaries: [], hachidoriImported: false, api: null }
+  const data = { dictionaries: [], hachidoriImported: false, api: null, fushi: null }
   const temp = await mkdtemp(path.join(os.tmpdir(), 'kimochi-previews-'))
   const cleanup = []
   try {
@@ -323,6 +339,17 @@ async function main() {
           why: `no Yomitan API and no recording (${error.message})`
         })
         engines = engines.filter((engine) => engine !== 'custom-api')
+      }
+    }
+
+    if (engines.includes('fushi')) {
+      const token = process.env.KIMOCHI_FUSHI_TOKEN
+      if (token) {
+        data.fushi = await serveFushi(opts.fushi, token, { allowed, log })
+        cleanup.push(data.fushi.close)
+      } else {
+        skipped.push({ engine: 'fushi', why: 'no $KIMOCHI_FUSHI_TOKEN for a Fushi server (see the header)' })
+        engines = engines.filter((engine) => engine !== 'fushi')
       }
     }
 

@@ -105,6 +105,13 @@ export const ACKNOWLEDGEMENTS: readonly AcknowledgementGroup[] = [
         url: 'https://github.com/AuroraWright/owotan'
       },
       {
+        id: 'fushi',
+        name: 'Fushi',
+        role: 'Reading app with a dictionary server of its own. Kimochi can look words up on yours. Experimental.',
+        license: 'GPL-3.0',
+        url: 'https://github.com/hajisensai/Fushi'
+      },
+      {
         id: 'jitendex',
         name: 'Jitendex',
         role: 'The initial dictionary we offer for Yomitan in the app.',

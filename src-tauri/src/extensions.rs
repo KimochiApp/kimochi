@@ -1,4 +1,4 @@
-//! The native half of the dictionary extensions (Hachidori, 10ten): their custom-scheme
+//! The native half of the dictionary extensions (Hachidori, 10ten, Fushi): their custom-scheme
 //! origins, which engine is active, their storage files and the generic host script.
 //! The contract is DICTIONARY_ENGINES.md §2, §4 and §6. No extension knowledge beyond
 //! ids and file serving lives here; everything that adapts an extension is `host/ext/`.
@@ -12,7 +12,7 @@ use tauri::Manager;
 
 /// The extension engines, by id. Each id is also its URI scheme. (Yomitan is not one: it is
 /// served at the app origin root; `extension_store::IDS` lists every downloadable engine.)
-pub const IDS: &[&str] = &["hachidori", "tenten"];
+pub const IDS: &[&str] = &["hachidori", "tenten", "fushi"];
 
 /// The host engine when no engine can run: the selected one is not downloaded (a first run that
 /// skipped the choice, a removed download, a pin bump still downloading). Neither the Yomitan
@@ -51,11 +51,19 @@ pub fn background_url(id: &str) -> String {
 /// command: the host there only relays to the overlay's hub (`ext_relay`), reports
 /// diagnostics (`report`) and sends the extension's AnkiConnect requests on
 /// (`anki_connect_relay`, which only carries AnkiConnect's request shape). Storage,
-/// capture and window commands are the hub's, in the overlay. Plugin commands are not app
+/// capture and window commands are the hub's, in the overlay. `fushi_fetch` sends the Fushi
+/// extension's requests to the paired server, and carries only what a dictionary needs. Plugin commands are not app
 /// commands: `capabilities/extension-windows.json` grants these windows event listening and the
 /// scoped plugin-http and nothing more.
-pub const EXTENSION_WINDOW_COMMANDS: &[&str] =
-    &["ext_relay", "ext_relay_listen", "ext_relay_bytes", "ext_relay_ws_info", "report", "anki_connect_relay"];
+pub const EXTENSION_WINDOW_COMMANDS: &[&str] = &[
+    "ext_relay",
+    "ext_relay_listen",
+    "ext_relay_bytes",
+    "ext_relay_ws_info",
+    "report",
+    "anki_connect_relay",
+    "fushi_fetch",
+];
 
 /// The invoke guard's decision for `command` from the webview `label`.
 pub fn command_allowed(label: &str, command: &str) -> Result<(), String> {
@@ -67,7 +75,7 @@ pub fn command_allowed(label: &str, command: &str) -> Result<(), String> {
 }
 
 /// The engine *host* `yomitanSettings.popupType` selects: `'builtin'` (and anything missing or
-/// malformed) is Yomitan; `hachidori`, `tenten` and `owotan` (the Yomitan fork the Yomitan host
+/// malformed) is Yomitan; `hachidori`, `tenten`, `fushi` and `owotan` (the Yomitan fork the Yomitan host
 /// runs, `extension_store::APP_ORIGIN_ENGINES`) pass through. `'custom-api'` needs no host
 /// ([`NONE`]): the Yomitan API pop-up splits words and looks them up through the browser's
 /// Yomitan over its API, and the overlay installs its lookup hook without any extension
@@ -496,6 +504,18 @@ pub fn respond(
     let mut response = isolation_headers(id, isolate)
         .into_iter()
         .fold(response, |response, (name, value)| response.header(name, value));
+    if id == "fushi" && crate::reader::fushi::is_media(request.uri().path()) {
+        let (status, mime, body) = crate::reader::fushi::media(request.uri());
+        return response
+            .status(status)
+            .header("Content-Type", mime)
+            .header("Content-Length", body.len())
+            // Another computer's bytes at the extension's origin: an SVG opened as a page runs nothing.
+            .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+            .header("X-Content-Type-Options", "nosniff")
+            .body(body)
+            .unwrap_or_default();
+    }
     match lookup(app, id, request.uri().path()) {
         Some(asset) => {
             let head = request.method() == tauri::http::Method::HEAD;
@@ -1058,6 +1078,7 @@ mod tests {
         assert_eq!(engine_for(Some(&json!("custom-api"))), NONE);
         assert_eq!(engine_for(Some(&json!("hachidori"))), "hachidori");
         assert_eq!(engine_for(Some(&json!("tenten"))), "tenten");
+        assert_eq!(engine_for(Some(&json!("fushi"))), "fushi");
         assert_eq!(engine_for(Some(&json!("rikaikun"))), "yomitan");
     }
 
@@ -1154,7 +1175,8 @@ mod tests {
         assert!(script.contains("var e=\"tenten\";"));
         assert!(script.contains("window.__kimochiDictionaryEngine=e;"));
         let origins = format!(
-            "var o={{\"hachidori\":\"{}\",\"tenten\":\"{}\"}};",
+            "var o={{\"fushi\":\"{}\",\"hachidori\":\"{}\",\"tenten\":\"{}\"}};",
+            crate::platform::extension_origin("fushi"),
             crate::platform::extension_origin("hachidori"),
             crate::platform::extension_origin("tenten")
         );

@@ -126,7 +126,10 @@ export function createExtensionContext({
       }
     }
   }
+  /** What becomes of an answer on its way to the content scripts (`setReplies`); as it came unless set. */
+  let replies = null
   const heard = (message, answer) => {
+    if (replies) answer = replies(message, answer)
     if (kind !== 'content' || !replyListeners.size) return answer
     tell({ phase: 'sent', message })
     return Promise.resolve(answer).then(
@@ -657,6 +660,10 @@ export function createExtensionContext({
      */
     setInbound(rewrite) {
       inbound = rewrite
+    },
+    /** `rewrite(message, answer)`: the promise its sender gets for a message (app.js, Fushi). */
+    setReplies(rewrite) {
+      replies = rewrite
     },
     setMessages(state) {
       i18nState = state
