@@ -1478,9 +1478,35 @@ async fn linux_window_geometry(
     }
 }
 
+/// Whether the overlay page has the region editor's keys (`region_keys`).
+static REGION_KEYS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The overlay page is going away (a dictionary change reloads it): give back the keys its region
+/// editor or controller menu had. The page can't any more, and they would stay taken from every
+/// other app.
+fn release_overlay_keys(app: &tauri::AppHandle) {
+    let region = REGION_KEYS_ON.load(std::sync::atomic::Ordering::SeqCst);
+    let navigation = gamepad::navigating();
+    if !region && !navigation {
+        return;
+    }
+    if region {
+        if let Err(error) = region_keys(app.clone(), false) {
+            eprintln!("Region editor keys: {error}");
+        }
+    }
+    if navigation {
+        gamepad::set_navigation(app, false, false);
+    }
+    if let Some(service) = app.try_state::<Shared>() {
+        record(app, &service, json!({ "check": "overlay-keys-released", "region": region, "navigation": navigation }));
+    }
+}
+
 /// Route Escape and Return to the region editor while it is open; see `hotkeys::set_region_keys`.
 #[tauri::command]
 fn region_keys(app: tauri::AppHandle, on: bool) -> Reply<Value> {
+    REGION_KEYS_ON.store(on, std::sync::atomic::Ordering::SeqCst);
     game_pause::send(if on {
         game_pause::Input::Hold(game_pause::Reason::RegionEditor)
     } else {
@@ -3839,6 +3865,9 @@ fn main() {
                     let previous = service.relay_channels.lock().unwrap().remove(webview.label());
                     drop(previous);
                     release_frame_pins(&service, webview.label());
+                }
+                if webview.label() == OVERLAY {
+                    release_overlay_keys(webview.app_handle());
                 }
             }
         })
