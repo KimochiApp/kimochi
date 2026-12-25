@@ -1,7 +1,7 @@
 #!/bin/bash
 # Host side of the headless GNOME rig: the Kimochi Shell extension and the native Mutter capture
 # driver on each GNOME release. See README.md.
-#   run.sh image [41..45|all]   build kimochi-gnome:f<N> (Fedora N; 41=GNOME 47 … 45=GNOME 51)
+#   run.sh image [40..45|all]   build kimochi-gnome:f<N> (Fedora N; 40=GNOME 46 … 45=GNOME 51)
 #   run.sh up <N>               (re)start headless GNOME Shell with the extension installed
 #                               env: WIDTH HEIGHT OUTPUTS=2 RIG_NO_EXTENSION=1
 #   run.sh x <cmd...>           run a command inside the session
@@ -34,7 +34,7 @@ check() { local what=$1; shift; if "$@"; then echo "ok   $what"; else echo "FAIL
 cmd=${1:-}; shift || true
 case "$cmd" in
   image)
-    vs=${1:-all}; [ "$vs" = all ] && vs="41 42 43 44 45"
+    vs=${1:-all}; [ "$vs" = all ] && vs="40 41 42 43 44 45"
     for v in $vs; do podman build --build-arg FEDORA="$v" -t "kimochi-gnome:f$v" "$HERE"; done ;;
   up)
     v=${1:?Fedora release}
@@ -110,6 +110,10 @@ PY
     check "Track bind by Mutter id" grep -q '^bind {' <<<"$out"
     check "Present/Clear" grep -q 'clear ok' <<<"$out"
 
+    step "annotation surface: stays up, and clicks land where its input region says"
+    ext Windows "{\"operation\":\"activate\",\"id\":\"$wid\"}" >/dev/null
+    check "surface" inside timeout 60 python3 "$HERE/surface.py" "wayland:window:$wid:$pid" "$RIG/log/target-wl.log"
+
     step "shell log"
     grep -iE "kimochi|JS ERROR|TypeError|ReferenceError|is not a function|deprecated" "$RIG/log/gnome-shell.log" | grep -v 'Xwayland' | head -20 || true
     check "no Kimochi errors in the shell log" bash -c '! grep -iE "JS ERROR|TypeError|ReferenceError|Kimochi update failed" "$0"' "$RIG/log/gnome-shell.log"
@@ -121,7 +125,8 @@ PY
     inside bash -c 'nohup python3 '"$REPO"'/scripts/e2e-kde/target.py 1000 560 "Rig Game" > "$RIG/log/target.log" 2>&1 &'
     sleep 2
     inside bash -c 'nohup "$0" > "$RIG/log/kimochi.log" 2>&1 &' "$APP"
-    for _ in $(seq 90); do k status --json >/dev/null 2>&1 && break; sleep 1; done
+    # `status` answers without a running app too; `source list` needs one.
+    for _ in $(seq 90); do k source list >/dev/null 2>&1 && break; sleep 1; done
     check "app chose the native mutter driver" grep -q 'Wayland capture: native driver mutter' "$RIG/log/kimochi.log"
     sources=$(k source list); echo "$sources"
     id=$(grep -oE 'wayland:window:[0-9]+:[0-9]+' <<<"$(grep 'Rig Game' <<<"$sources")" | head -1)
@@ -138,6 +143,13 @@ PY
     st=$(ext Status | unwrap)
     echo "$st" | grep -oE '"(words|painted)":[a-z0-9]+|"method":"[a-z]+"' | tr '\n' ' '; echo
     check "overlay bound natively and painted on the game" bash -c '[[ "$0" == *"\"method\":\"native\""* && "$0" == *"\"painted\":true"* ]]' "$st"
+    # Not only once: an overlay the Shell refuses can flash up before the app takes it away.
+    steady=0
+    for _ in $(seq 15); do ext Status | grep -q '"painted":true' && steady=$((steady + 1)); sleep 0.2; done
+    check "overlay stays painted ($steady of 15 samples)" test "$steady" = 15
+    refused=$(inside bash -c 'grep -h gnome-overlay-error ~/.local/share/dev.kimochi.app/evidence.jsonl' | tail -n 1 || true)
+    check "the Shell accepted every overlay request" test -z "$refused"
+    [ -z "$refused" ] || echo "$refused"
     step "closing the game clears the source"
     inside pkill -f 'target.py 1000 560' || true
     cleared=

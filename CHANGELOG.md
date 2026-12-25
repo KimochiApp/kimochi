@@ -21,6 +21,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - Steam Deck and Bazzite: **Notebook** cards now show in Gaming Mode, over the game and in the Log. Before, looking up a Notebook name or term there showed nothing unless the dictionary was set to full screen. The **Yomitan API**'s pop-ups, which had the same problem, show there too. Thanks to Sayash for the report!
 - Gaming Mode (Steam Deck, Bazzite and other SteamOS-like systems): the editor for choosing the OCR area now shows every time you open it. After its first use it could open invisibly: it reacted to buttons, but nothing of it was on the screen. Thanks to Sayash for the report!
 - Command line: `kimochi overlay hide` now also closes Read along or the controller menu. Before, the overlay could come straight back and keep the controller.
+- **GNOME 49, 50 and 51**: the overlay works again. Text boxes didn't appear over the game, or flashed up and vanished, so nothing could be looked up there.
 
 ## [1.5.6] - 2026-12-23
 
