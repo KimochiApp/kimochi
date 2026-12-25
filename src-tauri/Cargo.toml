@@ -1,6 +1,6 @@
 [package]
 name = "kimochi"
-version = "1.5.6"
+version = "1.5.7"
 edition = "2021"
 license = "GPL-3.0-only"
 [build-dependencies]

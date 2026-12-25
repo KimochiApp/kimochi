@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+## [1.5.7] - 2026-12-25
+
 ### Added
 
 - New experimental dictionary engine: **Fushi**. If you run a [Fushi](https://github.com/hajisensai/Fushi) server, or share your library from the Fushi app, Kimochi can look words up with its dictionaries in Fushi's own pop-up, with its pictures, word audio, pitch accents and card mining. Choose it in Settings → Dictionary, or when you first set Kimochi up, enter the server's address, and connect with the PIN it shows. Thanks to foob2483 for the idea!
