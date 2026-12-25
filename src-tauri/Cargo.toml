@@ -157,6 +157,8 @@ bitflags = "2"
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # A fake compositor for the `xx-hotkey-v1` backend's tests (shortcuts/xx_hotkey.rs).
 wayland-server = "0.31"
+# The X11 key release test (hotkeys.rs): the version tauri-plugin-global-shortcut uses.
+global-hotkey = "0.8"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 # macOS coordinates instances itself (platform/macos/instance.rs).

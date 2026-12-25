@@ -23,6 +23,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - Gaming Mode (Steam Deck, Bazzite and other SteamOS-like systems): the editor for choosing the OCR area now shows every time you open it. After its first use it could open invisibly: it reacted to buttons, but nothing of it was on the screen. Thanks to Sayash for the report!
 - Command line: `kimochi overlay hide` now also closes Read along or the controller menu. Before, the overlay could come straight back and keep the controller.
 - **GNOME 49, 50 and 51**: the overlay works again. Text boxes didn't appear over the game, or flashed up and vanished, so nothing could be looked up there.
+- Linux (X11): the **Space** key works in other apps again after a Quick Shot or selecting a region, and so does the **Right arrow** after the radial menu. Kimochi used to hold on to them, often until you closed it. Thanks to NekoNyaa for the report!
+- Changing the dictionary while a Quick Shot, the region editor or the radial menu is open no longer leaves Escape, Enter, Space or the arrow keys taken from your other apps.
 
 ## [1.5.6] - 2026-12-23
 

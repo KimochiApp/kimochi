@@ -41,6 +41,27 @@ pub fn suspended() -> bool {
     lock().suspended
 }
 
+/// A shortcut nobody presses, only ever released: see `flush_releases`.
+#[cfg(target_os = "linux")]
+const FLUSH_SHORTCUT: &str = "Control+Alt+Shift+Super+F24";
+
+/// Make the shortcuts released so far take effect; call it after the last `unregister`.
+///
+/// On X11, `global-hotkey` leaves its ungrab requests in its connection's write buffer, and they
+/// reach the X server only with its next request that waits for a reply. Without one, the last
+/// key released stays grabbed: Space, after the region editor, reached no other app until
+/// Kimochi quit. Releasing any shortcut starts with such a request (a keymap lookup), so release
+/// one that is never registered.
+#[cfg(target_os = "linux")]
+fn flush_releases(app: &tauri::AppHandle) {
+    if let Ok(shortcut) = Shortcut::from_str(FLUSH_SHORTCUT) {
+        let _ = app.global_shortcut().unregister(shortcut);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn flush_releases(_app: &tauri::AppHandle) {}
+
 /// Re-register every enabled shortcut. Failures are reported per key rather than
 /// aborting the set, so one bad accelerator cannot disable the others silently.
 ///
@@ -58,6 +79,7 @@ pub fn apply(app: &tauri::AppHandle, settings: &Arc<Settings>) -> Value {
     // That also took the region editor's and the controller menu's keys; put back any
     // still in use.
     let _ = sync_keys(app);
+    flush_releases(app);
     if registry.suspended {
         return json!({ "registered": [], "failed": [], "suspended": true });
     }
@@ -97,6 +119,7 @@ pub fn suspend(app: &tauri::AppHandle, settings: &Arc<Settings>, on: bool) -> Va
         for shortcut in registry.active.drain(..) {
             let _ = shortcuts.unregister(shortcut);
         }
+        flush_releases(app);
         drop(registry);
         // Safety net: never leave the shortcuts off if nobody restores them.
         let app = app.clone();
@@ -273,6 +296,7 @@ fn sync_keys(app: &tauri::AppHandle) -> Result<(), String> {
     }
     let _serial = KEYS_SYNC.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let shortcuts = app.global_shortcut();
+    let mut released = false;
     for key in ["Escape", "Enter", "Space", "Up", "Down", "Left", "Right"] {
         let parsed = Shortcut::from_str(key).map_err(|e| e.to_string())?;
         let wanted = (REGION_KEYS.load(Ordering::SeqCst) && REGION_KEY_NAMES.contains(&key))
@@ -281,6 +305,7 @@ fn sync_keys(app: &tauri::AppHandle) -> Result<(), String> {
         if !wanted {
             if shortcuts.is_registered(parsed) {
                 let _ = shortcuts.unregister(parsed);
+                released = true;
             }
             continue;
         }
@@ -320,6 +345,9 @@ fn sync_keys(app: &tauri::AppHandle) -> Result<(), String> {
             })
             .map_err(|e| e.to_string())?;
     }
+    if released {
+        flush_releases(app);
+    }
     Ok(())
 }
 
@@ -333,5 +361,40 @@ mod tests {
         for accelerator in ["Insert", "Pause", "ScrollLock", "F8", "Shift+F8", "Shift+ScrollLock"] {
             assert!(Shortcut::from_str(accelerator).is_ok(), "{accelerator}");
         }
+    }
+
+    /// The last key released must reach other apps at once, not at the next shortcut change.
+    /// Needs an X server where nothing else holds these keys, such as Xvfb:
+    /// `DISPLAY=:97 cargo test hotkeys -- --ignored`
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an X server"]
+    fn x11_releases_the_last_key() {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{ConnectionExt, GrabMode, ModMask};
+
+        const SPACE: u8 = 65;
+        let (other, screen) = x11rb::connect(None).unwrap();
+        let root = other.setup().roots[screen].root;
+        // Another client can grab the key only while Kimochi does not hold it.
+        let free = || {
+            let grab = other.grab_key(false, root, ModMask::default(), SPACE, GrabMode::ASYNC, GrabMode::ASYNC);
+            let free = grab.unwrap().check().is_ok();
+            other.ungrab_key(SPACE, root, ModMask::default()).unwrap().check().unwrap();
+            free
+        };
+        let manager = global_hotkey::GlobalHotKeyManager::new().unwrap();
+        let keys = REGION_KEY_NAMES.map(|key| Shortcut::from_str(key).unwrap());
+        assert!(free());
+        for key in keys {
+            manager.register(key).unwrap();
+        }
+        assert!(!free());
+        for key in keys {
+            manager.unregister(key).unwrap();
+        }
+        // What `flush_releases` does.
+        manager.unregister(Shortcut::from_str(FLUSH_SHORTCUT).unwrap()).unwrap();
+        assert!(free());
     }
 }
