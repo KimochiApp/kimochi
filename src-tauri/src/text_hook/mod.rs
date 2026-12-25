@@ -44,7 +44,6 @@ mod witness;
 
 use crate::language::Language;
 use crate::state::Shared;
-use crate::vc_runtime::{self, Redist};
 use pick::{Candidate, OcrLine, Signature};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
@@ -197,10 +196,6 @@ struct Session {
     detail: Option<String>,
     /// A page that helps with `detail` (how to update Wine, for a Wine too old for the helper).
     help_url: Option<&'static str>,
-    /// The Visual C++ runtimes this game's helpers could not start without (Windows). Kept beside
-    /// `detail`: Textractor or an Agent script can read the game while its voices still cannot be
-    /// hooked for want of one.
-    vc_missing: Vec<Redist>,
     download: Option<(u64, u64)>,
     threads: Vec<Thread>,
     selected: Option<String>,
@@ -445,7 +440,6 @@ fn status_of(session: &Session) -> Value {
         "phase": session.phase,
         "detail": session.detail,
         "helpUrl": session.help_url,
-        "vcRedist": session.vc_missing.iter().map(|redist| redist.describe()).collect::<Vec<_>>(),
         "sourceId": session.source_id,
         "exe": session.exe.as_ref().map(|e| e.to_string_lossy()),
         "pids": session.pids,
@@ -590,44 +584,6 @@ fn stop_child(session: &mut Session) {
     }
 }
 
-/// What a hook helper that lacks its Visual C++ runtime means for the reader.
-const HELPER_CANNOT_START: &str = "Kimochi's game helper can't start";
-
-/// Notes that the helper for `pid`'s game could not start without `redist`, for the source panel to
-/// offer it, and says so as the reason.
-fn lacks_runtime(hook: &Hook, pid: u32, redist: Redist) -> String {
-    let mut session = hook.lock();
-    if session.pids.contains(&pid) && !session.vc_missing.contains(&redist) {
-        session.vc_missing.push(redist);
-        hook.publish(&session);
-        crate::debug_report::trace(&hook.app, json!({ "check": "texthook-vc-runtime", "missing": redist.arch() }));
-    }
-    redist.reason(HELPER_CANNOT_START)
-}
-
-/// Whether `engine` can hook these Windows games with the Visual C++ runtimes installed. The 64-bit
-/// helper runs either engine; LunaHook's 32-bit games are entered by the 32-bit one, Textractor's by
-/// its own 32-bit program (which has its own copy of the runtime).
-fn check_runtime(hook: &Hook, engine: &str, targets: &[process::Target]) -> Result<(), String> {
-    let Some(first) = targets.iter().find(|t| cfg!(windows) && t.wine.is_none()) else { return Ok(()) };
-    let x64 = hookd_path(&hook.app)?;
-    if let Some(redist) = vc_runtime::missing_for(&x64, Redist::X64) {
-        return Err(lacks_runtime(hook, first.pid, redist));
-    }
-    if engine == "luna" {
-        if let Some(target) = targets.iter().find(|t| t.bits == 32) {
-            if let Some(redist) = vc_runtime::missing_for(&helper_x86(&x64), Redist::X86) {
-                let reason = lacks_runtime(hook, target.pid, redist);
-                // A game of both kinds of process can still be read through its 64-bit ones.
-                if targets.iter().all(|t| t.bits == 32) {
-                    return Err(reason);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Starts the helper for `engine`, waits for it to say it is ready, and attaches to `targets`.
 fn launch(
     hook: &'static Hook,
@@ -741,19 +697,11 @@ fn read_events(
             }
             "attach_error" => {
                 attach_errors += 1;
-                let mut reason = str_of("text");
-                // The 32-bit helper, run by the 64-bit one, found no Visual C++ runtime.
-                if vc_runtime::says_missing(&reason) {
-                    reason = Redist::X86.reason(HELPER_CANNOT_START);
-                    if !session.vc_missing.contains(&Redist::X86) {
-                        session.vc_missing.push(Redist::X86);
-                    }
-                }
-                session.detail = Some(reason.clone());
+                session.detail = Some(str_of("text"));
                 if attach_errors >= session.pids.len().max(1) && session.phase != "hooked" {
                     // Nothing attached: hand over to the next engine.
                     drop(session);
-                    fall_back(hook, generation, engine, reason);
+                    fall_back(hook, generation, engine, str_of("text"));
                     return;
                 }
             }
@@ -1735,7 +1683,6 @@ fn run(hook: &'static Hook, generation: u64, engine: &'static str) {
         session.targets.clone()
     };
     let result = (|| {
-        check_runtime(hook, engine, &targets)?;
         let root = hook.root()?;
         let dir = match store::installed(&root, engine) {
             Some(dir) => dir,
@@ -2147,7 +2094,6 @@ pub fn texthook_engine(engine: String) -> Result<Value, String> {
         targets: previous.targets,
         observer_engine: previous.observer_engine,
         agent: previous.agent,
-        vc_missing: previous.vc_missing,
         engines: engines.clone(),
         phase: "starting",
         ..Default::default()
@@ -2178,45 +2124,6 @@ pub fn texthook_engine(engine: String) -> Result<Value, String> {
         }
         run(hook, generation, engines[0]);
     });
-    Ok(status)
-}
-
-/// Looks again for the Visual C++ runtimes the game's helpers could not start without. With all of
-/// them there, what they kept from working is tried again: the voice hook, and the game's hook if it
-/// failed or fell back to another engine for want of one.
-#[tauri::command]
-pub async fn texthook_recheck_runtime() -> Result<Value, String> {
-    let hook = hook().ok_or("text hooking is not available")?;
-    let (generation, missing) = {
-        let session = hook.lock();
-        (session.generation, session.vc_missing.clone())
-    };
-    let x64 = hookd_path(&hook.app)?;
-    let still = tauri::async_runtime::spawn_blocking(move || {
-        let helper = |redist| if redist == Redist::X86 { helper_x86(&x64) } else { x64.clone() };
-        missing.into_iter().filter(|r| vc_runtime::missing_for(&helper(*r), *r).is_some()).collect::<Vec<_>>()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    let again = {
-        let mut session = hook.lock();
-        if session.generation != generation {
-            return Ok(status_of(&session));
-        }
-        session.vc_missing = still;
-        hook.publish(&session);
-        if !session.vc_missing.is_empty() {
-            return Ok(status_of(&session));
-        }
-        let held_back =
-            session.phase == "failed" || session.fallback.as_deref().is_some_and(|why| Redist::named_in(why).is_some());
-        held_back.then(|| session.engines.first().copied()).flatten()
-    };
-    let status = match again {
-        Some(engine) => texthook_engine(engine.to_string())?,
-        None => texthook_status(),
-    };
-    refresh_voice_hook();
     Ok(status)
 }
 
@@ -2407,10 +2314,6 @@ pub fn refresh_voice_hook() {
         let service = service.inner().clone();
         std::thread::spawn(move || {
             if let Err(e) = inject_voice_dll(&app, &target) {
-                // Worth another try once the runtime is installed (`texthook_recheck_runtime`).
-                if Redist::named_in(&e).is_some() {
-                    service.hook_again(target.pid);
-                }
                 service.hook_failed(e);
             }
         });
@@ -2435,17 +2338,6 @@ fn inject_voice_dll(app: &tauri::AppHandle, target: &process::Target) -> Result<
         x64.with_file_name(if target.bits == 32 { "kimochi-voicehook-x86.dll" } else { "kimochi-voicehook-x64.dll" });
     if !dll.is_file() {
         return Err("The voice hook DLL is missing from this build; using system audio.".into());
-    }
-    #[cfg(windows)]
-    let redist = Redist::for_bits(target.bits);
-    #[cfg(windows)]
-    let lacks = || match hook() {
-        Some(hook) => lacks_runtime(hook, target.pid, redist),
-        None => redist.reason(HELPER_CANNOT_START),
-    };
-    #[cfg(windows)]
-    if vc_runtime::missing_for(&helper, redist).is_some() {
-        return Err(lacks());
     }
     let prepare = |e: String| format!("The voice hook DLL could not be prepared; using system audio: {e}");
     // Under Wine the helper injects from inside the game's prefix, and the DLL is staged in the
@@ -2478,10 +2370,6 @@ fn inject_voice_dll(app: &tauri::AppHandle, target: &process::Target) -> Result<
         command.creation_flags(0x0800_0000);
     }
     let output = command.output().map_err(|e| e.to_string())?;
-    #[cfg(windows)]
-    if vc_runtime::ended_without_dll(output.status) {
-        return Err(lacks());
-    }
     let stdout = String::from_utf8_lossy(&output.stdout);
     // The helper says `injected` when it did: under Flatpak the exit status is `flatpak enter`'s,
     // 0 whatever the helper did (or when Wine could not start it).

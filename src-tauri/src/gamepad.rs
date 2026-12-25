@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 
 /// W3C "standard" gamepad mapping order, so `gamepadButton` indices stored by the
-/// Electron build keep pointing at the same physical buttons.
+/// Electron build keep pointing at the same physical buttons. A Nintendo-style pad's face
+/// buttons go by their letter instead (`by_letter`).
 const STANDARD: [Button; 17] = [
     Button::South,
     Button::East,
@@ -463,6 +464,9 @@ fn gilrs_device(index: usize, pad: &gilrs::Gamepad, raw: &RawEventLog) -> Value 
         "axes": 4,
         "timestamp": 0,
     });
+    if nintendo_layout(pad_ids(pad)) {
+        device["layout"] = json!(NINTENDO_LAYOUT);
+    }
     if let (Some(device), Some(raw)) = (device.as_object_mut(), raw_activity(pad, &raw.rests).as_object()) {
         device.extend(raw.clone());
     }
@@ -480,6 +484,9 @@ fn read_gilrs_state(tick: &mut Tick, pad: &gilrs::Gamepad) {
             tick.buttons.resize(BACK_BUTTONS.end, false);
             tick.buttons[index] = true;
         }
+    }
+    if nintendo_layout(ids) {
+        letter_order(&mut tick.buttons);
     }
     tick.axes = vec![
         f64::from(pad.value(gilrs::Axis::LeftStickX)),
@@ -728,6 +735,7 @@ impl RawEventLog {
         }
         *budget += 1;
         let pad = gilrs.gamepad(event.id);
+        let ids = pad_ids(&pad);
         let name = format!("{:?}", event.event);
         let mut value = json!({
             "check": "gamepad-raw",
@@ -736,7 +744,7 @@ impl RawEventLog {
             "name": pad.name(),
             // What the standard layout reads right after it: empty while a button is down means
             // the press never reaches the buttons Kimochi binds.
-            "standardPressed": STANDARD.iter().enumerate().filter(|(_, b)| pad.is_pressed(**b)).map(|(i, _)| i).collect::<Vec<_>>(),
+            "standardPressed": STANDARD.iter().enumerate().filter(|(_, b)| pad.is_pressed(**b)).map(|(i, _)| lettered(ids, i)).collect::<Vec<_>>(),
         });
         if let (Some(target), Some(extra)) = (value.as_object_mut(), detail.as_object()) {
             target.extend(extra.clone());
@@ -983,9 +991,60 @@ fn pad_ids(pad: &gilrs::Gamepad) -> (Option<u16>, Option<u16>) {
     (pad.vendor_id(), pad.product_id())
 }
 
+/// The `layout` a `gamepad` device carries when its face buttons go by letter
+/// (ui/pad-layout.js names the rest of its buttons from it).
+const NINTENDO_LAYOUT: &str = "nintendo";
+
+/// Whether the pad prints its letters the Nintendo way: A on the right and B below, X on top and Y
+/// on the left. Only pads whose mappings are known to go by position, which `by_letter` undoes. A
+/// single Joy-Con (held sideways) and the N64, Mega Drive and GameCube pads have no such diamond.
+fn nintendo_layout(ids: (Option<u16>, Option<u16>)) -> bool {
+    matches!(
+        ids,
+        // Wii U Pro, Joy-Con pair, Switch Pro, Joy-Con grip, SNES, Switch 2 Joy-Con pair, Switch 2 Pro.
+        (Some(NINTENDO), Some(0x0330 | 0x2008 | 0x2009 | 0x200e | 0x2017 | 0x2068 | 0x2069))
+            // Licensed Switch pads: Hori, PDP, then PowerA's two vendor ids.
+            | (Some(0x0f0d), Some(0x00c1 | 0x00f6))
+            | (Some(0x0e6f), Some(0x0180 | 0x0181 | 0x0184 | 0x0187..=0x0189))
+            | (Some(0x20d6), Some(0xa711..=0xa714))
+            | (Some(0x62dd), Some(0xa715 | 0xa716))
+    )
+}
+
+/// A button's index on a Nintendo-style pad, from its index by position, and back: A and B trade
+/// places, and so do X and Y. Index 0 is then the button marked A on every pad with letters, so
+/// Select is A, Back is B, and a shortcut on X stays on X with an Xbox pad.
+fn by_letter(index: usize) -> usize {
+    if index < 4 {
+        index ^ 1
+    } else {
+        index
+    }
+}
+
+/// `by_letter` over a whole reading.
+fn letter_order(buttons: &mut [bool]) {
+    buttons.swap(0, 1);
+    buttons.swap(2, 3);
+}
+
+/// The index a standard button binds as on this pad.
+fn lettered(ids: (Option<u16>, Option<u16>), index: usize) -> usize {
+    if nintendo_layout(ids) {
+        by_letter(index)
+    } else {
+        index
+    }
+}
+
 /// The index a press binds as: a standard button, else a back button.
 fn button_index(pad: &gilrs::Gamepad, button: Button, code: gilrs::ev::Code) -> Option<usize> {
-    STANDARD.iter().position(|b| *b == button).or_else(|| back_button(pad_ids(pad), code.into_u32()))
+    let ids = pad_ids(pad);
+    STANDARD
+        .iter()
+        .position(|b| *b == button)
+        .map(|index| lettered(ids, index))
+        .or_else(|| back_button(ids, code.into_u32()))
 }
 
 /// One opening of the controller menu, for the diagnostics log: a report of a menu that
@@ -1886,6 +1945,29 @@ mod tests {
         assert_eq!(STANDARD[9], Button::Start);
         assert_eq!(STANDARD[12], Button::DPadUp);
         assert_eq!(STANDARD.len(), 17);
+    }
+
+    #[test]
+    fn a_nintendo_pads_face_buttons_go_by_letter() {
+        use super::{by_letter, letter_order, lettered, nintendo_layout};
+        let pro = (Some(0x057e), Some(0x2009));
+        let index = |ids, button| lettered(ids, STANDARD.iter().position(|b| *b == button).unwrap());
+        // A is on the right, B below, X on top, Y on the left; the rest stay put.
+        let face = [Button::East, Button::South, Button::North, Button::West];
+        assert_eq!(face.map(|button| index(pro, button)), [0, 1, 2, 3]);
+        assert_eq!((4..21).map(by_letter).collect::<Vec<_>>(), (4..21).collect::<Vec<_>>());
+        for down in 0..STANDARD.len() {
+            let mut buttons = states(&[down]);
+            letter_order(&mut buttons);
+            assert_eq!(buttons, states(&[by_letter(down)]));
+        }
+        // Xbox, PlayStation, Steam's virtual pad, a single Joy-Con, GameCube, and no ids.
+        for other in [(0x045e, 0x0b13), (0x054c, 0x0ce6), (0x28de, 0x11ff), (0x057e, 0x2007), (0x057e, 0x2073)] {
+            let ids = (Some(other.0), Some(other.1));
+            assert!(!nintendo_layout(ids));
+            assert_eq!(index(ids, Button::South), 0);
+        }
+        assert!(!nintendo_layout((None, None)));
     }
 
     fn states(indices: &[usize]) -> Vec<bool> {

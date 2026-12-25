@@ -6,7 +6,6 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { VcRedist } from '@ui/capabilities'
 
 /**
  * The Agent script for a game (text_hook/agent): a script from the Agent collection that knows
@@ -113,8 +112,6 @@ export interface HookStatus {
   detail?: string | null
   /** A page that helps with `detail` (how to update Wine, when the game's is too old). */
   helpUrl?: string | null
-  /** Windows: the Visual C++ runtimes this game's helpers could not start without. */
-  vcRedist?: VcRedist[]
   sourceId?: string
   exe?: string | null
   pids?: number[]
@@ -154,8 +151,6 @@ export const texthookStart = (
 /** Hooks the game being hooked again, with `engine` first. */
 export const texthookEngine = (engine: HookEngineChoice): Promise<HookStatus> =>
   invoke<HookStatus>('texthook_engine', { engine })
-/** Looks again for the Visual C++ runtimes in `vcRedist`, and hooks what they held back if all are there. */
-export const texthookRecheckRuntime = (): Promise<HookStatus> => invoke<HookStatus>('texthook_recheck_runtime')
 export const texthookStop = (): Promise<HookStatus> => invoke<HookStatus>('texthook_stop')
 export const texthookStatus = (): Promise<HookStatus> => invoke<HookStatus>('texthook_status')
 /** Chooses a thread by hand; `null` goes back to choosing automatically. */

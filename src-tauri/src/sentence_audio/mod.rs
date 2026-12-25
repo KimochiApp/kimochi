@@ -963,10 +963,6 @@ impl SentenceAudio {
             true
         }
     }
-    /// Has `pid` tried again at the next chance, after a failure that can be put right.
-    pub fn hook_again(&self, pid: u32) {
-        lock(&self.capture).attempted.retain(|p| *p != pid);
-    }
     pub fn hook_failed(&self, error: String) {
         lock(&self.capture).error = Some(error);
     }

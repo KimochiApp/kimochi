@@ -2016,12 +2016,12 @@ export default class KimochiOverlay extends Extension {
                     Clutter.ModifierType.BUTTON3_MASK)
         )
             return;
-        this._pointerDevice ??= Clutter.get_default_backend().get_default_seat().get_pointer();
-        const current = global.stage.get_device_actor(this._pointerDevice, null);
         const fresh = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
-        if (current === fresh) return;
-        const mine = a => Boolean(a && actor.contains(a));
-        if (mine(current) || mine(fresh)) actor.queue_relayout();
+        // `has_pointer` is set on the one actor Clutter remembers. Asking the stage for that actor
+        // (`get_device_actor`) or the seat for its pointer throws from GNOME 49 on.
+        const held = a => a.has_pointer || a.get_children().some(held);
+        const mine = Boolean(fresh && actor.contains(fresh));
+        if (mine ? !fresh.has_pointer : held(actor)) actor.queue_relayout();
     }
 
     _surfaceState() {

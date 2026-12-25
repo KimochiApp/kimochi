@@ -16,6 +16,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cargoTargetDir } from './cargo-target-dir.mjs'
 import { macosHookToolchain } from './macos-hook-toolchain.mjs'
+import { STATIC_CRT } from './static-crt.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const destination = path.join(root, 'src-tauri/resources/hookd')
@@ -61,7 +62,16 @@ if (['win32', 'linux', 'darwin'].includes(process.platform)) {
       : process.env
     const built = spawnSync(
       'cargo',
-      ['build', '--locked', '--release', '--manifest-path', path.join(root, 'hookd/Cargo.toml'), '--target', target],
+      [
+        'build',
+        ...STATIC_CRT,
+        '--locked',
+        '--release',
+        '--manifest-path',
+        path.join(root, 'hookd/Cargo.toml'),
+        '--target',
+        target
+      ],
       { stdio: 'inherit', env: buildEnv }
     )
     if (built.error) throw built.error
@@ -102,6 +112,7 @@ if (['win32', 'linux', 'darwin'].includes(process.platform)) {
       'cargo',
       [
         'build',
+        ...STATIC_CRT,
         '--locked',
         '--release',
         '--manifest-path',

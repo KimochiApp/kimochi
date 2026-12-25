@@ -8,7 +8,21 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
-- Windows: when a PC is missing the **Microsoft Visual C++ Redistributable** that hooking a game or on-device OCR needs, Kimochi now says so, with a link to the right download (x86 or x64) and a **Check again** button, instead of Windows' "VCRUNTIME140.dll was not found" error. Thanks to zen for the report!
+### Added
+
+- Controller **Recent text**: pressing A (or clicking) on a line now opens a menu with the Log's line actions: **Read words**, **Copy**, **Read aloud**, **Translate** (the English shows under the line) and **Delete line** (press A twice). B closes the menu. Thanks to vicky for the idea!
+
+### Fixed
+
+- Windows: hooking a game no longer fails with "VCRUNTIME140.dll was not found" on PCs without Microsoft's Visual C++ Redistributable. Thanks to zen for the report!
+- Linux: dictionary pop-ups now follow Kimochi's **Appearance** setting when it differs from your desktop's. With Kimochi set to Dark on a light desktop, they came up white after Kimochi started.
+- **Nintendo controllers** now match the letters printed on them. On a Switch Pro Controller and other Nintendo-style pads, A and B, and X and Y, were the wrong way round, so **B** selected and **A** went back. Now **A** selects and **B** goes back, and the other buttons go by their Nintendo names too: **L**, **R**, **ZL**, **ZR**, **Minus** and **Plus**. If you'd set a shortcut on A, B, X or Y with one of these pads, it's now on the button with that letter. Thanks to Hilichiu for the report!
+- Game Mode: after Read along with the Full screen dictionary, Yomitan's and OwOtan's pop-up goes
+  back to its normal size instead of staying as large as the full-screen one.
+- Steam Deck and Bazzite: **Notebook** cards now show in Gaming Mode, over the game and in the Log. Before, looking up a Notebook name or term there showed nothing unless the dictionary was set to full screen. The **Yomitan API**'s pop-ups, which had the same problem, show there too. Thanks to Sayash for the report!
+- Gaming Mode (Steam Deck, Bazzite and other SteamOS-like systems): the editor for choosing the OCR area now shows every time you open it. After its first use it could open invisibly: it reacted to buttons, but nothing of it was on the screen. Thanks to Sayash for the report!
+- Command line: `kimochi overlay hide` now also closes Read along or the controller menu. Before, the overlay could come straight back and keep the controller.
+- **GNOME 49, 50 and 51**: the overlay works again. Text boxes didn't appear over the game, or flashed up and vanished, so nothing could be looked up there.
 
 ## [1.5.6] - 2026-12-23
 

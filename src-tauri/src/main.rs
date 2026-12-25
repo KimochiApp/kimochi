@@ -83,7 +83,6 @@ mod text_observer;
 mod texthooker;
 mod tray;
 mod updater;
-mod vc_runtime;
 mod vitals;
 mod vocr;
 mod webview_scale;
@@ -469,6 +468,10 @@ fn apply_appearance(app: &tauri::AppHandle, value: Option<&Value>) {
         Some("dark") => Some(tauri::Theme::Dark),
         _ => None,
     };
+    // On Linux the desktop's scheme is written over Tauri's choice with every new window.
+    #[cfg(target_os = "linux")]
+    platform::appearance::apply(app, theme);
+    #[cfg(not(target_os = "linux"))]
     app.set_theme(theme);
 }
 
@@ -1105,13 +1108,14 @@ fn regions(window: tauri::WebviewWindow, state: State<Shared>, rects: Vec<Region
         // Linux overlays start hidden. Map X11 panels as well as native Wayland
         // layers when they publish words or editor regions, and hide empty surfaces.
         let visible = !usable.is_empty()
-            && (state.view.lock().unwrap().overlay_visible || platform::region_editing())
+            // Only the crop editor shows on a hidden overlay, not Read along or the controller menu.
+            && (state.view.lock().unwrap().overlay_visible || platform::crop_editing())
             && !platform::capture::suppressed();
         if visible && platform::wayland_overlay_unavailable() {
             // A hide action disables input; restore whole-window input on show.
             let _ = window.set_ignore_cursor_events(false);
         }
-        if platform::gamescope::is_visible(&window) != visible {
+        if platform::gamescope::out_of_step(&window, visible) {
             let result = if visible {
                 platform::gamescope::show(&window)
             } else {
@@ -3092,14 +3096,6 @@ fn capabilities_value(app: &tauri::AppHandle, service: &Shared) -> Value {
             payload["ocrEngines"][engine.key()]["model"] = json!(state);
         }
     }
-    // An engine held back by a missing Visual C++ runtime: the download that has it.
-    if let Some(engines) = payload["ocrEngines"].as_object_mut() {
-        for entry in engines.values_mut().filter(|entry| entry["available"] == json!(false)) {
-            if let Some(redist) = entry["reason"].as_str().and_then(vc_runtime::Redist::named_in) {
-                entry["vcRedist"] = redist.describe();
-            }
-        }
-    }
     // The languages an engine reads, where it does not read them all (`language::engine_languages`).
     if let Some(engines) = payload["ocrEngines"].as_object_mut() {
         for (key, entry) in engines.iter_mut() {
@@ -3246,6 +3242,19 @@ fn watch_source(app: tauri::AppHandle, state: State<Shared>, source_id: Option<S
 fn texthooker_send(app: tauri::AppHandle, text: String) -> Reply<()> {
     app.try_state::<Arc<texthooker::Texthooker>>().ok_or("native: texthooker unavailable")?.publish(&text);
     Ok(())
+}
+
+/// Copies `text` to the system clipboard (Recent text's Copy). Says so first
+/// (`clipboard:self-write`), so the Log, when the clipboard is its input, does not take the
+/// copy back in as a new line.
+#[tauri::command]
+fn clipboard_write(app: tauri::AppHandle, text: String) -> Reply<()> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    if text.trim().is_empty() {
+        return Err("invalid: nothing to copy".into());
+    }
+    let _ = app.emit("clipboard:self-write", json!({ "text": text }));
+    app.clipboard().write_text(text).map_err(|e| format!("native: clipboard: {e}"))
 }
 
 #[tauri::command]
@@ -3727,8 +3736,6 @@ fn main() {
     // `kimochi status`, `kimochi scan --wait`, …: the command line runs instead of the app, before
     // anything below could claim the single instance or quit the running app (cli/mod.rs).
     cli::run_if_invoked();
-    #[cfg(windows)]
-    vc_runtime::quiet_loader_errors();
     // Restarted as administrator (`relaunch_elevated`): let the copy being replaced quit before
     // the single-instance check, which would otherwise hand this launch back to it.
     elevation::wait_for_previous_copy();
@@ -3927,7 +3934,6 @@ fn main() {
         text_hook::texthook_start,
         text_hook::texthook_launch,
         text_hook::texthook_engine,
-        text_hook::texthook_recheck_runtime,
         text_hook::texthook_stop,
         text_hook::texthook_status,
         text_hook::texthook_select,
@@ -4071,7 +4077,6 @@ fn main() {
         controller_nav,
         game_pause::app::game_pause_status,
         game_cursor::game_cursor_status,
-        game_cursor::game_cursor_retry,
         game_pause::app::game_pause_beat,
         game_pause::app::game_pause_resume_all,
         game_pause::app::game_pause_spans,
@@ -4084,6 +4089,7 @@ fn main() {
         hotkeys_suspend,
         trigger_action,
         texthooker_send,
+        clipboard_write,
         browser_bridge::browser_bridge_status,
         browser_bridge::browser_scan_result,
         browser_bridge::browser_rescan,
@@ -4512,7 +4518,7 @@ fn finish_setup(
         let smoke = false;
         custom_api || smoke
     };
-    if prebuild_reader_popup {
+    if prebuild_reader_popup && !reader::popover::framed() {
         let reader_popup = reader::popover::build_window(&handle, 0)?;
         boot::mark("reader-popup-built");
         make_panel(&handle, &service, &reader_popup);

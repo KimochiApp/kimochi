@@ -353,18 +353,30 @@ pub(crate) fn scan_result(lines: &[TextLine], engine: &MeikiOcr) -> Value {
 /// app-local `vcruntime140*.dll`/`msvcp140.dll` beside the exe (searched first as
 /// the application directory, if packaging ever stages them) or from an installed
 /// redist in System32. When neither exists, MeikiOCR is reported unavailable
-/// with the reason and the download (`vc_runtime`); there is no CPU fallback for this
+/// with the reason and download link below; there is no CPU fallback for this
 /// case because the CPU path lives in the same `onnxruntime.dll`. Manga OCR
 /// (Candle, no ONNX Runtime) and the cloud engines keep working.
 #[cfg(target_os = "windows")]
 mod windows_dll {
-    use crate::vc_runtime::{Redist, ONNX_RUNTIME};
     use std::path::Path;
     use windows::core::HSTRING;
     use windows::Win32::Foundation::{ERROR_BAD_EXE_FORMAT, ERROR_MOD_NOT_FOUND};
     use windows::Win32::System::LibraryLoader::{
         AddDllDirectory, LoadLibraryExW, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
         LOAD_LIBRARY_SEARCH_USER_DIRS,
+    };
+
+    const VC_REDIST_URL: &str = if cfg!(target_arch = "aarch64") {
+        "https://aka.ms/vs/17/release/vc_redist.arm64.exe"
+    } else {
+        "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+    };
+
+    /// The MSVC runtime DLLs ONNX Runtime imports.
+    const VC_RUNTIME: &[&str] = if cfg!(target_arch = "x86_64") {
+        &["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll"]
+    } else {
+        &["vcruntime140.dll", "msvcp140.dll", "msvcp140_1.dll"]
     };
 
     /// Points the process's stderr at `NUL` while ONNX Runtime loads. On Windows on ARM its copy
@@ -429,15 +441,14 @@ mod windows_dll {
             Ok(()) => Ok(()),
             Err(e) if e.code() == ERROR_MOD_NOT_FOUND.to_hresult() => {
                 let missing: Vec<_> =
-                    ONNX_RUNTIME.iter().filter(|name| load(&HSTRING::from(**name)).is_err()).copied().collect();
+                    VC_RUNTIME.iter().filter(|name| load(&HSTRING::from(**name)).is_err()).copied().collect();
                 if missing.is_empty() {
                     Err(format!(
                         "MeikiOCR could not load onnxruntime.dll: one of its DLL dependencies is missing ({e})."
                     ))
                 } else {
                     Err(format!(
-                        "{} Install it, then restart Kimochi. Missing: {}",
-                        Redist::OWN.reason("This engine can't load"),
+                        "Microsoft Visual C++ Redistributable is missing ({}), so MeikiOCR cannot load. Install it from {VC_REDIST_URL} and restart Kimochi.",
                         missing.join(", ")
                     ))
                 }

@@ -7,6 +7,7 @@ capture driver on releases we have no VM for.
 
 | Image | Fedora | GNOME |
 | --- | --- | --- |
+| `kimochi-gnome:f40` | 40 | 46 |
 | `kimochi-gnome:f41` | 41 | 47 |
 | `kimochi-gnome:f42` | 42 | 48 |
 | `kimochi-gnome:f43` | 43 | 49 |
@@ -23,7 +24,16 @@ scripts/e2e-gnome/run.sh test 45        # one release; logs and PNGs in $RIG (/t
 `test` checks that GNOME loads the extension (its `shell-version` and every API it touches at
 enable), that `Windows` lists a Wayland and an XWayland window, that the `mutter` driver captures
 both and activates one, that `Track` binds a window by Mutter id, that `Present`/`Clear` accept an
-annotation for it, and that the Shell log has no JS errors.
+annotation for it, and that the Shell log has no JS errors. `surface.py` then stands in for the
+app's overlay window: the annotation surface has to stay up, and real clicks have to land on the
+game or on the surface as its input region changes under a pointer that doesn't move.
+
+`app` runs Kimochi itself: it reads the game, and the overlay must appear over it, stay there, and
+have no request refused by the Shell (`gnome-overlay-error` in `evidence.jsonl`).
+
+`input.py` sends pointer and key events (`run.sh x python3 "$PWD/scripts/e2e-gnome/input.py" move 960 500
+click`). A headless session has no mouse, so `rig@kimochi`, a Shell extension only the rig installs,
+keeps the pointer shown; it also closes the overview once the Shell has started.
 
 The container has no systemd: `session.sh` starts a system bus with a stand-in logind
 (`login1.py`, which GNOME Shell refuses to start without), a session bus, PipeWire and WirePlumber.

@@ -647,6 +647,15 @@ occurrence when `cardBoldWord` is on (default on).
   Log has the keyboard and keeps getting the pointer's moves over a pop-up; it does not scan
   the line under one.
 
+**Gaming Mode.** Gamescope draws the app in front and one overlay, never a pop-up window of
+Kimochi's, so there `show_popover` opens no window: the page that called it (the overlay or the Log)
+draws the pop-up in a frame of its own (ui/popup-frames.ts). Native sends that window `popover:frame`
+`{host, level, event, payload}`: `place` `{x, y, width, height}`, `show` `{focus}`, `hide`, and every
+event above that is addressed to one level's window, which the page hands to its frame. `cursorX/Y`,
+`anchor` and `popover:cards` are then the calling page's CSS pixels, which differ from desktop points
+in the Log, zoomed by `KIMOCHI_GAMESCOPE_UI_SCALE` (`pagePointOf`,
+frontend/texthooker/lib/popupFrame.ts).
+
 ### Notebook terms on the overlay
 
 The overlay underlines the current session's Notebook names and terms and opens an entry's card in
@@ -816,7 +825,7 @@ now, before the standard layout (`raw_activity`): `{name, mappingSource, vendor,
 rawButtons: [{code, standard}], rawAxes: [{code, name, value}]}`, `standard` null for a button the
 layout cannot name and axes only past half way; Settings' button test shows it. Buttons use the W3C standard mapping order, so
 `gamepadButton` indices stored by the Electron build keep pointing at the same physical
-buttons, and dispatch is rising-edge so holding a button does not repeat. This lives
+buttons (a Nintendo-style pad's go by letter, below), and dispatch is rising-edge so holding a button does not repeat. This lives
 natively because the whole point of the feature is to fire while a *game* holds focus,
 and the overlay that would host a browser gamepad module is deliberately unfocused and
 click-through — exactly where WebKit is least likely to report devices.
@@ -843,8 +852,16 @@ gilrs. macOS puts the pad in its full report (`0x30`), whose contents its HID de
 describe: gilrs got nothing over Bluetooth and the report's counter as buttons 1 to 8 over USB.
 The simple Bluetooth report (`0x3f`) is read too, and nothing is written to the pad. It takes
 gilrs's place in the list as the DualSense does on Windows (`gamepad_slots.rs`), and gilrs's events
-for it are dropped. Buttons go by position, so the lower one (B on the pad) is index 0. Capture is
-not reported. Where the sticks rest is learned from the reports.
+for it are dropped. Capture is not reported. Where the sticks rest is learned from the reports.
+
+**Nintendo-style pads** have A and B, and X and Y, the other way round from an Xbox pad. For the
+models `nintendo_layout` lists (by USB ids: Nintendo's own and licensed Switch pads), `gamepad.rs`
+swaps those two pairs, whichever reader the pad comes through, so an index means the same letter as
+on an Xbox pad: 0 is the button marked A. `buttonStates`, `rawButtons[].standard`, `controller-nav`
+and every stored binding use that index, and nothing after `gamepad.rs` deals with positions. The
+device carries `layout: "nintendo"`, from which `ui/pad-layout.js` names the other buttons (L, R,
+ZL, ZR, Minus, Plus). Pads presenting themselves as an Xbox controller (XInput, Steam's virtual
+pad) cannot be told apart and stay as reported.
 
 **Unverified:**
 gilrs reads HID through IOKit, and whether events arrive on a plain polling thread
@@ -855,11 +872,12 @@ without a CFRunLoop has not been tested in-app.
 | Command | Signature |
 | --- | --- |
 | `texthooker_send` | `({text}) -> ()` |
+| `clipboard_write` | `({text}) -> ()` — copies to the clipboard (Recent text's Copy, from the overlay, which has no clipboard permission); emits `clipboard:self-write` `{text}` first, so the Log's clipboard input skips it |
 | `history_add` | `({text, detached?, groups?, engine?, merge?, frame?, session?}) -> entry` — `session`: the Log session the lines go to (the Log opens it first) |
 | `history_add_many` | `({entries: [{text, detached?, groups?, engine?, merge?, frame?, session?}]}) -> [entry]` — as `history_add` for each, in order (merging against the ones before), in one history write and one `settings:changed`: Auto OCR's passages from one refresh reach the Log together. An invalid item is answered `{text, invalid}` and the rest still go in; at most 50 (as many as the history keeps), longer refreshes are sent in batches |
 | `history_delete` | `({id}) -> ()` |
 | `history_clear` | `() -> ()` |
-| `log_recent` | `({limit?}) -> [{id, text, timestamp, source}]` — the Log's newest lines (open session's `lines.json`, newest first, default 50), whatever their source; the controller's Recent text |
+| `log_recent` | `({limit?}) -> [{id, text, timestamp, source, translation, showTranslation, line: {session, id, uid, text, ts}}]` — the Log's newest lines (open session's `lines.json`, newest first, default 50), whatever their source; the controller's Recent text. `line` is what its menu sends back to the Log (`reader:request` `store` `deleteLine` / `setLineTranslation` / `setLineTranslationVisible`, with `sessionId`) to delete or translate that line |
 | `reading_history_append` | `({events: [{op, uid, at, ts?, text?, originalText?, via?, engine?, session?, sessionName?, source?: {window?, app?, exe?}, language?, tz?}]}) -> number` — the Log's lines read, for the reading history; returns how many were kept |
 | `reading_history_summary` | `() -> {lines, chars, first, last}` |
 | `reading_history_stats` | `({idleSec?, skipFastLines?, dayStartHour?, tz?}) -> {sessions: [{id, name}], buckets: [{day, session, hour, chars, ms, lines, last}]}` — the Stats tab's reading, summed by reading day, session and local hour by the reading-time rule, with stats entries added ("Stats entries and the local stats API"); `tz`: this computer's zone, for backfilled lines from before the history kept zones |
@@ -2260,19 +2278,6 @@ missing. It is re-sent as `platform-capabilities` when the download changes stat
 browser installs meanwhile is found the next time the capabilities are asked for (the panel's
 "Look again").
 
-## The Visual C++ runtime (Windows)
-
-`kimochi.exe` has it linked in, but its helpers (`kimochi-hookd-*`, `kimochi-voicehook-*`,
-`kimochi-cursorhook-*`, `kimochi-oneocr-*`) import `vcruntime140.dll`, and ONNX Runtime that and
-`msvcp140.dll`, `msvcp140_1.dll` and (x64) `vcruntime140_1.dll`. A 32-bit game's helpers need the x86
-one. `src-tauri/src/vc_runtime.rs` finds one missing: its files are not in `System32` (x86:
-`SysWOW64`), and the helper, run, exits with `0xC0000135` (a copy on `PATH` works too). Windows'
-own error box is off for everything Kimochi starts (`SetErrorMode`). What it stops says so with
-`{arch, url}`, the Redistributable and Microsoft's download: `HookStatus.vcRedist`,
-`game_cursor_status`, and an unavailable `platform_capabilities` `ocrEngines.<id>.vcRedist`
-(OneOCR is checked each time; the ONNX Runtime engines load theirs once, so need a restart).
-Debug builds: `KIMOCHI_MISSING_VC_RUNTIME=x86,x64` has the helpers find those missing.
-
 ## Text Hooker (Windows, macOS and Linux)
 
 The `inputSource` `"hook"`: the game behind a chosen window is hooked and its text read from
@@ -2399,7 +2404,6 @@ for any Agent script. `texthook-agent-start|ready|error` traces carry `script` a
 | `texthook_processes` | `({sourceId?}) -> {window: string \| null, windowExe: string \| null, processes: [{pid, name, exe, bits, wine}]}` — the running processes that can be hooked, one per program, by name: for the reader to choose a Custom hook process. `window` and `windowExe` are the file name and path of `sourceId`'s window's program (its own process is left out of the list); the choice is kept in that program's record, `textHookerGames.<windowExe>` |
 | `texthook_start` | `({sourceId, observerEngine?, engine?}) -> HookStatus` — hooks the window's process (or the game it shows, as `texthook_targets` resolves it; a `texthook-through` trace says so) and its engine children (a launcher's `.bin`/`.log`/`.dat`, an Electron or NW.js game's renderers); replaces any session, except one already hooking (or hooked to) the same window, which goes on as it is (with the same engine first). `engine` (`'agent'` | `'luna'`) asks for that engine first, over the game's `engine` setting. `observerEngine` is the local OCR the thread choice reads the window with (the Auto OCR watcher). When the game cannot be hooked at all, the session becomes the window's, `failed` with the reason in `detail`, and the command rejects with it |
 | `texthook_engine` | `({engine}) -> HookStatus` — hooks the game being hooked again with `engine` (`'agent'` | `'luna'`) first, its processes as found; threads start afresh. For `'agent'` the game's script is looked for again first (a script of the reader's just added or edited). Fails when nothing is hooked, or for `'agent'` when the game has no script. The card keeps the choice in `textHookerGames.<exe>.engine` |
-| `texthook_recheck_runtime` | `() -> HookStatus` — Windows: looks again for the Visual C++ runtimes in `vcRedist`; with all of them there, tries the voice hook again, and the game's hook if it failed or fell back for want of one |
 | `texthook_stop` | `() -> HookStatus` — detaches and stops the sidecar |
 | `texthook_status` | `() -> HookStatus` |
 | `texthook_select` | `({key}) -> HookStatus` — the thread the Log reads, remembered for the game; `key: null` forgets it and chooses automatically again |
@@ -2423,8 +2427,6 @@ HookStatus = {
   supported, phase: 'idle' | 'starting' | 'downloading' | 'attaching' | 'hooked' | 'ended' | 'failed',
   detail,                         // why it failed or ended, or which engine it fell back from
   helpUrl?,                       // a page that helps with `detail` (how to update Wine, when the game's is too old)
-  vcRedist: [{arch, url}],        // Windows: the Visual C++ Redistributables (`x86`, `x64`) this game's helpers could
-                                  // not start without, with Microsoft's downloads; also while another engine hooks it
   sourceId, exe, pids,
   engine: {id: 'agent' | 'luna' | 'textractor', name, version} | null,
   engines,                        // the engines tried, in order ('agent' first for a game with a script)
@@ -3083,8 +3085,7 @@ game hides its cursor again as it meant to. Nothing is loaded into a game Kimoch
 
 | Command | Arguments | Returns |
 | --- | --- | --- |
-| `game_cursor_status` | — | `{supported, active: pid \| null, error: string \| null, vcRedist: {arch, url} \| null}` (`vcRedist`: the Visual C++ runtime whose absence is the `error`) |
-| `game_cursor_retry` | — | — ; after a failure for want of `vcRedist`, has the selected game tried again |
+| `game_cursor_status` | — | `{supported, active: pid \| null, error: string \| null}` |
 
 Logs: `{"check":"game-cursor", pid, ok, error}` for each load attempt. The hook writes
 `%LOCALAPPDATA%\kimochi-voicehook\cursor\<exe>.log`.

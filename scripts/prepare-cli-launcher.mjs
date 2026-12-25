@@ -7,6 +7,7 @@ import { copyFile, mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cargoTargetDir } from './cargo-target-dir.mjs'
+import { STATIC_CRT } from './static-crt.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const destination = path.join(root, 'src-tauri/resources/cli')
@@ -15,7 +16,7 @@ if (process.platform === 'win32') {
   await mkdir(destination, { recursive: true })
   const built = spawnSync(
     'cargo',
-    ['build', '--locked', '--release', '--manifest-path', path.join(root, 'cli-launcher/Cargo.toml')],
+    ['build', ...STATIC_CRT, '--locked', '--release', '--manifest-path', path.join(root, 'cli-launcher/Cargo.toml')],
     { stdio: 'inherit' }
   )
   if (built.error) throw built.error

@@ -43,10 +43,6 @@
  *                    one, or window:107, the tiny one) to the Preview and Capture test views
  *   ?platform=windows|linux  `platform_capabilities` answers for that OS (default: macOS); on
  *                    linux the source menu offers "Choose in system picker" (`capture_pick_source`)
- *   ?vcredist=<state>  Windows (?platform=windows): the Visual C++ runtimes are missing. With
- *                    ?input=hook, the source panel's notice for a 32-bit game: failed (nothing could
- *                    hook it), hooked (another engine did), still (as failed, and "Check again" never
- *                    finds it); OneOCR and MeikiOCR say so in Settings → OCR
  *   ?session=gamescope  Linux in the Steam Deck's Gaming Mode: the source grid lists Gamescope's
  *                    apps with previews (implies ?platform=linux)
  *   ?account=<state> the Kimochi account (preview-account.ts): signedout (default), linking,
@@ -130,7 +126,7 @@ import {
   nextOverlayToggle
 } from '@ui/settings'
 import { SOUND_NAMES, createSoundPlayer, soundKind, soundKindOn, type SoundName } from '@ui/sounds'
-import { DEFAULT_CAPABILITIES_MACOS, type PlatformCapabilities, type VcRedist } from '@ui/capabilities'
+import { DEFAULT_CAPABILITIES_MACOS, type PlatformCapabilities } from '@ui/capabilities'
 import { LANGUAGES } from '@ui/languages'
 import { mergeHotkeysWithOverrides } from '../vendor/shared-defaults'
 import type { HotkeyOverrides } from '../vendor/shared-types'
@@ -369,12 +365,6 @@ const HOOK_THREADS = [
     selected: false
   }
 ]
-/** `?vcredist=failed|hooked|still`: the Visual C++ runtimes are missing (src-tauri/src/vc_runtime.rs). */
-const VC_REDIST = params.get('vcredist')
-const vcRedist = (arch: string): VcRedist => ({ arch, url: `https://aka.ms/vs/17/release/vc_redist.${arch}.exe` })
-const vcReason = (effect: string, arch: string): string =>
-  `${effect} because the Microsoft Visual C++ Redistributable (${arch}) isn't installed on this PC.`
-
 /**
  * `?agent=offer|downloading|hooked`: every game has an Agent script (text_hook/agent), offered
  * while Text hooking is off; its first download under way; the game hooked by it. Add
@@ -476,15 +466,6 @@ const HOOK_STATUS: Record<string, unknown> & { threads: typeof HOOK_THREADS } = 
   selected: HOOK_THREADS[0].key,
   selectedBy: 'auto',
   threads: PRESET_HOOKED ? HOOK_THREADS : []
-}
-if (VC_REDIST) {
-  Object.assign(HOOK_STATUS, { vcRedist: [vcRedist('x86')] })
-  if (VC_REDIST !== 'hooked')
-    Object.assign(HOOK_STATUS, {
-      phase: 'failed',
-      threads: [],
-      detail: vcReason("Kimochi's game helper can't start", 'x86')
-    })
 }
 if (AGENT === 'downloading' || AGENT === 'hooked') {
   Object.assign(HOOK_STATUS, {
@@ -760,22 +741,13 @@ function previewCapabilities(): PlatformCapabilities {
       ocrEngines: {
         googlelens: { available: true },
         cloud: { available: true },
-        meikiocr: VC_REDIST
-          ? { available: false, reason: vcReason("This engine can't load", 'x64'), vcRedist: vcRedist('x64') }
-          : { available: true, accelerator: 'directml' },
+        meikiocr: { available: true, accelerator: 'directml' },
         mangaocr: { available: false, reason: 'Not available on Windows yet' },
         ppocr: { available: true, accelerator: 'directml' },
         screenai,
         vocr: { available: true, accelerator: 'cpu' },
         livetext: { available: false, reason: 'Apple Live Text is available on macOS only.' },
-        oneocr: VC_REDIST
-          ? {
-              available: false,
-              selectable: true,
-              reason: vcReason("OneOCR can't start", 'x64'),
-              vcRedist: vcRedist('x64')
-            }
-          : { available: true }
+        oneocr: { available: true }
       },
       ownAppNames: ['Kimochi', 'kimochi.exe']
     }
@@ -1472,15 +1444,6 @@ const HANDLERS: Record<string, Handler> = {
     return { window: windowExe?.split('/').pop() ?? null, windowExe, processes: MOCK_PROCESSES }
   },
   texthook_status: () => HOOK_STATUS,
-  // Installed by now, unless `?vcredist=still`.
-  texthook_recheck_runtime: async () => {
-    await new Promise((done) => setTimeout(done, 700))
-    if (VC_REDIST !== 'still') {
-      Object.assign(HOOK_STATUS, { vcRedist: [], phase: 'hooked', detail: null, threads: HOOK_THREADS })
-      pushHookStatus()
-    }
-    return HOOK_STATUS
-  },
   texthook_custom_scripts: () => CUSTOM_SCRIPTS,
   texthook_game: () => ({ thread: 'HS-4@1A2B3:Game.exe' }),
   texthook_game_icon: (a) =>

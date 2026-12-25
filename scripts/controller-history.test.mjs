@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { historyEntries, historyIndex } from '../ui/controller-history.js'
+import { historyEntries, historyIndex, lineMenuItems } from '../ui/controller-history.js'
 import { radialItemForHotkey } from '../ui/radial-items.js'
 import { itemFor } from '../ui/radial-menu.js'
 test('history ignores malformed and duplicate entries without editing durable text', () => {
@@ -109,6 +109,12 @@ class Element {
     for (const child of this.children) child.parentElement = null
     this.children = []
     this.append(...children)
+  }
+  after(sibling) {
+    const parent = this.parentElement
+    sibling.remove()
+    sibling.parentElement = parent
+    parent.children.splice(parent.children.indexOf(this) + 1, 0, sibling)
   }
   remove() {
     if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((child) => child !== this)
@@ -1085,4 +1091,200 @@ test('elsewhere a click away leaves Read along open: it was the game that got it
   assert.deepEqual(h.controller.hitRects(), [])
   assert.equal(h.controller.clickedAway(), false)
   assert.equal(h.controller.mode, 'words')
+})
+
+// --- Recent text's line menu (#512) -------------------------------------------------------------
+
+test('a line menu offers Read words, then the Log actions the overlay can do for that line', () => {
+  const entry = { id: 'a', text: '猫' }
+  assert.deepEqual(
+    lineMenuItems(entry).map((item) => item.id),
+    ['read'],
+    'nothing else here: A reads the words at once'
+  )
+  assert.deepEqual(
+    lineMenuItems(entry, { copy: true, speak: true, translate: true, remove: true }).map((item) => item.label),
+    ['Read words', 'Copy', 'Read aloud', 'Translate', 'Delete line']
+  )
+  assert.deepEqual(
+    lineMenuItems({ ...entry, translation: 'Cat', showTranslation: true }, { copy: true }).map((item) => item.label),
+    ['Read words', 'Copy', 'Hide translation'],
+    'a shown translation can be hidden even with no way to translate now'
+  )
+  assert.equal(lineMenuItems(entry, { remove: true }).at(-1).danger, true)
+})
+
+const A = 0,
+  B = 1,
+  UP = 12,
+  DOWN = 13
+const tick = () => new Promise((resolve) => setImmediate(resolve))
+
+function recentHarness(t, can = {}, overrides = {}) {
+  const calls = []
+  const lineActions = {
+    can: () => ({ copy: true, speak: true, translate: true, remove: true, ...can }),
+    copy: async (text) => void calls.push(['copy', text]),
+    speak: async (text) => void calls.push(['speak', text]),
+    translate: async (entry) => {
+      calls.push(['translate', entry.id])
+      return 'A cat and a dog'
+    },
+    showTranslation: async (entry, visible) => void calls.push(['showTranslation', entry.id, visible]),
+    remove: async (entry) => void calls.push(['remove', entry.id]),
+    ...overrides
+  }
+  const h = controllerHarness(
+    t,
+    async () => [
+      { id: 'new', text: '猫 犬', timestamp: 2 },
+      { id: 'old', text: '鳥', timestamp: 1 }
+    ],
+    { lineActions }
+  )
+  // (The fake querySelector falls back on the HUD's message, so the class is checked.)
+  const menu = () => {
+    const found = h.host.querySelector('.cm-history-menu')
+    return found?.className === 'cm-history-menu' ? found : null
+  }
+  const labels = () => menu()?.children.map((button) => button.textContent) ?? []
+  const chosen = () => menu()?.children.find((button) => button.attributes.get('aria-current') === 'true')?.textContent
+  const footer = () => h.host.children.find((child) => child.className === 'cm-history')?.children.at(-1)?.textContent
+  return { ...h, calls, menu, labels, chosen, footer }
+}
+
+test('A on a line opens its menu under it; B closes the menu, then B closes Recent text', async (t) => {
+  const h = recentHarness(t)
+  await h.controller.recentText()
+  assert.match(h.footer(), /A: actions/)
+  await h.press(A)
+  assert.equal(h.controller.mode, 'history', 'A no longer jumps straight into the words')
+  assert.deepEqual(h.labels(), ['Read words', 'Copy', 'Read aloud', 'Translate', 'Delete line'])
+  assert.equal(h.chosen(), 'Read words')
+  const content = h.menu().parentElement
+  assert.equal(content.children.indexOf(h.menu()), 1, 'the menu sits under the first line')
+  assert.match(h.footer(), /A: pick · B: close/)
+  await h.press(B)
+  assert.equal(h.menu(), null)
+  assert.equal(h.controller.mode, 'history')
+  await h.press(B)
+  assert.equal(h.controller.mode, 'idle')
+  assert.deepEqual(h.calls, [])
+})
+
+test('Read words from the menu reads the line, and B comes back to the list, not the menu', async (t) => {
+  const h = recentHarness(t)
+  await h.controller.recentText()
+  await h.press(DOWN)
+  await h.press(A)
+  await h.press(A)
+  assert.equal(h.controller.mode, 'words')
+  assert.deepEqual(h.lookups, ['鳥'])
+  await h.press(B)
+  assert.equal(h.controller.mode, 'history')
+  assert.equal(h.menu(), null)
+})
+
+test('the D-pad moves through the menu without wrapping; Copy copies the line and says so', async (t) => {
+  const h = recentHarness(t)
+  await h.controller.recentText()
+  await h.press(A)
+  await h.press(UP)
+  assert.equal(h.chosen(), 'Read words')
+  await h.press(DOWN)
+  assert.equal(h.chosen(), 'Copy')
+  await h.press(A)
+  await tick()
+  assert.deepEqual(h.calls, [['copy', '猫 犬']])
+  assert.equal(h.menu(), null, 'done: the menu closes')
+  assert.equal(h.footer(), 'Copied')
+  assert.equal(h.controller.mode, 'history')
+})
+
+test('Read aloud reads the line and keeps the menu open; a failure is said in the footer', async (t) => {
+  const h = recentHarness(
+    t,
+    {},
+    {
+      speak: async () => {
+        throw new Error('network: Kimochi cloud is unreachable')
+      }
+    }
+  )
+  await h.controller.recentText()
+  await h.press(A)
+  await h.press(DOWN)
+  await h.press(DOWN)
+  assert.equal(h.chosen(), 'Read aloud')
+  await h.press(A)
+  await tick()
+  assert.ok(h.menu(), 'the menu stays open, as the Log keeps its menu open while it plays')
+  assert.equal(h.chosen(), 'Read aloud', 'its label is back')
+  assert.equal(h.footer(), 'Read aloud failed: Kimochi cloud is unreachable')
+})
+
+test('Translate shows the English under the line, and the menu then offers to hide it', async (t) => {
+  const h = recentHarness(t)
+  await h.controller.recentText()
+  await h.press(A)
+  for (let i = 0; i < 3; i++) await h.press(DOWN)
+  await h.press(A)
+  await tick()
+  assert.deepEqual(h.calls, [['translate', 'new']])
+  assert.equal(h.menu(), null)
+  assert.equal(h.host.querySelector('.cm-history-translation')?.textContent, 'A cat and a dog')
+  await h.press(A)
+  assert.equal(h.labels()[3], 'Hide translation')
+  for (let i = 0; i < 3; i++) await h.press(DOWN)
+  await h.press(A)
+  await tick()
+  assert.deepEqual(h.calls.at(-1), ['showTranslation', 'new', false])
+  assert.equal(h.host.querySelector('.cm-history-translation'), null)
+})
+
+test('Delete line asks again; moving away takes the question back, and a second A deletes it', async (t) => {
+  const h = recentHarness(t)
+  await h.controller.recentText()
+  await h.press(A)
+  for (let i = 0; i < 4; i++) await h.press(DOWN)
+  await h.press(A)
+  assert.deepEqual(h.calls, [], 'one press deletes nothing')
+  assert.equal(h.chosen(), 'Delete line? Press again')
+  await h.press(UP)
+  await h.press(DOWN)
+  assert.equal(h.chosen(), 'Delete line')
+  await h.press(A)
+  await h.press(A)
+  await tick()
+  assert.deepEqual(h.calls, [['remove', 'new']])
+  assert.equal(h.menu(), null)
+  assert.equal(h.footer(), 'Line deleted')
+  assert.ok(!h.host.textContent.includes('猫 犬'))
+  assert.ok(h.host.textContent.includes('鳥'), 'the next line is chosen')
+  await h.press(A)
+  assert.equal(h.chosen(), 'Read words')
+})
+
+test('signed out with no translation route, the menu has only what works there', async (t) => {
+  const h = recentHarness(t, { speak: false, translate: false, remove: false })
+  await h.controller.recentText()
+  await h.press(A)
+  assert.deepEqual(h.labels(), ['Read words', 'Copy'])
+})
+
+test('a click on a line opens its menu and a second click closes it; a click on an item does it', async (t) => {
+  const h = recentHarness(t)
+  await h.controller.recentText()
+  const rows = () =>
+    h.host.querySelector('.cm-history-content').children.filter((c) => c.className === 'cm-history-entry')
+  rows()[1].listeners.get('click')({ preventDefault() {} })
+  assert.equal(h.menu().parentElement.children.indexOf(h.menu()), 2, 'under the line clicked')
+  rows()[1].listeners.get('click')({ preventDefault() {} })
+  assert.equal(h.menu(), null)
+  rows()[0].listeners.get('contextmenu')({ preventDefault() {} })
+  h.menu().children[1].listeners.get('mouseenter')()
+  assert.equal(h.chosen(), 'Copy')
+  h.menu().children[1].listeners.get('click')({ stopPropagation() {} })
+  await tick()
+  assert.deepEqual(h.calls, [['copy', '猫 犬']])
 })

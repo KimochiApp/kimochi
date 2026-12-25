@@ -34,9 +34,8 @@ import { canRemoveModel, isModelEngine } from '@ui/model-download'
 import { acceleratorLabel, engineHint, engineListed, engineSelectable, type EngineHint } from '@ui/ocr-engines'
 import { listKeyTarget, ocrUseAction, activateLabel } from '@ui/engine-chooser'
 import { OCR_MODES, ocrModeInfo, type OcrMode } from '../../bridge/settings'
-import { VcRedistNotice } from '../../components/VcRedistNotice'
 import { OcrEngineIcon, OcrRunsIcon } from '../../components/EngineIcon'
-import { refreshCapabilities, useCapabilities, type PlatformCapabilities } from '../../bridge/capabilities'
+import { useCapabilities, type PlatformCapabilities } from '../../bridge/capabilities'
 import { useModelControls, useModelStatus } from '../../bridge/models'
 import { useEngineSelection } from '../../bridge/useEngineSelection'
 import { useLanguage } from '../../bridge/useLanguage'
@@ -142,7 +141,6 @@ function EngineDetail({
   const headingId = `${id}-heading`
   const reasonId = `${id}-reason`
   const action = ocrUseAction({ inUse, pending, selectable })
-  const vcRedist = capability?.available ? undefined : capability?.vcRedist
   const runsOn = capability?.available ? acceleratorLabel(capability.accelerator) : null
   const capabilities = useCapabilities()
   const windows10 =
@@ -211,19 +209,7 @@ function EngineDetail({
           {[info.requirements, runsOn && `Runs on ${runsOn} here.`].filter(Boolean).join(' ')}
         </p>
       )}
-      {vcRedist && (
-        <VcRedistNotice
-          id={reasonId}
-          missing={[vcRedist]}
-          // OneOCR's helper starts afresh; the others load their runtime once, when Kimochi starts.
-          onRecheck={
-            mode === 'oneocr' ? async () => !!(await refreshCapabilities()).ocrEngines.oneocr?.vcRedist : undefined
-          }
-        >
-          {info.name} can&apos;t start: this PC is missing a Microsoft component it needs.
-        </VcRedistNotice>
-      )}
-      {!selectable && !vcRedist && (
+      {!selectable && (
         <Callout tone="warn" id={reasonId}>
           {capability?.reason || 'Not available on this computer.'}
         </Callout>
@@ -236,10 +222,10 @@ function EngineDetail({
               (x64 or ARM64, to match your PC), in .config/oneocr in your user folder.
             </p>
           )}
-          {!capability?.available && !vcRedist && (
+          {!capability?.available && (
             <Callout tone="warn">{capability?.reason || 'OneOCR runtime files need setup.'}</Callout>
           )}
-          {(windows10 || (!capability?.available && !vcRedist)) && (
+          {(windows10 || !capability?.available) && (
             <Button size="sm" onClick={() => void openUrl('https://github.com/AuroraWright/oneocr#readme')}>
               OneOCR setup instructions
             </Button>

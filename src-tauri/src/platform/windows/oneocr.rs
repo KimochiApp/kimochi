@@ -1,6 +1,5 @@
 //! Local OneOCR, hosted in a separate native worker. No server or Python.
 use crate::state::Image;
-use crate::vc_runtime::{self, Redist};
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, BufWriter, Write},
@@ -25,11 +24,7 @@ static WORKER: LazyLock<Mutex<Option<Worker>>> = LazyLock::new(|| Mutex::new(Non
 struct Assets {
     root: PathBuf,
     worker: PathBuf,
-    /// The Visual C++ runtime the worker needs.
-    redist: Redist,
 }
-
-const CANNOT_START: &str = "OneOCR can't start";
 
 fn custom_root() -> PathBuf {
     PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join(".config/oneocr")
@@ -92,16 +87,12 @@ fn assets(app: &tauri::AppHandle) -> Result<Assets, String> {
         .into_iter()
         .find(|p| p.is_file())
         .ok_or_else(|| format!("OneOCR {arch} helper is missing. Rebuild Kimochi with npm run bundle."))?;
-    let redist = if arch == "arm64" { Redist::Arm64 } else { Redist::X64 };
-    Ok(Assets { root, worker, redist })
+    Ok(Assets { root, worker })
 }
 
 pub fn capability(app: &tauri::AppHandle) -> Value {
     match assets(app) {
-        Ok(assets) => match vc_runtime::missing_for(&assets.worker, assets.redist) {
-            Some(redist) => json!({"available":false,"selectable":true,"reason":redist.reason(CANNOT_START)}),
-            None => json!({"available":true,"selectable":true,"runtimePath":assets.root}),
-        },
+        Ok(assets) => json!({"available":true,"selectable":true,"runtimePath":assets.root}),
         Err(reason) => json!({"available":false,"selectable":true,"reason":reason}),
     }
 }
@@ -144,13 +135,7 @@ impl Worker {
                 }
             })
             .map_err(|e| e.to_string())?;
-        let reply = worker.receive(Duration::from_secs(60)).map_err(|error| {
-            // Its output ends as it does, so a worker that never ran has exited by now, or is about to.
-            match vc_runtime::exited_without_dll(&mut worker.child) {
-                true => assets.redist.reason(CANNOT_START),
-                false => error,
-            }
-        })?;
+        let reply = worker.receive(Duration::from_secs(60))?;
         if reply["ready"] != true {
             return Err("OneOCR worker did not become ready".into());
         }
