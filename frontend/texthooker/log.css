@@ -184,6 +184,11 @@
 .log-lines {
   --line-gutter: 3.25rem;
 }
+/* Make room for the plug on every row so hooked and OCR text stays aligned.
+   Keep specificity low so Mini mode and selection can still set their own gutters. */
+.log-lines:where(:has(> .line > .line-via)) {
+  --line-gutter: 4.25rem;
+}
 .log-lines .line {
   position: relative;
   padding: 0.3em calc(var(--k-control-h-sm) + var(--k-space-5)) 0.3em var(--line-gutter);
@@ -253,9 +258,10 @@ body.scan-mode .log-lines .line:hover {
 /* A hooked line's mark (LineRow.tsx `LineVia`): in the gutter between the time and the text,
    quieter than the time, so the game's own dialogue is told apart from OCR's other text. */
 .line-via {
+  --line-via-size: 0.625rem;
   position: absolute;
   top: 0.3em;
-  left: calc(var(--line-gutter) - 0.875rem);
+  left: calc(var(--line-gutter) - var(--line-via-size) - var(--k-space-2));
   display: flex;
   align-items: center;
   height: 1.85em;
@@ -265,8 +271,8 @@ body.scan-mode .log-lines .line:hover {
   user-select: none;
 }
 .line-via > svg {
-  width: 0.625rem;
-  height: 0.625rem;
+  width: var(--line-via-size);
+  height: var(--line-via-size);
 }
 .line-translated .line-via {
   height: 1.7em;
