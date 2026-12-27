@@ -74,7 +74,7 @@ chrome.action.onClicked.addListener(async (tab) => {
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'kimochi' || !port.sender?.tab?.id) return
   const tabId = port.sender.tab.id
-  const tab = { port, id: tabId, busy: false, queued: null, cancelledThrough: 0, hashes: new Map(), frames: new Map() }
+  const tab = { port, id: tabId, busy: false, queued: null, cancelledThrough: 0, hashes: new Map() }
   tabs.set(tabId, tab)
   bridge.retain()
   port.postMessage({ type: 'status', status: bridge.status })
@@ -86,8 +86,6 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener((message) => {
     if (message.type === 'popup') {
       void popupRequest(tab, message)
-    } else if (message.type === 'release-frame') {
-      tab.frames.delete(message.id)
     } else if (message.type === 'scan') {
       requestScan(tabId, message)
     } else if (message.type === 'cancel-scan') {
@@ -111,15 +109,10 @@ chrome.runtime.onConnect.addListener((port) => {
   })
 })
 
-// Only the tab that received the OCR result can mine its matching capture.
+// The pop-up's lookups and cards, answered to the tab that asked.
 async function popupRequest(tab, { id, command, args }) {
   let reply
   try {
-    if (!bridge.settings?.dictionaryPopup) throw new Error('Update Kimochi to use the dictionary')
-    if (command === 'anki_add_note') {
-      args.png = tab.frames.get(args.browserFrame)
-      if (!args.png) throw new Error('Read this picture again before adding a card')
-    }
     const { value } = await bridge.request('popup', { command, args })
     reply = { value }
   } catch (error) {
@@ -189,15 +182,11 @@ async function runScan(tab, request) {
     png: base64
   })
   if (!current()) return
-  // Keep the original capture for each visible picture. The page releases
-  // it when that picture leaves the overlay or gets a new OCR result.
-  tab.frames.set(request.id, base64)
   tab.hashes.set(request.pic, hash)
   if (tab.hashes.size > 50) tab.hashes.delete(tab.hashes.keys().next().value)
   tab.port.postMessage({
     type: 'result',
     id: request.id,
-    bytes: base64.length,
     region: request.region,
     result,
     ms: Math.round(performance.now() - started)

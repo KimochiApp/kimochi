@@ -13,13 +13,8 @@ function mockSocket(css) {
     static OPEN = 1
     readyState = 1
     constructor() {
-      globalThis.changeKey = (browserLookupKey) =>
-        this.onmessage({
-          data: JSON.stringify({
-            type: 'settings',
-            settings: { active: true, dictionaryPopup: true, browserLookupKey }
-          })
-        })
+      globalThis.changeSettings = (settings) =>
+        this.onmessage({ data: JSON.stringify({ type: 'settings', settings: { active: true, ...settings } }) })
       queueMicrotask(() => this.onopen())
     }
     send(raw) {
@@ -27,12 +22,14 @@ function mockSocket(css) {
       const reply = (value) => this.onmessage({ data: JSON.stringify({ type: 'result', id, ...value }) })
       if (type === 'hello')
         this.onmessage({
-          data: JSON.stringify({ type: 'welcome', settings: { active: true, dictionaryPopup: true }, css })
+          // The pop-up is off, as it is until switched on in Kimochi.
+          data: JSON.stringify({ type: 'welcome', settings: { active: true, dictionaryPopup: false }, css })
         })
       if (type === 'scan') {
         globalThis.scans ??= []
         globalThis.scans.push(payload)
         reply({
+          scan: `scan-${scans.length}`,
           lines: [
             {
               text: '日本語',
@@ -49,6 +46,7 @@ function mockSocket(css) {
       if (type !== 'popup') return
       if (command === 'yomitan_tokenize') globalThis.tokenized = true
       if (command === 'anki_add_note') globalThis.note = args
+      if (command === 'screenshot_attach') globalThis.shot = args
       reply({
         value:
           {
@@ -56,13 +54,13 @@ function mockSocket(css) {
             browser_popup_config: {
               language: 'ja',
               anki: {
-                ankiConnectUrl: 'kimochi',
                 deck: 'Japanese',
                 model: 'Basic',
                 modelFields: ['Word', 'Sentence', 'Picture'],
                 mappings: [
-                  { ankiField: 'Word', mappingType: 'marker', marker: 'expression' },
-                  { ankiField: 'Sentence', mappingType: 'sentence' }
+                  { ankiField: 'Word', mappingType: 'template', template: '{expression} [{reading}]' },
+                  { ankiField: 'Sentence', mappingType: 'template', template: '<b>{cloze-body}</b>{cloze-suffix}' },
+                  { ankiField: 'Picture', mappingType: 'template', template: '{screenshot}' }
                 ],
                 tags: []
               }
@@ -129,6 +127,22 @@ try {
   )
   assert.ok(Math.abs(x - 94) < 5 && Math.abs(y - 117.5) < 5)
   await mouse('mouseMoved', x, y)
+  // Off: Alt does nothing, and Shift hands the text to the browser's own dictionary.
+  const open = 'document.querySelector("#kimochi-ext-boxes").hasAttribute("data-open")'
+  const press = (key, code, modifiers) => page.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, modifiers })
+  const release = (key, code) => page.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, modifiers: 0 })
+  await press('Alt', 'AltLeft', 1)
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  assert.equal(await evaluate(page, open), false)
+  await release('Alt', 'AltLeft')
+  await press('Shift', 'ShiftLeft', 8)
+  await waitFor(page, open)
+  await release('Shift', 'ShiftLeft')
+  assert.equal(await evaluate(worker, '!!globalThis.tokenized'), false)
+  await evaluate(worker, 'changeSettings({dictionaryPopup:true})')
+  await mouse('mouseMoved', 5, 5)
+  await mouse('mouseMoved', x, y)
+  // On: Shift still does.
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Shift', code: 'ShiftLeft', modifiers: 8 })
   await waitFor(page, 'document.querySelector("#kimochi-ext-boxes").hasAttribute("data-open")')
   await new Promise((resolve) => setTimeout(resolve, 150))
@@ -139,7 +153,7 @@ try {
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Alt', code: 'AltLeft', modifiers: 0 })
   await waitFor(popup, 'document.querySelector(".popover-anki")?.getAttribute("aria-label")==="Add to Anki"')
   assert.match(await evaluate(popup, 'document.body.innerText'), /Japanese language/)
-  await evaluate(worker, "globalThis.tokenized=false;changeKey('ctrl')")
+  await evaluate(worker, "globalThis.tokenized=false;changeSettings({dictionaryPopup:true,browserLookupKey:'ctrl'})")
   const nested = (key) =>
     evaluate(
       popup,
@@ -156,12 +170,26 @@ try {
   await waitFor(worker, 'globalThis.tokenized', { timeout: 3000 })
   await evaluate(page, 'document.body.style.background="blue"')
   await evaluate(popup, 'document.querySelector(".popover-anki").click()')
-  await waitFor(worker, '!!globalThis.note')
-  assert.equal(await evaluate(worker, 'note.png===scans[0].png && scans.length===1'), true)
-  assert.deepEqual(await evaluate(worker, '[note.fields.Word,note.fields.Sentence]'), ['日本語', '日本語'])
+  await waitFor(worker, '!!globalThis.shot')
+  // The card names the reading the word came from; Kimochi puts that reading's picture on it.
+  assert.deepEqual(await evaluate(worker, '[shot.scan,shot.noteId,shot.field,scans.length]'), [
+    'scan-1',
+    123,
+    'Picture',
+    1
+  ])
+  assert.deepEqual(await evaluate(worker, '[note.fields.Word,note.fields.Sentence,note.fields.Picture]'), [
+    '日本語 [にほんご]',
+    '<b>日本語</b>',
+    ''
+  ])
   await evaluate(page, 'window.scrollTo(0,200)')
   await waitFor(worker, 'scans.length===2')
-  assert.deepEqual(await evaluate(worker, '[scans[1].width,scans[1].height,scans[1].png!==note.png]'), [500, 300, true])
+  assert.deepEqual(await evaluate(worker, '[scans[1].width,scans[1].height,scans[1].png!==scans[0].png]'), [
+    500,
+    300,
+    true
+  ])
   // Switch from an area to a directly picked canvas and verify its own screenshot.
   await evaluate(
     page,
@@ -190,8 +218,12 @@ try {
   const picture = await attach('iframe')
   await waitFor(picture, 'document.querySelector(".popover-anki")?.getAttribute("aria-label")==="Add to Anki"')
   await evaluate(picture, 'document.querySelector(".popover-anki").click()')
-  await waitFor(worker, 'note.png===scans.at(-1).png', { timeout: 3000 })
-  console.log('Verified tab isolation, live key changes, area and picture lookups, Anki and original screenshots.')
+  await waitFor(worker, 'shot.scan===`scan-${scans.length}`', { timeout: 3000 })
+  await evaluate(worker, 'changeSettings({dictionaryPopup:false})')
+  await waitFor(page, `!(${open})`)
+  console.log(
+    'Verified the switch, tab isolation, live key changes, area and picture lookups, cards and their screenshots.'
+  )
 } finally {
   await browser.close()
   server.close()

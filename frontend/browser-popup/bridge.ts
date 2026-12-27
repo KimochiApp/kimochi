@@ -1,4 +1,7 @@
-// The same popup components call Tauri on desktop and the extension's private port here.
+// Kimochi's pop-up components call `invoke` from '@tauri-apps/api/core'; in the extension that is this
+// module (vite.browser.config.ts), and the call goes over the page script's private port to Kimochi.
+import type { CardSource } from '@texthooker/components/PopoverAddToAnki'
+
 let port: MessagePort | null = null
 let nextId = 0
 const pending = new Map<number, (reply: { value?: unknown; error?: string }) => void>()
@@ -11,7 +14,10 @@ let queued: PopupHit | undefined
 export interface PopupHit {
   term: string
   sentence: string
-  frame: number
+  /** Where `term` starts in `sentence` (ui/scan-text.ts), when it was found there. */
+  sentenceWord: number | null
+  /** The reading and page it was looked up on. */
+  source: CardSource
 }
 
 export function connect(onShow: (hit: PopupHit) => void, onAdd: () => void, onModifier: (key: string) => void): void {

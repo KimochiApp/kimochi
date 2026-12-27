@@ -1,8 +1,10 @@
 # Kimochi browser extension
 
-Choose **Select area** and drag, or choose **Read visible tab**. Hold Alt (Option on Mac) over an OCR word
-to open Kimochi’s React dictionary. Change the key in **Settings → Browser Extension → Browser lookup key**. The desktop app supplies the built-in dictionary or configured
-Yomitan API, OCR and AnkiConnect. Direct picture picks use the same pop-up and also work with other browser dictionaries.
+Click a picture, drag over an area, or choose **Read visible tab**. Kimochi reads it, and the
+extension lays the text over the page for the browser's own dictionary extension to look up. With
+**Settings → Browser Extension → Look up words in Kimochi's pop-up** on (off by default), holding Alt
+(Option on Mac) over a word opens Kimochi's pop-up instead, and Shift still opens the other
+dictionary.
 
 - `frontend/browser-popup/`: the extension iframe. It shares the desktop entry list, definition,
   audio and Anki components and the overlay word scanner. Run `npm run build:browser` before
@@ -53,7 +55,7 @@ lookup and adding a card in headless Chrome with a simulated desktop connection.
 What you pick is a scope:
 
 - **Selected area.** Chrome captures the visible tab and the worker crops it before sending the
-  PNG to Kimochi. The worker keeps the latest scanned PNG per tab for the Anki picture field.
+  PNG to Kimochi, which keeps it as that reading's screenshot for the Log and for cards.
   Auto follows the same relative rectangle after scrolling, resizing or same-site navigation.
 - **The visible tab.** The extension captures the page viewport and draws the OCR overlay inside that tab. With Auto on,
   it reads again after scrolling or resizing settles and follows same-site navigation.

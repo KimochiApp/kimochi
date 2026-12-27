@@ -148,9 +148,12 @@ test('publishing reports how many lines the Log will show', async () => {
   )
   await publishOcrResult({ geometry: false, fullText: 'う', textAnnotations: [], groups: [] }, { onPublication })
   await publishOcrResult({ geometry: false, fullText: '  ', textAnnotations: [], groups: [] }, { onPublication })
-  assert.deepEqual(reports, [
-    { lines: 2, duplicate: false },
-    { lines: 1, duplicate: false },
-    { lines: 0, duplicate: false }
-  ])
+  assert.deepEqual(
+    reports.map(({ lines, duplicate }) => ({ lines, duplicate })),
+    [
+      { lines: 2, duplicate: false },
+      { lines: 1, duplicate: false },
+      { lines: 0, duplicate: false }
+    ]
+  )
 })

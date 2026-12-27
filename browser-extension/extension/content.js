@@ -2,7 +2,8 @@
 //
 // Injected when the toolbar button is clicked (background.js). It lets the reader pick a picture
 // on the page, asks the worker to read it with Kimochi, and lays the lines Kimochi found over the
-// picture. Selected areas and visible tabs use Kimochi's dictionary in an extension iframe.
+// picture. Words are looked up by the browser's own dictionary extension or, when that is switched on
+// in Kimochi (`settings.dictionaryPopup`), in Kimochi's pop-up, an extension iframe.
 //
 // Nothing about the look lives here. Kimochi sends its overlay stylesheet (ui/overlay-text.css)
 // and its settings (highlight colour and strength, card appearance, click-through, grouping,
@@ -40,8 +41,8 @@
   let readingTab = false
   // Normalized coordinates keep the same part of the viewport selected on resize.
   let area = null
-  // The page can edit DOM attributes, so associate boxes privately with their scan.
-  const boxFrames = new WeakMap()
+  // Which reading a box is from. Kept here, not on the box, where the page could change it.
+  const boxReadings = new WeakMap()
   let drag = null
   let viewportReason = 'auto'
   let viewportTimer = 0
@@ -763,14 +764,20 @@
         render()
         break
       case 'settings': {
-        const modifier =
-          { shift: 'Shift', ctrl: 'Control', meta: 'Meta', alt: 'Alt' }[msg.settings?.browserLookupKey] ?? 'Alt'
-        if (modifier !== lookupModifier || settings?.lookupKey !== msg.settings?.lookupKey) {
+        const before = settings
+        settings = msg.settings
+        const modifier = keyName(settings?.browserLookupKey) ?? 'Alt'
+        if (
+          modifier !== lookupModifier ||
+          before?.lookupKey !== settings?.lookupKey ||
+          before?.dictionaryPopup !== settings?.dictionaryPopup
+        ) {
           lookupModifier = modifier
           resetModifiers()
+          if (!popupOn()) closeDictionary()
+          else if (pics.size) void prepareScanner()
           dictionary?.channel.port1.postMessage({ type: 'modifier', modifier })
         }
-        settings = msg.settings
         if (msg.css) css = msg.css
         applyLook()
         render()
@@ -806,8 +813,6 @@
         })
         break
       case 'result':
-        if (inflight?.id !== msg.id || pics.get(inflight.p.el) !== inflight.p)
-          port?.postMessage({ type: 'release-frame', id: msg.id })
         if (inflight?.id === msg.id) {
           if (readingTab) viewportReason = 'auto'
           if (msg.result?.session) session = msg.result.session
@@ -1055,9 +1060,8 @@
         return
       }
       if (!event.isTrusted || event.repeat) return
-      // Unless chosen for Kimochi, Shift exposes the text to Yomitan without
-      // starting a second lookup or consuming the browser's keyboard event.
-      if (event.key === lookupModifier) {
+      if (popupOn() && event.key === lookupModifier) {
+        keepFromMenu(event)
         lookupDown = true
         gate()
         scanWord()
@@ -1071,7 +1075,8 @@
   window.addEventListener(
     'keyup',
     (event) => {
-      if (event.key === lookupModifier) {
+      if (popupOn() && event.key === lookupModifier) {
+        if (lookupDown) keepFromMenu(event)
         lookupDown = false
         scanner?.stop()
       } else if (isExternalKey(event.key)) {
@@ -1083,6 +1088,10 @@
     },
     true
   )
+  // On Windows and Linux, pressing and releasing Alt alone moves the focus to the browser's menu.
+  function keepFromMenu(event) {
+    if (event.key === 'Alt' && (dictionary || boxUnderPointer())) event.preventDefault()
+  }
   window.addEventListener('blur', resetModifiers)
   function resetModifiers() {
     lookupDown = false
@@ -1116,7 +1125,7 @@
   }
 
   async function prepareScanner() {
-    if (scanner) return
+    if (scanner || !popupOn()) return
     try {
       const { createScanner, languageOf } = await import(chrome.runtime.getURL('popup/scanner.js'))
       scanner ??= createScanner({
@@ -1129,12 +1138,7 @@
             return await invoke('yomitan_tokenize', { text, scanLength })
           } catch (error) {
             if (active && pics.size) {
-              setMessage(
-                settings?.dictionaryPopup
-                  ? 'Check dictionary settings in Kimochi'
-                  : 'Update Kimochi to use the dictionary',
-                'warn'
-              )
+              setMessage('Check dictionary settings in Kimochi', 'warn')
               render()
             }
             throw error
@@ -1144,12 +1148,13 @@
       })
       if (lookupDown) scanWord()
     } catch {
-      setMessage('Rebuild and reload the Kimochi extension', 'danger')
+      setMessage('Reload the Kimochi extension', 'danger')
       render()
     }
   }
   // Chrome can miss the original keydown when focus moves into the tab.
   function scanPointer(event) {
+    if (!popupOn()) return
     if (!lookupDown) {
       if (!event.getModifierState(lookupModifier) || !boxUnderPointer()) return
       held = true
@@ -1160,9 +1165,9 @@
 
   function scanWord() {
     if (picking) return
-    const frame = boxFrames.get(boxUnderPointer())
-    if (!frame) return
-    scanner?.scan({ ...pointer, screenX: pointer.x, screenY: pointer.y, frame })
+    const reading = boxReadings.get(boxUnderPointer())
+    if (!reading) return
+    scanner?.scan({ ...pointer, screenX: pointer.x, screenY: pointer.y, reading })
   }
   function closeDictionary() {
     scanner?.stop()
@@ -1184,8 +1189,8 @@
     true
   )
 
-  function showDictionary({ term, sentence, anchor, point }) {
-    if (picking || ![...pics.values()].some((p) => p.frame === point.frame)) return
+  function showDictionary({ term, sentence, sentenceWord, anchor, point }) {
+    if (picking || !popupOn() || ![...pics.values()].some((p) => p.reading === point.reading)) return
     if (!dictionary) {
       const frame = document.createElement('iframe')
       frame.title = 'Kimochi dictionary'
@@ -1224,13 +1229,22 @@
     const y = below + height <= innerHeight ? below : Math.max(0, top - height)
     const x = Math.max(0, Math.min(innerWidth - width, (anchor?.x ?? point.x) - 16))
     Object.assign(dictionary.frame.style, { left: x + 'px', top: y + 'px', width: width + 'px', height: height + 'px' })
-    dictionary.scan = point.frame
-    dictionary.channel.port1.postMessage({ type: 'lookup', hit: { term, sentence, frame: point.frame } })
+    dictionary.reading = point.reading
+    // The reading's scan names its screenshot in Kimochi, for the card.
+    const source = { scan: point.reading.scan, page: { title: document.title, url: location.href } }
+    dictionary.channel.port1.postMessage({ type: 'lookup', hit: { term, sentence, sentenceWord, source } })
   }
 
   const clickThrough = () => settings?.clickThrough !== false
-  // Keep the desktop overlay modifier available for other dictionary extensions.
-  const isExternalKey = (key) => key === 'Shift' || key === { ctrl: 'Control', meta: 'Meta' }[settings?.lookupKey]
+  /** Words open in Kimochi's own pop-up (its Settings → Browser Extension); an older app never says so. */
+  const popupOn = () => settings?.dictionaryPopup === true
+  /** A lookup key's setting, as `KeyboardEvent.key` names it. */
+  const keyName = (key) => ({ shift: 'Shift', ctrl: 'Control', alt: 'Alt', meta: 'Meta' })[key]
+  /**
+   * The key that opens the text to the browser's own dictionary extension: Kimochi's lookup key.
+   * With Kimochi's pop-up on, Shift does too (Yomitan's own default), whatever that key is.
+   */
+  const isExternalKey = (key) => key === (keyName(settings?.lookupKey) ?? 'Shift') || (popupOn() && key === 'Shift')
 
   function gate() {
     const open = !clickThrough() || lookupDown || externalKeyDown || held
@@ -1310,7 +1324,7 @@
   const READ_TIMEOUT_MS = 75_000
   /** el -> Pic: `{id, el, key, layer, lines, region, state, fetchFailed, stashed, size}` */
   const pics = new Map()
-  /** A picture's key (its source and size) -> its reading `{lines, region}`. */
+  /** A picture's key (its source and size) -> what was read `{lines, region, reading}`. */
   const cache = new Map()
   let picSeq = 0
   /** Pics waiting to be read, in reading order; the one being read. */
@@ -1592,9 +1606,8 @@
   function place(p, reason) {
     const known = p.key && p.key !== 'loading' ? cache.get(p.key) : null
     if (known) {
-      // Reuse the original capture along with the cached boxes.
-      if (p.frame !== known.frame) releaseFrame(p)
-      p.frame = known.frame
+      if (p.reading !== known.reading) forgetReading(p)
+      p.reading = known.reading
       setLines(p, known.lines, known.region)
       p.state = 'done'
       waiting = false
@@ -1621,25 +1634,13 @@
     place(p, 'auto')
   }
 
-  function forgetCached(key) {
-    const entry = cache.get(key)
-    if (!entry) return
-    cache.delete(key)
-    if (![...pics.values()].some((p) => p.frame === entry.frame))
-      port?.postMessage({ type: 'release-frame', id: entry.frame })
-  }
-  function releaseFrame(p) {
-    if (!p.frame) return
-    if (dictionary?.scan === p.frame) closeDictionary()
-    if (
-      ![...cache.values()].some((item) => item.frame === p.frame) &&
-      ![...pics.values()].some((other) => other !== p && other.frame === p.frame)
-    )
-      port?.postMessage({ type: 'release-frame', id: p.frame })
-    p.frame = null
+  /** The picture's reading is over: so is a pop-up opened from its words. */
+  function forgetReading(p) {
+    if (p.reading && dictionary?.reading === p.reading) closeDictionary()
+    p.reading = null
   }
   function dropPic(p) {
-    releaseFrame(p)
+    forgetReading(p)
     queue = queue.filter((q) => q !== p)
     p.layer.remove()
     pics.delete(p.el)
@@ -1750,10 +1751,10 @@
 
   function applyResult(msg) {
     finish(msg.id, (p) => {
-      releaseFrame(p)
-      p.frame = msg.id
-      void prepareScanner()
       const result = msg.result ?? {}
+      forgetReading(p)
+      p.reading = { scan: result.scan ?? null }
+      void prepareScanner()
       const r = msg.region ?? { x: 0, y: 0, w: 1, h: 1 }
       const lines = (result.lines ?? []).map((line) => ({
         ...line,
@@ -1763,15 +1764,8 @@
       p.stashed = null
       p.state = 'done'
       if (p.key && p.key !== 'loading') {
-        forgetCached(p.key)
-        cache.set(p.key, { lines, region: r, frame: p.frame, bytes: msg.bytes })
-        let bytes = 0
-        for (const entry of cache.values()) bytes += entry.bytes
-        while (cache.size > MAX_CACHE || bytes > 32 * 1024 * 1024) {
-          const oldest = cache.keys().next().value
-          bytes -= cache.get(oldest).bytes
-          forgetCached(oldest)
-        }
+        cache.set(p.key, { lines, region: r, reading: p.reading })
+        if (cache.size > MAX_CACHE) cache.delete(cache.keys().next().value)
       }
       if (result.geometry === false)
         setMessage(`Kimochi's engine (${result.engine}) reads text without places: it's in the Log`, 'warn')
@@ -1861,7 +1855,7 @@
     if (!target) return
     refresh('rescan')
     for (const p of pics.values()) {
-      if (p.key) forgetCached(p.key)
+      if (p.key) cache.delete(p.key)
       p.stashed = p.lines.length ? { lines: p.lines, region: p.region } : null
       enqueue(p, 'rescan')
     }
@@ -2173,7 +2167,7 @@
       const el = document.createElement('div')
       el.className = `ocr-word${line.vertical ? ' ocr-vertical' : ''}${grouped ? ' kx-grouped' : ''}`
       el.dataset.group = key
-      boxFrames.set(el, p.frame)
+      boxReadings.set(el, p.reading)
       const thickness = line.vertical ? box.w : box.h
       const length = line.vertical ? box.h : box.w
       const count = Math.max(1, [...line.text].length)

@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createScanner, languageOf } from './scanner'
 import { Theme } from '@radix-ui/themes'
 import { TooltipProvider } from '@radix-ui/react-tooltip'
@@ -20,13 +20,14 @@ import './popup.css'
 
 interface Config {
   language: string
-  pictureField: string | null
   appearance: string
   opacity: number
   audio: boolean
   autoplay: boolean
   volume: number
-  anki: AnkiConfig | null
+  /** Bold the word in the card's sentence (`cardBoldWord`). */
+  bold: boolean
+  anki: Omit<AnkiConfig, 'ankiConnectUrl'> | null
 }
 
 interface Lookup {
@@ -39,7 +40,8 @@ interface Lookup {
 }
 
 const pendingLookup = (hit: PopupHit): Lookup => ({ hit, state: 'loading', entries: [], audio: [], dictionary: [] })
-const dictionary = 'kimochi'
+/** Stands for the dictionary's and Anki's addresses, which only the app knows. */
+const KIMOCHI = 'kimochi'
 
 export function App() {
   const [stack, setStack] = useState<Lookup[]>([])
@@ -108,6 +110,14 @@ export function App() {
   }, [])
 
   const active = stack.at(-1)
+  const card = config?.anki
+  const wordAt = config?.bold === false ? null : active?.hit.sentenceWord
+  const word = active?.hit.term
+  const sentenceWord = useMemo(
+    () => (typeof wordAt === 'number' && word ? { start: wordAt, text: word } : null),
+    [wordAt, word]
+  )
+  const ankiConfig = useMemo(() => (card ? { ...card, ankiConnectUrl: KIMOCHI } : null), [card])
   const prefs = resolveDisplayPrefs(options)
   const appearance = config?.appearance
   const dark = appearance === 'dark' || (appearance !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
@@ -127,8 +137,8 @@ export function App() {
       spaces: () => languageOf(language).spaces,
       sentenceOf: (node) => node.parentElement?.closest(block)?.textContent?.trim() ?? hit.sentence,
       tokenize: (text, scanLength) => requestFromApp('yomitan_tokenize', { text, scanLength }),
-      show: ({ term, sentence }) => {
-        if (term !== hit.term) void load({ ...hit, term, sentence: sentence ?? hit.sentence }, true)
+      show: ({ term, sentence, sentenceWord }) => {
+        if (term !== hit.term) void load({ ...hit, term, sentence: sentence ?? hit.sentence, sentenceWord }, true)
       }
     })
     const move = (event: PointerEvent) => {
@@ -172,11 +182,6 @@ export function App() {
                   <ArrowLeft />
                 </IconButton>
               )}
-              {config?.anki && (
-                <span className="browser-picture">
-                  {config.pictureField ? 'Screenshot → ' + config.pictureField : 'No screenshot field enabled'}
-                </span>
-              )}
               <IconButton size="sm" label="Close dictionary" onClick={closePopup}>
                 <X />
               </IconButton>
@@ -192,12 +197,14 @@ export function App() {
                 dictionaryMedia={active.dictionary}
                 autoplay={config?.autoplay ?? false}
                 audioVolume={config?.volume ?? 0.9}
-                ankiConfig={config?.anki ? { ...config.anki, browserFrame: active.hit.frame } : null}
+                ankiConfig={ankiConfig}
                 sentence={active.hit.sentence}
-                baseUrl={dictionary}
+                sentenceWord={sentenceWord}
+                source={active.hit.source}
+                baseUrl={KIMOCHI}
                 showPitchAccents={prefs.showPitchAccents}
                 ankiTriggerNonce={trigger}
-                onCrossRef={(term) => void load({ ...active.hit, term }, true)}
+                onCrossRef={(term) => void load({ ...active.hit, term, sentenceWord: null }, true)}
                 languageCode={language}
                 textLang={language}
               />

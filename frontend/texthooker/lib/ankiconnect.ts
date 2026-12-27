@@ -6,6 +6,7 @@ import type { AnkiConnectStatus } from '@ui/anki-connect'
 import { attachSentenceAudio } from './sentenceAudio'
 import { attachScreenshot } from './screenshots'
 import { boldWord, type SentenceWord } from './boldWord'
+import { fillTemplate, wantsScreenshot, type CardContext } from './cardTemplate'
 import type { AnkiFieldMapping, AnkiMediaItem, AnkiStatus, YomitanAnkiFields } from './types'
 
 /* ---------------- status pub/sub ---------------- */
@@ -123,7 +124,7 @@ export async function addNote(
   tags: string[],
   expressionFieldName: string,
   expressionValue: string,
-  card: { term: string | null; reading: string | null; browserFrame?: number } = {
+  card: { term: string | null; reading: string | null } = {
     term: null,
     reading: null
   }
@@ -137,8 +138,7 @@ export async function addNote(
       tags,
       allowDuplicate: false,
       term: card.term,
-      reading: card.reading,
-      ...(card.browserFrame === undefined ? {} : { browserFrame: card.browserFrame })
+      reading: card.reading
     })
     return { id, duplicate: false }
   } catch (err) {
@@ -179,7 +179,8 @@ export interface SendCardOpts {
   sentenceWord?: SentenceWord | null
   /** The OCR scan the sentence was read in, when known: its screenshot goes on the card. */
   scan?: string | null
-  browserFrame?: number
+  /** The web page it was read on (the browser pop-up), for templates that name it. */
+  page?: CardContext['page']
   /** Text the reader selected in the pop-up, for the `popup-selection-text` marker (as Yomitan). */
   popupSelectionText?: string
 }
@@ -259,7 +260,12 @@ export function selectionHtml(text: string): string {
     .replace(/\r?\n/g, '<br>\n')
 }
 
-function resolveFieldValue(mapping: AnkiFieldMapping, yomitan: YomitanAnkiFields, sentence: string | null): string {
+function resolveFieldValue(
+  mapping: AnkiFieldMapping,
+  yomitan: YomitanAnkiFields,
+  sentence: string | null,
+  context: CardContext = { sentence }
+): string {
   switch (mapping.mappingType) {
     case 'marker': {
       if (!mapping.marker) return ''
@@ -274,6 +280,8 @@ function resolveFieldValue(mapping: AnkiFieldMapping, yomitan: YomitanAnkiFields
       return ''
     case 'literal':
       return mapping.literal ?? ''
+    case 'template':
+      return fillTemplate(mapping.template ?? '', yomitan, context)
     case 'empty':
       return ''
     default:
@@ -306,12 +314,13 @@ export async function sendCardForTerm(opts: SendCardOpts): Promise<SendCardResul
   //    field has the looked-up word in bold; matching the card to its line (sentence audio, the
   //    screenshot) uses the plain sentence.
   const sentenceField = sentence === null ? null : boldWord(sentence, opts.sentenceWord)
+  const context: CardContext = { sentence, sentenceWord: opts.sentenceWord, page: opts.page }
   const fields: Record<string, string> = {}
   const mappingByField = new Map(mappings.map((m) => [m.ankiField, m]))
   for (const f of modelFields) {
     const m = mappingByField.get(f)
     if (m) {
-      fields[f] = resolveFieldValue(m, markers, sentenceField)
+      fields[f] = resolveFieldValue(m, markers, sentenceField, context)
     } else {
       fields[f] = ''
     }
@@ -327,8 +336,7 @@ export async function sendCardForTerm(opts: SendCardOpts): Promise<SendCardResul
   )
   const { id, duplicate } = await addNote(ankiUrl, deck, model, fields, tags, expressionFieldName, expressionValue, {
     term: yomitan.fields.expression ?? null,
-    reading: yomitan.fields.reading ?? null,
-    browserFrame: opts.browserFrame
+    reading: yomitan.fields.reading ?? null
   })
   // Update the existence cache immediately so subsequent lookups reflect the added card.
   if (expressionValue.trim()) {
@@ -351,7 +359,8 @@ export async function sendCardForTerm(opts: SendCardOpts): Promise<SendCardResul
       fieldFor('wordAudio'),
       yomitan.fields.reading ?? null
     )
-    if (opts.browserFrame === undefined) attachScreenshot(ankiUrl, id, sentence, opts.scan ?? null)
+    const pictureField = mappings.find((m) => m.mappingType === 'template' && wantsScreenshot(m.template))?.ankiField
+    attachScreenshot(ankiUrl, id, sentence, opts.scan ?? null, pictureField ?? null)
   }
   return { noteId: id, duplicate }
 }

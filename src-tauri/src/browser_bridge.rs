@@ -567,7 +567,7 @@ impl Bridge {
         let auto_ocr = service.view.lock().unwrap().auto_ocr;
         json!({
             "autoOcr": auto_ocr,
-            "dictionaryPopup": true,
+            "dictionaryPopup": crate::browser_popup::enabled(settings),
             "browserLookupKey": settings.get_or("browserExtension.lookupKey", "alt".to_string()),
             "popupWidth": settings.get_or("superTexthooker.popoverWidth", 480),
             "popupHeight": settings.get_or("superTexthooker.popoverHeight", 360),
