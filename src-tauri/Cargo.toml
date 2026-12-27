@@ -154,6 +154,9 @@ wayland-client = "0.31"
 wayland-backend = "0.3"
 wayland-scanner = "0.31"
 bitflags = "2"
+[dev-dependencies]
+# The runtime's own error texts, which native_log.rs and startup_failure.rs recognise: tauri's version.
+tauri-runtime = "2"
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # A fake compositor for the `xx-hotkey-v1` backend's tests (shortcuts/xx_hotkey.rs).
 wayland-server = "0.31"

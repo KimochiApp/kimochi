@@ -12,6 +12,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 - Settings → **Overlay** and **Shortcuts & Controls**: scrolling to the bottom no longer slides the whole page up and leaves the window empty. It happened with your system's animations turned off (on Windows, **Animation effects**). Thanks to luischerub for the report!
 - Windows: dictionary custom CSS with `user-select: all` works in pop-ups again. Clicking such an element, a dictionary's name tag for example, selects all of its text, so Anki handlebars that read the selected text get it. Thanks to ななほし for the report!
+- Windows: when Microsoft Edge WebView2, which draws Kimochi's windows, can't start, Kimochi now tells you why and what to try. Before, it closed without a word and seemed not to open at all.
 
 ## [1.5.7] - 2026-12-25
 
