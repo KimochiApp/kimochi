@@ -8,6 +8,10 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Fixed
+
+- Steam Deck and Linux: hooking a Windows game no longer crashes it or fails, as it could in 1.5.7 while **Audio hooking** was on (it is by default). Thanks to Hector for the report!
+
 ## [1.5.7] - 2026-12-25
 
 ### Added
