@@ -8,6 +8,10 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Fixed
+
+- **Fushi**: you can now add Anki cards through the **Fushi app** on your computer. Turn on **Fushi API server** in its settings, then enter `127.0.0.1:19633` as the server address in Settings → Dictionary. Kimochi asks for the app's API key if it has one. If you use a Fushi server that can't add Anki cards, Settings now says so, and the pop-up says why a card wasn't added. Thanks to foob2483 for the report!
+
 ## [1.5.7] - 2026-12-25
 
 ### Added

@@ -174,11 +174,53 @@ const CONNECTION_NOTICES = [
 ]
 export const UNREACHABLE = 'Your Fushi server didn’t answer. Check it in Settings → Dictionary.'
 
+/**
+ * Why a card was not added. Fushi's pop-up says only that it failed, whatever the reason: a server
+ * with no Anki set up looks the same as a closed Anki. `replies` notes what the server answered to
+ * a card; `take` hands that over, once, to the toast that follows it ({@link installNotices}).
+ */
+export function createCardNotices() {
+  let notice = null
+  return {
+    replies(message, answer) {
+      if (message?.type !== 'mine') return answer
+      notice = null
+      return Promise.resolve(answer).then((reply) => {
+        notice = cardNotice(reply)
+        return reply
+      })
+    },
+    take() {
+      const said = notice
+      notice = null
+      return said
+    }
+  }
+}
+
+function cardNotice(reply) {
+  // The route is there only on a Fushi that can add cards.
+  if (reply?.status === 404) return '✗ This Fushi server can’t add Anki cards. See Settings → Dictionary.'
+  // No answer from it at all: closed, or it turned the key or token down.
+  if (reply && !reply.ok && !reply.status) return `✗ Card not added. ${UNREACHABLE}`
+  if (!reply?.ok) return null
+  const { result, message } = reply.data ?? {}
+  if (result === 'notConfigured')
+    return '✗ Card not added: Anki isn’t set up in Fushi. Choose a deck and note type there.'
+  // Kept by Fushi until it can reach Anki: neither failed nor added.
+  if (result === 'queued') return 'Fushi saved this card and will add it to Anki later.'
+  if (result === 'error' && typeof message === 'string' && message.trim())
+    return `✗ Card not added. Fushi says: ${message.trim().slice(0, 300)}`
+  return null
+}
+
 /** Its toasts, with those notices in words that hold here. After its content scripts are in. */
-export function installNotices(win) {
+export function installNotices(win, cards = null) {
   const toast = win.fushiToast
   if (typeof toast !== 'function') return
   win.fushiToast = (text, ...rest) => {
+    const card = String(text) === `✗ ${win.fushiT?.('mine_failed')}` ? cards?.take() : null
+    if (card) return toast(card, ...rest)
     const said = String(text).replace(/^⚠ /, '')
     const notice = CONNECTION_NOTICES.some((key) => win.fushiT?.(key, { port: GATEWAY.port }) === said)
     // Its third argument makes the toast a link to its own settings, where nothing can be put right.

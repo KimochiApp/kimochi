@@ -383,7 +383,7 @@ function AnkiLink({ engine }: { engine?: DictionaryEngine }): ReactNode {
     engine === 'tenten'
       ? '10ten does not add Anki cards.'
       : engine === 'fushi'
-        ? 'Your Fushi server adds the cards.'
+        ? 'Your Fushi server or app adds the cards.'
         : engine
           ? `Set up how ${DICTIONARY_ENGINES[engine].name} adds cards.`
           : 'Deck, note type and fields.'

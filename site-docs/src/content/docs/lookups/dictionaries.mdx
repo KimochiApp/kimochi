@@ -191,7 +191,8 @@ extension, which Kimochi downloads and runs unmodified.
 Kimochi doesn't install or start the server. Run
 [Fushi Server](https://github.com/hajisensai/Fushi/blob/main/packages/fushi_server/README.md)
 (Linux and Windows on x64, or Docker) on this or another computer and add dictionaries to it. A
-Fushi app that's sharing its library should work the same way.
+Fushi app that's sharing its library should work the same way. If you have the Fushi app on this
+computer, you can [use it directly](#the-fushi-app-on-this-computer) instead.
 
 1. In **Settings → Dictionary**, choose **Fushi** and download it.
 2. Enter the **Server address**, such as `192.168.1.5`. Kimochi adds `https://` and Fushi's port,
@@ -206,5 +207,22 @@ the server's, remembers it, and won't look words up if it changes until you conn
 their order, is set on the server.
 
 - **Word audio** plays if your server has audio sources. Without any, there's no sound button.
-- **Anki cards** are added by the server, to its own Anki or Fushi's reviews.
+- **Anki cards** are added by Fushi, not Kimochi. See [below](#anki-cards-with-fushi).
 - Dictionaries that run scripts of their own show their entries without them.
+
+### The Fushi app on this computer
+
+1. In the Fushi app's settings, turn on **Fushi API server**.
+2. In Kimochi, enter `127.0.0.1:19633` as the **Server address**.
+3. Choose **Connect…**. If the app has a **Fushi API key**, enter it.
+
+This only works on the same computer. Leave Fushi open while you play. The app's API doesn't send
+the pictures inside dictionary entries, so those are missing; a Fushi server does send them.
+
+### Anki cards with Fushi
+
+- **The Fushi app** adds cards with its own Anki settings: choose the deck and note type there.
+- **Fushi Server** has no Anki of its own. On its web page, sign it in to AnkiWeb or your own sync
+  server under **Anki**, then choose a deck and note type. Cards reach your Anki when it next syncs.
+
+If a server can't add cards, **Settings → Dictionary** says so under **Connection**.

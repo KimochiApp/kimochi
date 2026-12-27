@@ -4,7 +4,16 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { load } from './load.mjs'
 
-const { fushiAddress, fushiAddressProblem, fushiState, describeFushi, canPair, FUSHI_TONE } = await load('fushi.ts')
+const {
+  FUSHI_APP_ADDRESS,
+  FUSHI_TONE,
+  canPair,
+  describeFushi,
+  fushiAddress,
+  fushiAddressProblem,
+  fushiCardProblem,
+  fushiState
+} = await load('fushi.ts')
 
 test('a bare host gets https and the Fushi port; a full address keeps its own', () => {
   assert.equal(fushiAddress(' 192.168.1.5 '), 'https://192.168.1.5:38765')
@@ -14,6 +23,23 @@ test('a bare host gets https and the Fushi port; a full address keeps its own', 
   assert.equal(fushiAddress('https://fushi.example.com/'), 'https://fushi.example.com')
   assert.equal(fushiAddress('http://127.0.0.1:38765'), 'http://127.0.0.1:38765')
   assert.equal(fushiAddress(''), '')
+})
+
+test("the app's API on this computer is plain http, by its port", () => {
+  assert.equal(fushiAddress('127.0.0.1:19633'), FUSHI_APP_ADDRESS)
+  assert.equal(fushiAddress('localhost:19633/'), 'http://localhost:19633')
+  assert.equal(fushiAddress('192.168.1.5:19633'), 'https://192.168.1.5:19633')
+  assert.equal(fushiAddressProblem(FUSHI_APP_ADDRESS), null)
+})
+
+test('the app is named, its key asked for, and a server that adds no cards says so', () => {
+  assert.match(describeFushi('unpaired', { kind: 'app', keyNeeded: true }), /Fushi app.*API key/)
+  assert.doesNotMatch(describeFushi('unpaired', { kind: 'app', keyNeeded: false }), /API key/)
+  assert.match(describeFushi('connected', { kind: 'app' }), /adds Anki cards/)
+  assert.match(fushiCardProblem('connected', { cards: 'unset' }), /isn’t set up/)
+  assert.match(fushiCardProblem('connected', { cards: 'off' }), /can’t add Anki cards/)
+  for (const cards of ['ready', null]) assert.equal(fushiCardProblem('connected', { cards }), null)
+  assert.equal(fushiCardProblem('unreachable', { cards: 'off' }), null)
 })
 
 test('plain http is refused except on this computer', () => {

@@ -1,5 +1,10 @@
-//! The Fushi server the reader runs (the headless `fushi-server`, or a Fushi app sharing its library
-//! over Interconnect, which speaks the same protocol), for Fushi's own extension.
+//! The Fushi the reader runs, for Fushi's own extension. It is one of two ([`Kind`]):
+//!
+//! - **A server**: the headless `fushi-server`, or a Fushi app sharing its library over
+//!   Interconnect, which speaks the same protocol. Paired with by PIN, over HTTPS.
+//! - **The Fushi app's own API** (its "Fushi API server", port 19633), which its extension talks to
+//!   in a browser. No pairing: it answers this computer, asking for an API key if one is set. It
+//!   adds cards with the app's Anki settings, where `fushi-server` needs Anki set up on the server.
 //!
 //! The extension (`host/ext/`, engine `fushi`) looks words up and draws its own pop-up. It never
 //! learns where the server is or how to sign in to it: the host answers its settings with a
@@ -34,11 +39,29 @@ const NOT_PAIRED: &str = "Kimochi isn't connected to this Fushi server. Connect 
 const CHANGED: &str =
     "This Fushi server's certificate has changed, so Kimochi didn't use it. Connect it again in Settings → Dictionary.";
 const REFUSED: &str = "Fushi no longer accepts this computer. Connect it again in Settings → Dictionary.";
+const KEY_REFUSED: &str = "The Fushi app didn't accept the API key. Connect it again in Settings → Dictionary.";
+
+const UNREACHABLE: &str = "Couldn't reach the Fushi server. Check that it's running and the address is right.";
+const APP_CLOSED: &str = "The Fushi app didn't answer. Open it and turn on Fushi API server in its settings.";
+const NOT_FUSHI: &str = "Something answered at this address, but it isn't a Fushi server.";
+
+/// Which of Fushi's two APIs answers at an address.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    #[default]
+    Server,
+    App,
+}
 
 /// The server this computer is paired with, as kept in [`FILE`].
 #[derive(Serialize, Deserialize, Clone)]
 struct Server {
     address: String,
+    /// Absent in files from before the app's API could be used.
+    #[serde(default)]
+    kind: Kind,
+    /// A server's token, or the app's API key (empty when it has none).
     token: String,
     /// The pinned certificate's SHA-256 (hex), or None when it is checked the usual way.
     fingerprint: Option<String>,
@@ -235,17 +258,17 @@ fn unreachable(error: reqwest::Error) -> String {
     } else if error.is_timeout() {
         "The Fushi server took too long to answer.".into()
     } else if error.is_connect() {
-        "Couldn't reach the Fushi server. Check that it's running and the address is right.".into()
+        UNREACHABLE.into()
     } else {
         format!("The Fushi server's answer couldn't be read ({}).", error.without_url())
     }
 }
 
-async fn answer(request: RequestBuilder) -> Result<Value, String> {
+async fn answer(request: RequestBuilder, refused: &str) -> Result<Value, String> {
     let response = request.send().await.map_err(unreachable)?;
     match response.status() {
         status if status.is_success() => response.json().await.map_err(unreachable),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(REFUSED.into()),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(refused.into()),
         status => Err(format!("The Fushi server answered HTTP {}.", status.as_u16())),
     }
 }
@@ -257,9 +280,31 @@ impl Connection {
         Ok(Self { server, client })
     }
 
+    /// `request` with the token, if there is one.
+    fn signed(&self, request: RequestBuilder) -> RequestBuilder {
+        if self.server.token.is_empty() {
+            request
+        } else {
+            request.basic_auth(USER, Some(&self.server.token))
+        }
+    }
+
+    /// What to say when the token is turned down.
+    fn refused(&self) -> &'static str {
+        match self.server.kind {
+            Kind::Server => REFUSED,
+            Kind::App => KEY_REFUSED,
+        }
+    }
+
+    async fn get(&self, path: &str) -> Result<Value, String> {
+        let url = format!("{}{path}", self.server.address);
+        answer(self.signed(self.client.get(url)), self.refused()).await
+    }
+
     async fn post(&self, path: &str, body: Value) -> Result<Value, String> {
         let url = format!("{}{path}", self.server.address);
-        answer(self.client.post(url).basic_auth(USER, Some(&self.server.token)).json(&body)).await
+        answer(self.signed(self.client.post(url)).json(&body), self.refused()).await
     }
 }
 
@@ -388,7 +433,7 @@ impl Connection {
         let (path, timeout) = route(method, path)?;
         let url = format!("{}{path}", self.server.address);
         let mut request = if method == "GET" { self.client.get(url) } else { self.client.post(url) };
-        request = request.timeout(timeout).basic_auth(USER, Some(&self.server.token));
+        request = self.signed(request.timeout(timeout));
         if let Some(profile) = profile.filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())) {
             request = request.header(PROFILE, profile);
         }
@@ -400,7 +445,7 @@ impl Connection {
         let mut response = request.send().await.map_err(|e| format!("{SERVER}{}", unreachable(e)))?;
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED {
-            return Err(format!("{SERVER}{REFUSED}"));
+            return Err(format!("{SERVER}{}", self.refused()));
         }
         let mut headers: Vec<(String, String)> = REPLY_HEADERS
             .iter()
@@ -519,10 +564,11 @@ pub async fn fushi_fetch(
 pub async fn fushi_dictionaries() -> Result<Option<usize>, String> {
     let connection = active()?;
     let url = format!("{}/api/library/dictionaries", connection.server.address);
-    let request = connection.client.get(url).basic_auth(USER, Some(&connection.server.token));
+    // The app's API has no such list and says so with an HTTP error: it answers, which is enough.
+    let request = connection.signed(connection.client.get(url));
     let response = request.send().await.map_err(|e| format!("{SERVER}{}", unreachable(e)))?;
     if response.status() == StatusCode::UNAUTHORIZED {
-        return Err(format!("{SERVER}{REFUSED}"));
+        return Err(format!("{SERVER}{}", connection.refused()));
     }
     let answer = response.json::<Value>().await.unwrap_or_default();
     let list = answer.as_array().or_else(|| answer.get("dictionaries").and_then(Value::as_array));
@@ -536,8 +582,14 @@ pub async fn fushi_dictionaries() -> Result<Option<usize>, String> {
 #[serde(rename_all = "camelCase")]
 pub struct FushiStatus {
     address: String,
-    /// It answered, and is a Fushi server.
+    /// It answered, and is Fushi.
     reachable: bool,
+    /// Which of Fushi's APIs answered; None until one does.
+    kind: Option<Kind>,
+    /// The app's API wants a key before it answers.
+    key_needed: bool,
+    /// Whether it can add Anki cards; None when it doesn't say.
+    cards: Option<Cards>,
     /// The server's name for itself.
     name: Option<String>,
     /// This computer holds a token for this address.
@@ -550,6 +602,68 @@ pub struct FushiStatus {
     certificate_changed: bool,
     latency_ms: Option<u64>,
     error: Option<String>,
+}
+
+/// Whether a connected server adds cards.
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+enum Cards {
+    Ready,
+    /// It could, once Anki or Fushi's reviews are set up on it.
+    Unset,
+    /// It has nothing to add them with.
+    Off,
+}
+
+impl Connection {
+    /// Whether the server can add cards. Its capabilities say only that it knows how, so where it
+    /// would put one is asked too: nowhere, or an Anki it has no decks of (not signed in), is unset.
+    async fn cards(&self) -> Option<Cards> {
+        let known = self.get("/api/capabilities").await.ok()?;
+        if !known.get("mining")?.as_bool()? {
+            return Some(Cards::Off);
+        }
+        let targets = self.post("/api/mine/targets", json!({})).await.ok()?;
+        let default = targets.get("default")?;
+        let anki = default.get("kind").and_then(Value::as_str) == Some("anki");
+        let no_decks = targets.pointer("/anki/decks").and_then(Value::as_array).is_some_and(Vec::is_empty);
+        Some(if default.is_null() || (anki && no_decks) { Cards::Unset } else { Cards::Ready })
+    }
+}
+
+/// What the app's API says at `address`, given `key`: whether it accepted it, or None when it
+/// isn't the app's API. It answers only POST, so a ping can't find it. With a key set it refuses
+/// everything else, name and all, so a refusal is taken for it.
+async fn app_accepts(client: &Client, address: &str, key: &str) -> Result<Option<bool>, String> {
+    let mut request = client.post(format!("{address}/api/extension/status")).json(&json!({}));
+    if !key.is_empty() {
+        request = request.basic_auth(USER, Some(key));
+    }
+    let response = request.send().await.map_err(unreachable)?;
+    match response.status() {
+        StatusCode::UNAUTHORIZED => Ok(Some(false)),
+        status if status.is_success() => {
+            let body = response.json::<Value>().await.unwrap_or_default();
+            Ok((body.get("app").and_then(Value::as_str) == Some("fushi")).then_some(true))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Whether the app's API answers at `address`: `Some(true)` as it is, `Some(false)` if it wants a
+/// key. Only on this computer, over plain HTTP, which is all it speaks.
+async fn find_app(address: &str) -> Option<bool> {
+    let url = Url::parse(address).ok()?;
+    if url.scheme() != "http" || !loopback(&url) {
+        return None;
+    }
+    let client = client(address, Trust::System).ok()?;
+    // A server's ping needs no token; the app's API refuses it, by method or for want of a key.
+    let ping = client.get(format!("{address}/api/ping")).send().await.ok()?;
+    match ping.status() {
+        StatusCode::METHOD_NOT_ALLOWED | StatusCode::UNAUTHORIZED => app_accepts(&client, address, "").await.ok()?,
+        _ => None,
+    }
 }
 
 struct Ping {
@@ -583,7 +697,7 @@ async fn ping(address: &str) -> Result<Ping, String> {
 async fn server_name(response: reqwest::Response) -> Result<Option<String>, String> {
     let body = response.json::<Value>().await.unwrap_or_default();
     if body.get("app").and_then(Value::as_str) != Some("fushi") {
-        return Err("Something answered at this address, but it isn't a Fushi server.".into());
+        return Err(NOT_FUSHI.into());
     }
     Ok(body.get("deviceName").and_then(Value::as_str).map(str::to_string))
 }
@@ -599,29 +713,61 @@ async fn check(address: String) -> FushiStatus {
     let mut status = FushiStatus { address: address.clone(), paired: paired.is_some(), ..Default::default() };
     if let Some(connection) = &paired {
         let started = Instant::now();
-        match connection.post("/api/lookup/lemmas", json!({ "texts": ["テスト"] })).await {
-            Ok(_) => {
+        let accepted = match connection.server.kind {
+            Kind::Server => connection.post("/api/lookup/lemmas", json!({ "texts": ["テスト"] })).await.map(|_| ()),
+            Kind::App => {
+                app_accepts(&connection.client, &address, &connection.server.token).await.and_then(|accepted| {
+                    match accepted {
+                        Some(true) => Ok(()),
+                        Some(false) => Err(KEY_REFUSED.into()),
+                        None => Err(NOT_FUSHI.into()),
+                    }
+                })
+            }
+        };
+        match accepted {
+            Ok(()) if connection.server.kind == Kind::App => {
+                status.latency_ms = Some(started.elapsed().as_millis() as u64);
+                status.reachable = true;
+                status.connected = true;
+                status.kind = Some(Kind::App);
+                return status;
+            }
+            Ok(()) => {
                 status.latency_ms = Some(started.elapsed().as_millis() as u64);
                 status.reachable = true;
                 status.connected = true;
                 status.fingerprint = connection.server.fingerprint.as_deref().map(spaced);
                 let url = format!("{address}/api/ping");
-                status.name = identity(connection.client.get(url)).await.unwrap_or_default();
+                status.kind = Some(Kind::Server);
+                let (name, cards) = tokio::join!(identity(connection.client.get(url)), connection.cards());
+                status.name = name.unwrap_or_default();
+                status.cards = cards;
                 return status;
             }
             Err(error) => status.error = Some(error),
         }
     }
     let started = Instant::now();
+    if let Some(open) = find_app(&address).await {
+        status.latency_ms = Some(started.elapsed().as_millis() as u64);
+        status.reachable = true;
+        status.kind = Some(Kind::App);
+        status.key_needed = !open;
+        return status;
+    }
     match ping(&address).await {
         Ok(ping) => {
             status.latency_ms = Some(started.elapsed().as_millis() as u64);
             status.reachable = true;
+            status.kind = Some(Kind::Server);
             status.name = ping.name;
             status.fingerprint = ping.fingerprint.as_deref().map(spaced);
             // Pinned and now something else, or trusted by the system and now not.
             status.certificate_changed = paired.is_some_and(|c| c.server.fingerprint != ping.fingerprint);
         }
+        // The app's own port: nothing there is the app closed, or its API off.
+        Err(error) if error == UNREACHABLE && address.ends_with(":19633") => status.error = Some(APP_CLOSED.into()),
         Err(error) => status.error = Some(error),
     }
     status
@@ -714,7 +860,13 @@ async fn pair_confirm(pairing: Pairing, pin: &str, device: String) -> Result<Ser
             return Err("The certificate isn't the Fushi server's own, so Kimochi didn't connect.".into());
         }
     }
-    Ok(Server { address: pairing.address, token: field(&answer, "token")?, fingerprint: pairing.fingerprint, device })
+    Ok(Server {
+        address: pairing.address,
+        kind: Kind::Server,
+        token: field(&answer, "token")?,
+        fingerprint: pairing.fingerprint,
+        device,
+    })
 }
 
 /// This computer's name for itself: the one the server knows it by already, or a new one.
@@ -742,6 +894,31 @@ pub async fn fushi_pair_confirm(window: tauri::WebviewWindow, pin: String) -> Re
     }
     let pairing = state().pairing.take().ok_or("Ask for a new PIN first.")?;
     let server = pair_confirm(pairing, &pin, device()?).await?;
+    let address = server.address.clone();
+    save(Some(server))?;
+    Ok(check(address).await)
+}
+
+/// The app's API at `address`, once it has accepted `key` (empty for none).
+async fn app_server(address: String, key: &str, device: String) -> Result<Server, String> {
+    let client = client(&address, Trust::System)?;
+    match find_app(&address).await {
+        None => return Err("The Fushi app's API didn't answer at this address.".into()),
+        Some(false) if key.is_empty() => return Err("The Fushi app wants its API key.".into()),
+        Some(_) => {}
+    }
+    match app_accepts(&client, &address, key).await? {
+        Some(true) => Ok(Server { address, kind: Kind::App, token: key.into(), fingerprint: None, device }),
+        _ => Err("That isn't the Fushi app's API key.".into()),
+    }
+}
+
+/// Use the Fushi app's API at `url`, on this computer, with its API key if it has one. Replaces the
+/// server connected before.
+#[tauri::command]
+pub async fn fushi_connect_app(window: tauri::WebviewWindow, url: String, key: String) -> Result<FushiStatus, String> {
+    ours(&window)?;
+    let server = app_server(validate(&url)?, key.trim(), device()?).await?;
     let address = server.address.clone();
     save(Some(server))?;
     Ok(check(address).await)
@@ -809,7 +986,13 @@ mod tests {
     }
 
     fn paired(address: &str) -> Arc<Connection> {
-        let server = Server { address: address.into(), token: "secret".into(), fingerprint: None, device: "d".into() };
+        let server = Server {
+            address: address.into(),
+            kind: Kind::Server,
+            token: "secret".into(),
+            fingerprint: None,
+            device: "d".into(),
+        };
         Arc::new(Connection::new(server).unwrap())
     }
 
@@ -860,6 +1043,100 @@ mod tests {
         let address = serve(|_| (200, json!({ "version": 1 }))).await;
         let status = check(address).await;
         assert!(!status.reachable && status.error.unwrap().contains("isn't a Fushi server"));
+    }
+
+    /// The Fushi app's API as FushiApiServer answers: POST only, and nothing at all without its key.
+    async fn app(key: &'static str) -> String {
+        serve(move |request| {
+            let given = format!(
+                "authorization: Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(format!("{USER}:{key}"))
+            );
+            if !key.is_empty() && !request.contains(&given) {
+                (401, Value::Null)
+            } else if request.starts_with("GET ") {
+                (405, Value::Null)
+            } else if request.starts_with("POST /api/extension/status ") {
+                (200, json!({ "app": "fushi", "ready": true, "port": 19633 }))
+            } else if request.starts_with("POST /api/mine ") {
+                assert!(key.is_empty() != request.to_ascii_lowercase().contains("authorization:"));
+                (200, json!({ "result": "success", "deckName": "Mining" }))
+            } else {
+                (404, Value::Null)
+            }
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn the_apps_api_is_found_and_adds_cards_without_a_key() {
+        let address = app("").await;
+        let found = check(address.clone()).await;
+        assert!(found.reachable && !found.connected && !found.key_needed, "{found:?}");
+        assert_eq!(found.kind, Some(Kind::App));
+        let server = app_server(address, "", "d".into()).await.unwrap();
+        assert_eq!((server.kind, server.token.as_str()), (Kind::App, ""));
+        let body = Some(r#"{"fields":{"expression":"猫"},"sentence":"猫だ"}"#.into());
+        let reply = Connection::new(server).unwrap().forward("POST", "/api/mine", body, None, "ja").await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&reply.body).unwrap()["result"], "success");
+    }
+
+    #[tokio::test]
+    async fn the_apps_key_is_asked_for_and_checked() {
+        let address = app("k3y").await;
+        let found = check(address.clone()).await;
+        assert!(found.reachable && found.key_needed && found.kind == Some(Kind::App), "{found:?}");
+        assert!(app_server(address.clone(), "", "d".into()).await.err().unwrap().contains("wants"));
+        assert!(app_server(address.clone(), "wrong", "d".into()).await.err().unwrap().contains("isn't"));
+        let server = app_server(address, "k3y", "d".into()).await.unwrap();
+        let connection = Connection::new(server).unwrap();
+        assert_eq!(connection.forward("POST", "/api/mine", None, None, "ja").await.unwrap().status, StatusCode::OK);
+        let stale = Connection::new(Server { token: "old".into(), ..connection.server.clone() }).unwrap();
+        let error = stale.forward("POST", "/api/mine", None, None, "ja").await.err().unwrap();
+        assert_eq!(error, format!("fushi: {KEY_REFUSED}"));
+    }
+
+    #[tokio::test]
+    async fn only_fushi_on_this_computer_is_taken_for_its_app() {
+        // yomitan-api, which has the same port.
+        let yomitan = serve(|_| (200, json!({ "version": 1 }))).await;
+        assert_eq!(find_app(&yomitan).await, None);
+        let other = serve(|r| if r.starts_with("GET ") { (405, Value::Null) } else { (200, json!({})) }).await;
+        assert_eq!(find_app(&other).await, None);
+        assert_eq!(find_app("https://127.0.0.1:19633").await, None);
+        assert_eq!(find_app("http://192.168.1.5:19633").await, None);
+    }
+
+    #[tokio::test]
+    async fn a_server_says_whether_it_can_add_cards() {
+        async fn cards(mining: Value, targets: (u16, Value)) -> Option<Cards> {
+            let address = serve(move |request| {
+                if request.starts_with("GET /api/capabilities ") {
+                    (200, json!({ "mining": mining }))
+                } else {
+                    assert!(request.starts_with("POST /api/mine/targets "));
+                    targets.clone()
+                }
+            })
+            .await;
+            paired(&address).cards().await
+        }
+        let anki =
+            |decks: Value| (200, json!({ "default": { "kind": "anki" }, "review": [], "anki": { "decks": decks } }));
+        assert_eq!(cards(json!(false), (404, Value::Null)).await, Some(Cards::Off));
+        assert_eq!(cards(Value::Null, (404, Value::Null)).await, None, "an older server doesn't say");
+        assert_eq!(cards(json!(true), (404, Value::Null)).await, None);
+        assert_eq!(cards(json!(true), (200, json!({ "default": null, "review": [] }))).await, Some(Cards::Unset));
+        assert_eq!(cards(json!(true), anki(json!([]))).await, Some(Cards::Unset));
+        assert_eq!(cards(json!(true), anki(json!(["Mining"]))).await, Some(Cards::Ready));
+        let review = (200, json!({ "default": { "kind": "review" }, "review": [{}], "anki": { "decks": [] } }));
+        assert_eq!(cards(json!(true), review).await, Some(Cards::Ready));
+    }
+
+    #[test]
+    fn a_server_saved_before_the_app_could_be_used_is_still_a_server() {
+        let old = r#"{"address":"https://nas:38765","token":"t","fingerprint":null,"device":"d"}"#;
+        assert_eq!(serde_json::from_str::<Server>(old).unwrap().kind, Kind::Server);
     }
 
     #[test]
@@ -951,6 +1228,7 @@ mod tests {
         assert!(fingerprint.is_some());
         let server = |fingerprint| Server {
             address: address.clone(),
+            kind: Kind::Server,
             token: token.trim().into(),
             fingerprint,
             device: "live-test".into(),
