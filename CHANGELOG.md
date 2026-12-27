@@ -8,6 +8,10 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: dictionary custom CSS with `user-select: all` works in pop-ups again. Clicking such an element, a dictionary's name tag for example, selects all of its text, so Anki handlebars that read the selected text get it. Thanks to ななほし for the report!
+
 ## [1.5.7] - 2026-12-25
 
 ### Added

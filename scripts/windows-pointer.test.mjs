@@ -260,6 +260,82 @@ test('a double-click on dictionary text selects the word under it', async () => 
   assert.equal(f.types().filter((t) => t === 'click').length, 2)
 })
 
+// `あい[辞書]うえ`, 10 px a character: a dictionary tag (a label in a tag, as OwOtan and Yomitan build
+// it) between two runs of text.
+function tagFixture(userSelect = 'all') {
+  const f = textFixture()
+  const styles = new Map()
+  const element = (name, parentElement) => {
+    const el = {
+      name,
+      nodeType: 1,
+      ownerDocument: f.doc,
+      parentElement,
+      closest: () => null
+    }
+    el.dispatchEvent = (e) => f.received.push(e)
+    el.contains = (other) => other === el
+    return el
+  }
+  const body = element('body', null)
+  const tag = element('tag', body)
+  const label = element('label', tag)
+  styles.set(tag, userSelect).set(label, userSelect)
+  const textIn = (name, parentElement) => ({ name, nodeType: 3, parentElement, ownerDocument: f.doc })
+  const before = textIn('before', body)
+  const inside = textIn('inside', label)
+  const after = textIn('after', body)
+  const hit = (x) => (x < 20 ? [body, before, 0] : x < 40 ? [label, inside, 20] : [body, after, 40])
+  f.doc.defaultView.getComputedStyle = (el) => ({ userSelect: styles.get(el) ?? 'auto' })
+  f.doc.elementFromPoint = (x) => hit(x)[0]
+  f.doc.caretPositionFromPoint = (x) => ({ offsetNode: hit(x)[1], offset: Math.floor((x - hit(x)[2]) / 10) })
+  const { selection } = f
+  selection.collapse = (node, offset) => selection.calls.push(['collapse', node.name, offset])
+  selection.selectAllChildren = (node) => selection.calls.push(['all', node.name])
+  selection.setBaseAndExtent = (a, ao, b, bo) => selection.calls.push(['extent', a.name, ao, b.name, bo])
+  return f
+}
+
+test('a click on a `user-select: all` tag selects all of it, and still clicks (#530)', async () => {
+  const f = tagFixture()
+  await installWindowsPointer(f.win)
+  f.press(31, true)
+  f.press(31, false)
+  assert.deepEqual(f.selection.calls, [['all', 'tag']], 'the outermost element, not the label under the pointer')
+  assert.deepEqual(f.types(), ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+  f.press(31, true)
+  f.press(31, false)
+  assert.deepEqual(f.selection.calls.at(-1), ['all', 'tag'], 'a double-click does not narrow it to a word')
+  f.press(5, true)
+  f.press(5, false)
+  assert.deepEqual(f.selection.calls.at(-1), ['collapse', 'before', 0], 'a click on other text clears it')
+})
+
+test('without `user-select: all` a click on a tag selects nothing', async () => {
+  const f = tagFixture('auto')
+  await installWindowsPointer(f.win)
+  f.press(31, true)
+  f.press(31, false)
+  assert.deepEqual(f.selection.calls, [['collapse', 'inside', 1]])
+})
+
+test("a drag from a `user-select: all` tag starts at the tag's start and follows the pointer, as in Chrome", async () => {
+  for (const [from, to, expected] of [
+    [31, 55, ['extent', 'tag', 0, 'after', 1]],
+    [31, 5, ['extent', 'tag', 0, 'before', 0]],
+    [5, 31, ['extent', 'before', 0, 'inside', 1]],
+    [55, 5, ['extent', 'after', 1, 'before', 0]]
+  ]) {
+    const f = tagFixture()
+    await installWindowsPointer(f.win)
+    f.press(from, true)
+    f.move(to)
+    f.press(to, false)
+    assert.deepEqual(f.selection.calls.at(-1), expected, `${from} to ${to}`)
+    assert.ok(!f.types().includes('click'))
+  }
+})
+
 test("a drag in a shadow-root pop-up (Hachidori, 10ten) finds carets inside the pop-up's shadow root", async () => {
   const f = textFixture()
   const root = { elementFromPoint: () => f.target }
