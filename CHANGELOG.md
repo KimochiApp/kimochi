@@ -8,6 +8,10 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Fixed
+
+- In the Log, the plug icon on hooked lines no longer overlaps the timestamp or crowds the text.
+
 ## [1.5.7] - 2026-12-25
 
 ### Added
