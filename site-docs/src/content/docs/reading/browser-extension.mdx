@@ -1,20 +1,20 @@
 ---
 title: Browser extension
-description: Read text in pictures on web pages, such as manga pages and game screenshots, with the Kimochi browser extension.
+description: Read text in pictures and areas of web pages, and look words up, with the Kimochi browser extension.
 ---
 
 import { Steps } from '@astrojs/starlight/components'
 import Screenshot from '../../../components/Screenshot.astro'
 
-The Kimochi extension reads text in pictures on web pages: manga pages, game screenshots,
-comics. It reads the [language you're learning](/language/), but its text over the picture is still
-laid out for Japanese, so in other languages it may line up less well. Kimochi reads the picture with your OCR engine, adds the lines to the Log, and draws the
-text over the picture so your browser's dictionary extension can look it up. Kimochi has to be
-running.
+The Kimochi extension reads text in pictures on web pages (manga pages, game screenshots, comics),
+or in any area of the page you drag over. Kimochi reads it with your OCR engine in the
+[language you're learning](/language/), adds the lines to the Log, and draws the text where it found
+it so you can look words up. The text is laid out for Japanese, so in other languages it may line up
+less well. Kimochi has to be running.
 
 It works in Chrome, Edge, Brave, Arc and other Chromium browsers. Firefox isn't supported yet.
 
-<Screenshot id="settings-browser" alt="Settings, Browser Extension: what the extension does, and the dictionary extensions it needs (Yomitan, Hachidori, 10ten)." width={760} />
+<Screenshot id="settings-browser" alt="Settings, Browser Extension: what the extension does, its connection and how words are looked up." width={760} />
 
 ## Installing it
 
@@ -33,22 +33,39 @@ install it by hand:
 
 After a Kimochi update, click the reload arrow on Kimochi's card on the extensions page.
 
-Your browser also needs a dictionary extension of its own, such as
-[Yomitan](https://yomitan.wiki/), [10ten](https://10ten.life/) or Hachidori. Kimochi's built-in
-dictionary doesn't reach web pages.
-
-## Reading a picture
+## Reading a picture or an area
 
 1. Click Kimochi in the toolbar, or press <kbd>Alt+K</kbd>.
-2. Click a picture. Press <kbd>↑</kbd> while picking to take a bigger area, such as a two-page
-   spread, and <kbd>↓</kbd> to narrow it again.
-3. Hold <kbd>Shift</kbd> over the text and look words up with your dictionary extension.
+2. Click a picture, or drag over any area of the page. **Read visible tab** takes everything you can
+   see. While picking a picture, press <kbd>↑</kbd> to take a bigger one, such as a two-page spread,
+   and <kbd>↓</kbd> to narrow it again.
+3. Look words up in the text, in either of the ways below.
 
 The lines also go to the Log, with the picture.
 
 With **Auto** on (the extension's toolbar, on by default), Kimochi reads the picture again when it
-changes, including when a reader turns the page or loads the next one. The toolbar also picks the
-OCR model and the session.
+changes, including when a reader turns the page or loads the next one. For an area, it reads the same
+part of the window again after you scroll, resize or follow a link on the site. Use **Read again** for
+something that changed in place. The toolbar also picks the OCR model and the session.
+
+## Looking words up
+
+**With a dictionary in your browser.** Hold <kbd>Shift</kbd> over the text and look words up with a
+dictionary extension such as [Yomitan](https://yomitan.wiki/), [10ten](https://10ten.life/) or
+Hachidori.
+
+**With Kimochi's pop-up.** Turn on **Settings → Browser Extension → Look up words in Kimochi's
+pop-up**, then hold <kbd>Alt</kbd> (<kbd>Option</kbd> on a Mac) over a word. You don't need a
+dictionary in your browser. The key can be changed there; <kbd>Shift</kbd> still opens the text to
+your browser's dictionary.
+
+- It uses the dictionaries you have in Kimochi, with Yomitan, OwOtan or the
+  [Yomitan API](/lookups/dictionaries/#yomitan-api). Hachidori, 10ten and Fushi only have their own
+  pop-ups, so the switch isn't available with them.
+- **Add to Anki** uses the setup you already have: your card in Yomitan's settings or, with the
+  Yomitan API, **Settings → Anki**. The card gets the picture or area you read as its screenshot,
+  and shows in the Anki tab.
+- Hold the key over a word in a definition to look that up too. <kbd>Esc</kbd> closes the pop-up.
 
 ## Sessions
 

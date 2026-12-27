@@ -6,6 +6,7 @@
 mod boot;
 mod boot_log;
 mod browser_bridge;
+mod browser_popup;
 mod cli;
 mod evidence;
 mod reader;
@@ -3461,7 +3462,7 @@ fn add_history(app: &tauri::AppHandle, state: &Shared, items: Vec<HistoryItem>) 
         merge_into_history(list, &items, &mut entries, now as u64, history_merge::forgotten_until());
     })?;
     for (item, entry) in items.into_iter().zip(&entries) {
-        if entry.get("skipped").is_some() || entry.get("invalid").is_some() {
+        if entry.get("invalid").is_some() {
             continue;
         }
         // The scan's frame is cropped to the OCR crop area: its screenshot is the source, whole.
@@ -3473,6 +3474,11 @@ fn add_history(app: &tauri::AppHandle, state: &Shared, items: Vec<HistoryItem>) 
         // A picture from the browser extension is the whole of what was read: it is the
         // screenshot, not a new capture of whatever window was last chosen.
         let picture = image.filter(|image| image.info["source"] == json!("browser"));
+        // A repeat adds no entry, so nothing new to picture, except on a web page: the same words
+        // read in another area are still looked up there, and a card shows the area they were in.
+        if picture.is_none() && entry.get("skipped").is_some() {
+            continue;
+        }
         screenshots::taken(
             app,
             screenshots::Scan {

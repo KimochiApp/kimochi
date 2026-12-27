@@ -60,9 +60,9 @@ test("a refresh's readings reach the Log in one write, in order; a repeat is not
     ['Misiones activas', 'Encargos']
   )
   assert.deepEqual(reports, [
-    { lines: 1, duplicate: false },
-    { lines: 0, duplicate: true },
-    { lines: 1, duplicate: false }
+    { lines: 1, duplicate: false, scan: 'e0' },
+    { lines: 0, duplicate: true, scan: 'e1' },
+    { lines: 1, duplicate: false, scan: 'e2' }
   ])
 })
 
@@ -80,8 +80,8 @@ test('readings with nothing in them are reported and not written', async () => {
     ['Cerrar']
   )
   assert.deepEqual(reports, [
-    { lines: 0, duplicate: false },
-    { lines: 1, duplicate: false }
+    { lines: 0, duplicate: false, scan: null },
+    { lines: 1, duplicate: false, scan: null }
   ])
   // Nothing worth writing at all: no write.
   calls.length = 0
@@ -132,7 +132,7 @@ test('a reading native refuses is dropped alone; the rest of its refresh is publ
     calls.filter((c) => c.command === 'texthooker_send').map((c) => c.args.text),
     ['Detalles', 'Encargos']
   )
-  assert.deepEqual(reports[1], { lines: 0, duplicate: false })
+  assert.deepEqual(reports[1], { lines: 0, duplicate: false, scan: null })
 })
 
 // Last: native.js remembers a command it found missing, for the rest of the run.

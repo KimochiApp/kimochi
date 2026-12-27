@@ -191,7 +191,7 @@ export class Bridge {
     return true
   }
 
-  scan(payload) {
+  request(type, payload) {
     if (this.status !== 'connected') {
       return Promise.reject(new Error('Kimochi isn’t running'))
     }
@@ -202,7 +202,7 @@ export class Bridge {
         reject(new Error('Kimochi took too long to read that'))
       }, SCAN_TIMEOUT_MS)
       this.pending.set(id, { resolve, reject, timer })
-      this.send({ type: 'scan', id, ...payload })
+      this.send({ type, id, ...payload })
     })
   }
 }

@@ -21,6 +21,11 @@ export interface AnkiConfig {
   tags: string[]
 }
 
+export interface CardSource {
+  scan: string | null
+  page: { title: string; url: string }
+}
+
 interface Props {
   term: string
   fields: YomitanAnkiFields
@@ -29,6 +34,8 @@ interface Props {
   sentence: string | null
   /** The looked-up word in `sentence`, bold on the card; none: the sentence stays plain. */
   sentenceWord?: SentenceWord | null
+  /** Where the browser pop-up read it: the OCR scan, whose screenshot goes on the card, and the page. */
+  source?: CardSource | null
   config: AnkiConfig
   /** When set, the popover dispatched a "fire now" signal (e.g. Cmd+Enter). */
   triggerNonce?: number
@@ -49,6 +56,7 @@ export function PopoverAddToAnki({
   dictionaryMedia,
   sentence,
   sentenceWord,
+  source,
   config,
   triggerNonce
 }: Props) {
@@ -115,7 +123,9 @@ export function PopoverAddToAnki({
           dictionaryMedia: mediaForFields(fields, dictionaryMedia)
         },
         sentence,
-        sentenceWord
+        sentenceWord,
+        scan: source?.scan,
+        page: source?.page
       })
       setState(r.duplicate ? { kind: 'duplicate', noteId: r.noteId } : { kind: 'sent', noteId: r.noteId })
     } catch (err) {

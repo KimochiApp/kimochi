@@ -122,7 +122,8 @@ export { MAX_HISTORY_ENTRIES }
 /**
  * Publish a capture once while preserving independently readable OCR units.
  *
- * `options.onPublication` hears how it went, `{lines, duplicate}`, for the activity feed: the
+ * `options.onPublication` hears how it went, `{lines, duplicate, scan}`, for the activity feed (`scan` is the history
+ * entry's id, which its kept screenshot goes by): the
  * returned string is empty both for a reading with nothing in it and for one the history
  * already had, and to the reader those are different outcomes.
  */
@@ -136,7 +137,7 @@ export async function publishOcrResult(result, options = {}) {
  * Log at once. Returns each one's published string, as `publishOcrResult` does.
  */
 export async function publishOcrResults(results, options = {}) {
-  const report = (lines, duplicate = false) => options.onPublication?.({ lines, duplicate })
+  const report = (lines, duplicate = false, scan = null) => options.onPublication?.({ lines, duplicate, scan })
   const readings = results.map((result) => {
     // The groups the Log will show, one line each (shared with Read along's full screen).
     const groups = logGroups(result, options.grouping ?? {})
@@ -173,13 +174,13 @@ export async function publishOcrResults(results, options = {}) {
       continue
     }
     if (entry?.skipped) {
-      report(0, true)
+      report(0, true, entry.id ?? null)
       published.push('')
       continue
     }
     await publishText(reading.text)
     // The Log gives each non-empty group a line of its own, and an ungrouped reading one line.
-    report(reading.groups.filter((group) => group.text?.trim()).length || 1)
+    report(reading.groups.filter((group) => group.text?.trim()).length || 1, false, entry?.id ?? null)
     published.push(reading.text)
   }
   return published

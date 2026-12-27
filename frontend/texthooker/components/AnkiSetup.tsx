@@ -246,6 +246,9 @@ export function AnkiSetup({ settings, connection, title, description }: Props) {
         return m.marker ?? ''
       case 'literal':
         return m.literal ?? ''
+      // Only the browser pop-up's, from Yomitan's settings: never saved here.
+      case 'template':
+        return ''
     }
   }
 

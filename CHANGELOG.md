@@ -8,9 +8,15 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Added
+
+- Browser extension: look words up in **Kimochi's own pop-up** on web pages, without a dictionary extension in your browser. It uses the dictionaries and the Anki setup you already have in Kimochi, and cards get their screenshot, sentence audio and tags and show in the Anki tab as usual. Turn it on in Settings → Browser Extension, then hold Alt (Option on a Mac) over a word. It works with Yomitan, OwOtan and the Yomitan API. Off by default: Yomitan and 10ten in your browser keep working as before. Thanks to Alexey Shekhirin!
+- Browser extension: drag over **any area** of a page to read it, or choose **Read visible tab**. With Auto on, it's read again after you scroll. Thanks to Alexey Shekhirin!
+
 ### Fixed
 
 - Settings → **Overlay** and **Shortcuts & Controls**: scrolling to the bottom no longer slides the whole page up and leaves the window empty. It happened with your system's animations turned off (on Windows, **Animation effects**). Thanks to luischerub for the report!
+- Browser extension: pictures are found on pages whose body has its own scrolling set, where Kimochi used to say the picture wasn't in view. Thanks to Alexey Shekhirin!
 - Windows: dictionary custom CSS with `user-select: all` works in pop-ups again. Clicking such an element, a dictionary's name tag for example, selects all of its text, so Anki handlebars that read the selected text get it. Thanks to ななほし for the report!
 
 ## [1.5.7] - 2026-12-25

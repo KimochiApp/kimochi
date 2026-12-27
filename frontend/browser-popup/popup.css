@@ -1,0 +1,20 @@
+html,
+body {
+  background: transparent;
+}
+
+.browser-popup-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2);
+  padding: var(--k-space-2) var(--k-space-3) 0;
+}
+
+.browser-popup-controls > :last-child {
+  margin-inline-start: auto;
+}
+
+/* The controls' row is the card's top margin. */
+.browser-popup-controls + .popover-scroll {
+  padding-top: 0;
+}

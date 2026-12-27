@@ -1523,8 +1523,19 @@ Sync now.
 ## Browser bridge
 
 The Kimochi browser extension (`browser-extension/extension/`, an MV3 extension for Chrome, Edge
-and Brave) picks a picture on a web page, Kimochi reads it, and the extension lays the lines over
-the picture for the browser's own dictionary pop-up. Native side: `src-tauri/src/browser_bridge.rs`.
+and Brave) reads a picture, a dragged area or the visible tab, and lays the text over it. Words are
+looked up by the browser's own dictionary extension or, with `browserExtension.popup` on (off by
+default), in Kimochi's pop-up.
+
+**Kimochi's pop-up.** An extension iframe (`frontend/browser-popup/`) with the desktop pop-up's own
+components, opened with `browserExtension.lookupKey` (`alt`). What those components `invoke` goes to
+the app as `{type: "popup", command, args}` and is answered by `browser_popup.rs`, which allows only
+the lookups and card commands they need. Yomitan and OwOtan answer from the overlay
+(`browser-dictionary`, `ui/browser-dictionary.js`), and their cards follow the reader's Yomitan card
+setup (`ui/yomitan-card.ts`); the Yomitan API is asked over HTTP and uses Settings → Anki. Other
+engines only have their own pop-ups, so `settings.dictionaryPopup` stays false with them. Cards take
+the desktop's path (`anki_add_note`, `sentence_audio_attach`, `screenshot_attach` with the result's
+`scan`), so the Anki tab's log, tags, audio and screenshot are the same.
 
 | Command | Signature |
 | --- | --- |
@@ -1540,6 +1551,7 @@ the picture for the browser's own dictionary pop-up. Native side: `src-tauri/src
 | --- | --- |
 | `browser-scan` | `{request, frame: {id, info}, reason, page: {title, url}}` — a picture is in the frame store; the overlay reads it (`onBrowserScan` in `ui/overlay.js`) |
 | `browser-bridge` | the status above, on every change |
+| `browser-dictionary` | `{action, body, reply}` — a lookup from the browser pop-up; the overlay's dictionary answers with the event named by `reply`, `{value}` or `{error}` |
 | `browser-session` | `{request, op: "create"\|"rename", id?, name?}` — the Log host makes (and opens) or renames a session and answers with `browser_session_reply` |
 | `browser-engine-choose` | `{mode}` — a tab picked an OCR model; the main window chooses it as the sidebar does (with the same download question) |
 
@@ -1571,9 +1583,10 @@ Messages are JSON text:
 | --- | --- |
 | extension → | `{type: "hello", protocol: 1, version, browser}` |
 | ← Kimochi | `{type: "welcome", protocol, app: {name, version, dev}, settings, css}` — `css` is `ui/overlay-text.css`, which the page draws its boxes with |
-| ← Kimochi | `{type: "settings", settings}` — `{autoOcr, clickThrough, overlayStyle, appearance, grouping, active}`, sent again whenever any of them changes |
+| ← Kimochi | `{type: "settings", settings}` — `{autoOcr, clickThrough, lookupKey, dictionaryPopup, browserLookupKey, popupWidth, popupHeight, language, overlayStyle, appearance, grouping, active}`, sent again whenever any of them changes |
 | extension → | `{type: "scan", id, reason: "select"\|"rescan"\|"auto", page: {title, url}, session, width, height, png}` (`png` base64, 4096 px at most on its long side; `session` null for the page's own) |
-| ← Kimochi | `{type: "result", id, ms, session, lines: [{text, points: [[x, y] ×4], vertical, group, surface?}], width, height, engine, geometry, text}` — `points` in fractions of the picture |
+| ← Kimochi | `{type: "result", id, ms, session, lines: [{text, points: [[x, y] ×4], vertical, group, surface?}], width, height, engine, geometry, text, scan}` — `points` in fractions of the picture; `scan` names the kept screenshot |
+| extension → | `{type: "popup", id, command, args}` / ← `{type: "result", id, value}` or `error` — one request from the pop-up |
 | ← Kimochi | `{type: "sessions", sessions: {sessions: [{id, name}], active}}` (also in `welcome`) |
 | extension → | `{type: "page", id, url, title}` / ← `{type: "page", id, session}` — the session remembered for this page, if any |
 | extension → | `{type: "assign", url, title, session}` — the reader chose a session for this page |

@@ -11,6 +11,7 @@ import {
   Button,
   Callout,
   IconButton,
+  Select,
   SettingsPage,
   SettingsRow,
   SettingsSection,
@@ -18,6 +19,10 @@ import {
   Switch,
   Tooltip
 } from '@kit'
+import type { DictionaryEngine } from '@ui/settings'
+import { lookupKeyChoices, lookupKeyLabel, lookupKeyWord } from '@ui/lookup-key'
+import { useCapabilities } from '../../bridge/capabilities'
+import { DICTIONARY_ENGINES, useDictionaryEngine } from '../../bridge/dictionaryEngine'
 import { useSetting } from '../../bridge/useSetting'
 import { browserExtensionFolder, useBrowserBridge } from '../../bridge/browserBridge'
 import { writeTextSelf } from '@texthooker/lib/clipboardWrite'
@@ -37,6 +42,10 @@ const DICTIONARIES = [
   { name: 'Hachidori', url: 'https://chromewebstore.google.com/detail/mikpaebfdmidjnopgffchicnmoahhcbe' },
   { name: '10ten', url: 'https://chromewebstore.google.com/detail/pnmaklegiibbioifkmfkgpfnmdehdfan' }
 ]
+
+/** The dictionaries Kimochi can look words up in itself, so its pop-up can show them on a web page
+ *  (`source` in src-tauri/src/browser_popup.rs); the others only have their own pop-ups. */
+const POPUP_ENGINES: readonly DictionaryEngine[] = ['yomitan', 'owotan', 'custom-api']
 
 /** A value to copy (a browser address, the folder's path), with its copy button. */
 function CopyValue({ value, label }: { value: string; label: string }): ReactNode {
@@ -82,6 +91,16 @@ function Step({ n, title, children }: { n: number; title: ReactNode; children?: 
 
 export function BrowserTab(): ReactNode {
   const [enabled, setEnabled] = useSetting<boolean>('browserExtension.enabled', true)
+  const mac = useCapabilities().os === 'macos'
+  const [popup, setPopup] = useSetting<boolean>('browserExtension.popup', false)
+  const [storedKey, setLookupKey] = useSetting<string>('browserExtension.lookupKey', 'alt')
+  const [overlayKey] = useSetting<string>('overlayLookupKey', 'shift')
+  // Held in a web page, so a modifier: no mouse buttons, which pages use themselves.
+  const keys = lookupKeyChoices(mac, 'unsupported')
+  const lookupKey = keys.find((key) => key === storedKey) ?? 'alt'
+  const [engine] = useDictionaryEngine()
+  const popupWorks = POPUP_ENGINES.includes(engine)
+  const ownPopup = popup && popupWorks
   const status = useBrowserBridge()
   const [folder, setFolder] = useState<string | null>(null)
   const [folderError, setFolderError] = useState<string | null>(null)
@@ -113,7 +132,7 @@ export function BrowserTab(): ReactNode {
       <header className="browser-hero">
         <img className="browser-hero-icon" src={appIcon} alt="" width={56} height={56} draggable={false} />
         <div className="browser-hero-text">
-          <h2 className="browser-hero-title">Read Japanese in pictures on the web</h2>
+          <h2 className="browser-hero-title">Read text in browser tabs and pictures</h2>
           <p className="browser-hero-summary">
             For Chrome, Edge and other Chromium browsers. Kimochi has to be running.
           </p>
@@ -123,12 +142,21 @@ export function BrowserTab(): ReactNode {
         <figure className="browser-demo">
           <BrowserDemoArt />
           <figcaption className="browser-demo-caption">
-            Click Kimochi in the toolbar, then a picture. Hold Shift to look words up.
+            Click Kimochi in the toolbar, then a picture, or drag over an area. Hold{' '}
+            {lookupKeyWord(ownPopup ? lookupKey : overlayKey, mac)} to look words up.
           </figcaption>
         </figure>
-        <Callout tone="warn" className="browser-needs">
-          <p className="browser-needs-title">Your browser needs its own pop-up dictionary</p>
-          <p className="browser-needs-text">It looks up the words Kimochi reads. Any of these works:</p>
+        <Callout tone={ownPopup ? undefined : 'warn'} className="browser-needs">
+          <p className="browser-needs-title">
+            {ownPopup ? 'Pop-up dictionaries still work too' : 'Your browser needs a pop-up dictionary'}
+          </p>
+          <p className="browser-needs-text">
+            {ownPopup
+              ? 'Hold Shift to use one of these in your browser instead:'
+              : popupWorks
+                ? 'Use one of these, or turn on Kimochi’s pop-up below:'
+                : 'It looks up the words Kimochi reads. Any of these works:'}
+          </p>
           <span className="browser-needs-links">
             {DICTIONARIES.map((dictionary) => (
               <button
@@ -149,7 +177,7 @@ export function BrowserTab(): ReactNode {
         <SettingsRow
           label="Connect to the browser extension"
           controlId="browser-extension-enabled"
-          description="Lets the extension send Kimochi the pictures you pick."
+          description="Lets the extension send Kimochi the pictures and areas you pick."
         >
           <Switch
             id="browser-extension-enabled"
@@ -163,6 +191,42 @@ export function BrowserTab(): ReactNode {
               <StatusDot tone={state.tone} />
               {state.text}
             </span>
+          </SettingsRow>
+        ) : null}
+      </SettingsSection>
+
+      <SettingsSection title="Looking words up">
+        <SettingsRow
+          label="Look up words in Kimochi’s pop-up"
+          controlId="browser-extension-popup"
+          description={
+            popupWorks
+              ? 'Uses the dictionaries and Anki setup you already have in Kimochi.'
+              : `Not with ${DICTIONARY_ENGINES[engine].name}, which only has its own pop-up.`
+          }
+        >
+          <Switch
+            id="browser-extension-popup"
+            checked={ownPopup}
+            disabled={!popupWorks}
+            onCheckedChange={(value) => void setPopup(value)}
+          />
+        </SettingsRow>
+        {ownPopup ? (
+          <SettingsRow
+            label="Lookup key"
+            description={
+              lookupKey === 'shift'
+                ? 'A dictionary in your browser that also uses Shift will open at the same time.'
+                : 'Hold it over a word in the browser.'
+            }
+          >
+            <Select
+              aria-label="Lookup key"
+              value={lookupKey}
+              onValueChange={(key) => void setLookupKey(key)}
+              options={keys.map((value) => ({ value, label: lookupKeyLabel(value, mac) }))}
+            />
           </SettingsRow>
         ) : null}
       </SettingsSection>
@@ -227,7 +291,7 @@ export function BrowserTab(): ReactNode {
           </Step>
           <Step n={4} title="Pin Kimochi and try it">
             <span className="browser-step-detail">
-              Pin it from the puzzle-piece menu, click it (or press Alt+K), then click a picture.
+              Pin it from the puzzle-piece menu, click it (or press Alt+K), then click a picture or drag over an area.
             </span>
           </Step>
         </ol>

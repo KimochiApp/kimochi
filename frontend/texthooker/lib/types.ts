@@ -179,11 +179,14 @@ export interface AnkiFieldMapping {
   ankiField: string
   /** "sentenceAudio": the line's recorded audio, added once the card is (sentenceAudio.ts).
       "wordAudio": the mined word's, cut out of it. */
-  mappingType: 'marker' | 'sentence' | 'sentenceAudio' | 'wordAudio' | 'literal' | 'empty'
+  mappingType: 'marker' | 'sentence' | 'sentenceAudio' | 'wordAudio' | 'literal' | 'empty' | 'template'
   /** When mappingType="marker", a key into YomitanAnkiFields. */
   marker?: string
   /** When mappingType="literal", verbatim text. */
   literal?: string
+  /** When mappingType="template", a Yomitan card field with its markers (cardTemplate.ts). Never
+      saved: the browser pop-up gets these from the reader's Yomitan setup. */
+  template?: string
 }
 
 export const SETTINGS_DEFAULTS: Settings = {
