@@ -8,6 +8,10 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Fixed
+
+- Settings → **Overlay** and **Shortcuts & Controls**: scrolling to the bottom no longer slides the whole page up and leaves the window empty. It happened with your system's animations turned off (on Windows, **Animation effects**). Thanks to luischerub for the report!
+
 ## [1.5.7] - 2026-12-25
 
 ### Added
