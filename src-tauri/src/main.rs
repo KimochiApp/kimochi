@@ -5288,6 +5288,65 @@ fn watch_popup_input(
     }
 }
 
+/// Win the pointer back for a dictionary pop-up from a game holding it in a pointer constraint
+/// (`state::PointerRescue`, #541). The pop-up is up (one drawn in the overlay, or a Yomitan API
+/// pop-up), the compositor's pointer is over it or over the overlay's click-away area, and none of
+/// Kimochi's surfaces hears it: the overlay takes the keyboard for a moment, which on Hyprland
+/// ends the game's hold on the pointer.
+#[cfg(target_os = "linux")]
+fn rescue_pointer(
+    handle: &tauri::AppHandle,
+    service: &Shared,
+    rescue: &mut state::PointerRescue,
+    sample: Option<&platform::PointerSample>,
+    api_cards: bool,
+) -> Rescue {
+    if !platform::pointer_rescue_available() {
+        return Rescue::default();
+    }
+    let Some(s) = sample else { return Rescue::default() };
+    let heard = platform::own_surface_has_pointer(s.x, s.y);
+    let (up, on_card, on_overlay) = {
+        let v = service.view.lock().unwrap();
+        let live = v.live_regions();
+        let overlay = live.get(OVERLAY).filter(|_| v.overlay_visible);
+        let up = api_cards || overlay.is_some_and(|rects| rects.iter().any(|r| r.popup));
+        let on_card = reader::popover::covers(s.x, s.y)
+            || overlay.is_some_and(|rects| rects.iter().any(|r| r.popup && r.contains(s.x, s.y)));
+        let on_overlay = overlay.is_some_and(|rects| rects.iter().any(|r| r.contains(s.x, s.y)));
+        (up, on_card, on_overlay)
+    };
+    let over = up && !s.down && (on_card || on_overlay);
+    if let Some(step) = rescue.update(over, heard, (s.x, s.y), Instant::now()) {
+        let take = step == state::RescueStep::Take;
+        if let Some(window) = handle.get_webview_window(OVERLAY) {
+            let result = platform::rescue_pointer(&window, take);
+            if take {
+                record(
+                    handle,
+                    service,
+                    json!({ "check": "pointer-rescue", "error": result.err(), "apiCards": api_cards }),
+                );
+            }
+        }
+    }
+    Rescue { demand: (up && !heard) || rescue.active(), astray: up && !heard && on_overlay && !on_card }
+}
+
+/// What [`rescue_pointer`] tells the cursor poll.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Default)]
+struct Rescue {
+    /// The pointer's position is wanted at every sample (a pop-up is up and Kimochi does not have
+    /// the pointer), which on Wayland is otherwise read only while Shift is held.
+    demand: bool,
+    /// The pointer is over the overlay's click-away area, off the pop-up's card, and the overlay
+    /// does not hear it: a press now reaches whatever holds the pointer, never the overlay, so it
+    /// must close the pop-up from here (one made before the pointer moved, which `state::PointerRescue`
+    /// waits for).
+    astray: bool,
+}
+
 /// 16 ms native cursor poll driving overlay click-through. It does not test pixel
 /// alpha and does not wait for an unrelated foreground-app event, which is what keeps
 /// capture alive through a mouse drag.
@@ -5390,6 +5449,9 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
         let mut popup_watch = state::PopupInputWatch::default();
         #[cfg(target_os = "linux")]
         let mut popup_press: Option<Value> = None;
+        // Hyprland: the pointer won back from a game that holds it, for a pop-up (#541).
+        #[cfg(target_os = "linux")]
+        let mut rescue = state::PointerRescue::default();
         #[cfg(target_os = "windows")]
         let mut protection: Option<(bool, usize)> = None;
         let mut gate = state::ShiftGate::default();
@@ -5554,9 +5616,13 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                 open
             };
             #[cfg(target_os = "linux")]
+            let rescuing =
+                rescue_pointer(&handle, &service, &mut rescue, sample.as_ref(), cards.load(Ordering::Relaxed));
+            #[cfg(target_os = "linux")]
             {
-                // Positions while the gate stays open after Shift is let go (gliding along a line).
-                platform::pointer_demand(gate_open && sample.is_some());
+                // Positions while the gate stays open after Shift is let go (gliding along a line),
+                // and while a pop-up is up that the pointer may be kept from.
+                platform::pointer_demand(sample.is_some() && (gate_open || rescuing.demand));
                 // GNOME's Shell reports the pointer and Shift once its shared overlay is up.
                 let feed = platform::wayland_pointer_feed().is_some() || platform::gnome::shared_overlay();
                 // Capabilities went out before the feed came up (XWayland, KWin's script), or it
@@ -5613,9 +5679,15 @@ fn spawn_cursor_poll(handle: tauri::AppHandle, service: Shared) {
                     // A press in one of Kimochi's own windows (the Log, Settings…) is not a
                     // click away from the app either: counting it closed the dictionary and,
                     // through the pop-ups' outside-click relay, stopped the shortcut recorder.
+                    // A press the overlay's click-away area should have taken, lost to a game that
+                    // holds the pointer (`rescue_pointer`), still closes the pop-up.
+                    #[cfg(target_os = "linux")]
+                    let astray = rescuing.astray;
+                    #[cfg(not(target_os = "linux"))]
+                    let astray = false;
                     if down
                         && !was_down
-                        && dismissed(&v.live_regions(), hidden, x, y, down, was_down)
+                        && (astray || dismissed(&v.live_regions(), hidden, x, y, down, was_down))
                         && !reader::popover::covers(x, y)
                         && !cover::contains_point(&cover::own_rects(), x, y)
                     {

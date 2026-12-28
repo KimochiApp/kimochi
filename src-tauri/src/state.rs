@@ -746,6 +746,102 @@ impl PopupInputWatch {
     }
 }
 
+/// When to take the pointer back from a game that holds it (#541), sample by sample.
+///
+/// A game can confine the pointer to its window (Wine's `ClipCursor`, which XWayland turns into a
+/// Wayland pointer constraint; SDL's mouse grab). While it has the keyboard too, Hyprland sends
+/// every move, click and wheel to it, wherever the pointer is: a dictionary pop-up drawn over the
+/// game shows, but its buttons, its scrolling and the click away that closes it all reach the game.
+/// The constraint lapses while the game does not have the keyboard, so a layer surface that takes
+/// the keyboard for a moment gets the pointer (Hyprland hit-tests it at once) and keeps it once it
+/// hands the keyboard back; the game's constraint comes back when the pointer returns to it.
+///
+/// [`PointerRescue::update`] answers [`RescueStep::Take`] once the pointer has moved over a pop-up
+/// (or over the overlay's click-away area while one is up) and none of Kimochi's surfaces has heard
+/// it for [`PointerRescue::PATIENCE`] since, and [`RescueStep::Give`] as soon as one does, the
+/// pop-up goes, or [`PointerRescue::HOLD`] runs out. A pointer that has not moved proves nothing (a
+/// surface can be told the pointer left when it did not): taking the keyboard from a game that
+/// holds nothing would only blink its focus. Never while a button is down (a drag), and at most
+/// once per [`PointerRescue::REST`], so a compositor that never hands the pointer over costs one
+/// short keyboard blink a second at worst, only while a pop-up is up and the pointer moves.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PointerRescue {
+    /// Where the pointer was when it was first over a pop-up that did not hear it, and when it
+    /// first moved from there (still unheard).
+    lost: Option<((f64, f64), Option<Instant>)>,
+    /// When the keyboard was taken, until it is given back.
+    taken_at: Option<Instant>,
+    /// When it was last taken.
+    last_take: Option<Instant>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RescueStep {
+    /// Take the keyboard, which takes the pointer from the game.
+    Take,
+    /// Give the keyboard back to the game; the pointer stays.
+    Give,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl PointerRescue {
+    /// How long after moving the pointer may go unheard. Long enough for the compositor to answer
+    /// an ordinary move onto a surface; short next to reaching for a button.
+    pub const PATIENCE: Duration = Duration::from_millis(150);
+    /// The longest the keyboard is kept from the game.
+    pub const HOLD: Duration = Duration::from_millis(500);
+    pub const REST: Duration = Duration::from_secs(1);
+
+    /// One sample: whether the pointer is over a pop-up (or the click-away area) with no button
+    /// down, whether one of Kimochi's surfaces has the pointer, and where the compositor has it.
+    pub fn update(&mut self, over_popup: bool, heard: bool, (x, y): (f64, f64), now: Instant) -> Option<RescueStep> {
+        if let Some(at) = self.taken_at {
+            if heard || !over_popup || now.saturating_duration_since(at) >= Self::HOLD {
+                self.taken_at = None;
+                self.lost = None;
+                return Some(RescueStep::Give);
+            }
+            return None;
+        }
+        if !over_popup || heard {
+            self.lost = None;
+            return None;
+        }
+        let ((fx, fy), moved) = self.lost.get_or_insert(((x, y), None));
+        if moved.is_none() && ((x - *fx).abs() > 2. || (y - *fy).abs() > 2.) {
+            *moved = Some(now);
+        }
+        let unheard = moved.is_some_and(|at| now.saturating_duration_since(at) >= Self::PATIENCE);
+        let rested = self.last_take.is_none_or(|at| now.saturating_duration_since(at) >= Self::REST);
+        if !unheard || !rested {
+            return None;
+        }
+        self.taken_at = Some(now);
+        self.last_take = Some(now);
+        Some(RescueStep::Take)
+    }
+
+    /// Whether the pointer is lost to something else, or the keyboard taken to win it back: its
+    /// position is wanted at every sample meanwhile.
+    pub fn active(&self) -> bool {
+        self.taken_at.is_some() || self.lost.is_some()
+    }
+}
+
+/// Whether one of Kimochi's surfaces really has the pointer at `(x, y)` (the compositor's cursor),
+/// given where it last heard it and how long ago (`heard`). GTK can be left with an enter and no
+/// leave when a game takes the pointer back (#541), so having heard it once is not enough: the
+/// surface must have heard it a moment ago, or the pointer must not have moved since.
+#[cfg(any(target_os = "linux", test))]
+pub fn surface_hears(heard: Option<(f64, f64, Duration)>, x: f64, y: f64) -> bool {
+    /// About two samples of the cursor poll: a pointer still moving over the surface is heard
+    /// more often than that.
+    const RECENT: Duration = Duration::from_millis(40);
+    heard.is_some_and(|(hx, hy, ago)| ago <= RECENT || ((hx - x).abs() <= 2. && (hy - y).abs() <= 2.))
+}
+
 /// Hover lookup (`overlayHoverLookup`): whether the pointer is reading or just travelling.
 ///
 /// With hover lookup on, the overlay's words are looked up with no key held, but only once the
@@ -1677,6 +1773,90 @@ mod pointer_tests {
         assert!(gate.update(false, false, false, at(1200)));
         assert!(!gate.update(false, false, false, at(1200 + 351)), "off the text past the grace");
         assert!(!gate.update(false, false, true, at(1600)), "coming back needs Shift again");
+    }
+
+    #[test]
+    fn a_pop_up_the_pointer_cannot_reach_takes_it_back_once() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut rescue = PointerRescue::default();
+        assert_eq!(rescue.update(true, true, (100., 100.), at(0)), None, "heard: nothing to do");
+        assert_eq!(rescue.update(true, false, (100., 100.), at(10)), None, "lost, but not for long yet");
+        assert!(rescue.active(), "its position is wanted while it is lost");
+        assert_eq!(rescue.update(true, false, (140., 120.), at(100)), None, "it moves, still unheard");
+        assert_eq!(rescue.update(true, false, (180., 140.), at(249)), None);
+        assert_eq!(rescue.update(true, false, (180., 140.), at(250)), Some(RescueStep::Take));
+        assert_eq!(rescue.update(true, false, (180., 140.), at(270)), None, "taken once");
+        assert_eq!(rescue.update(true, true, (180., 140.), at(290)), Some(RescueStep::Give), "given back once heard");
+        assert!(!rescue.active());
+        assert_eq!(rescue.update(true, true, (200., 150.), at(400)), None);
+    }
+
+    #[test]
+    fn a_pointer_that_has_not_moved_proves_nothing() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut rescue = PointerRescue::default();
+        // Told the pointer left while it rests on a word (a pop-up opened under it, say).
+        for ms in (0..3000).step_by(16) {
+            assert_eq!(rescue.update(true, false, (100., 100.5), at(ms)), None, "{ms} ms");
+        }
+        assert_eq!(rescue.update(true, false, (101.5, 101.), at(3016)), None, "a pixel is not a move");
+        assert_eq!(rescue.update(true, false, (120., 100.), at(3032)), None, "a move starts the wait");
+        assert_eq!(rescue.update(true, false, (120., 100.), at(3182)), Some(RescueStep::Take));
+    }
+
+    #[test]
+    fn a_surface_hears_the_pointer_only_while_it_is_really_there() {
+        let ms = Duration::from_millis;
+        assert!(!surface_hears(None, 10., 10.), "never heard");
+        assert!(surface_hears(Some((10., 10., ms(5000))), 10.5, 11.), "the pointer has not moved since");
+        assert!(surface_hears(Some((10., 10., ms(20))), 300., 200.), "heard a moment ago: still moving over it");
+        assert!(!surface_hears(Some((669., 616., ms(3000))), 486., 465.), "an enter with no leave, long ago");
+    }
+
+    #[test]
+    fn the_rescue_gives_the_keyboard_back_whatever_happens() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut rescue = PointerRescue::default();
+        rescue.update(true, false, (0., 0.), at(0));
+        rescue.update(true, false, (10., 0.), at(1));
+        assert_eq!(rescue.update(true, false, (10., 0.), at(151)), Some(RescueStep::Take));
+        assert_eq!(rescue.update(false, false, (10., 0.), at(170)), Some(RescueStep::Give), "the pop-up went");
+        rescue.update(true, false, (10., 0.), at(1200));
+        rescue.update(true, false, (30., 0.), at(1201));
+        assert_eq!(rescue.update(true, false, (30., 0.), at(1351)), Some(RescueStep::Take));
+        assert_eq!(rescue.update(true, false, (30., 0.), at(1850)), None);
+        assert_eq!(rescue.update(true, false, (30., 0.), at(1851)), Some(RescueStep::Give), "never held past HOLD");
+    }
+
+    #[test]
+    fn the_rescue_rests_between_tries_and_leaves_moves_onto_a_pop_up_alone() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut rescue = PointerRescue::default();
+        // An ordinary move onto a pop-up: the compositor answers within a few samples.
+        assert_eq!(rescue.update(true, false, (0., 0.), at(0)), None);
+        assert_eq!(rescue.update(true, false, (20., 0.), at(16)), None);
+        assert_eq!(rescue.update(true, true, (40., 0.), at(32)), None);
+        assert_eq!(rescue.update(true, false, (40., 0.), at(200)), None, "lost again: the wait starts over");
+        // A compositor that never answers: one try a second.
+        assert_eq!(rescue.update(true, false, (60., 0.), at(216)), None);
+        assert_eq!(rescue.update(true, false, (80., 0.), at(366)), Some(RescueStep::Take));
+        assert_eq!(rescue.update(true, false, (90., 0.), at(866)), Some(RescueStep::Give));
+        assert_eq!(rescue.update(true, false, (90., 0.), at(1000)), None);
+        assert_eq!(rescue.update(true, false, (120., 0.), at(1100)), None);
+        assert_eq!(rescue.update(true, false, (120., 0.), at(1365)), None, "resting");
+        assert_eq!(rescue.update(true, false, (120., 0.), at(1366)), Some(RescueStep::Take));
+        // Off the pop-up (or a button down): the wait is forgotten.
+        let mut rescue = PointerRescue::default();
+        rescue.update(true, false, (0., 0.), at(0));
+        rescue.update(true, false, (50., 0.), at(10));
+        assert_eq!(rescue.update(false, false, (50., 0.), at(100)), None);
+        assert!(!rescue.active());
+        assert_eq!(rescue.update(true, false, (50., 0.), at(200)), None, "a fresh wait");
+        assert_eq!(rescue.update(true, false, (50., 0.), at(400)), None, "which needs a move again");
     }
 
     #[test]

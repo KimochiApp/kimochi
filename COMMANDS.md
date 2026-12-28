@@ -1693,7 +1693,10 @@ moves at 5 a second per pointer, hover changes, and each region-editor gesture w
 that drove it and the ones it ignored), and on Windows `pointer-press` for every press the mouse
 hook delivers to the overlay (screen and local point, and whether it came from a mouse, a pen or
 touch, or was injected). Elements are described by tag, classes, role and label, never their
-text.
+text. On Hyprland, `pointer-rescue` (`{error, apiCards}`) is recorded each time the overlay took
+the keyboard for a moment to win the pointer back for a dictionary pop-up from a game holding it
+in a pointer constraint (`state::PointerRescue`, #541: the pointer had been over the pop-up for
+150 ms with none of Kimochi's surfaces hearing it); `apiCards` says a Yomitan API pop-up was up.
 Every 5 s a `vitals` record (`src-tauri/src/vitals.rs`) gives `gapMs` (time since the last one;
 well over 5000 means Kimochi or the machine stalled) and `counts` (how often, since the last
 one, the overlay switched click-through on or off, had its input region set, was placed or
