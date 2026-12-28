@@ -18,6 +18,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 - **Fushi cards without a screenshot:** with **Enhance with screenshot** off in Settings → Anki, Kimochi no longer gives Fushi a screenshot for the card. Thanks to foob2483 for the report!
 - **Fushi cards' sentence** is only the text you were reading. It could also hold hidden text from Kimochi's own menus and hints. Thanks to foob2483 for the report!
 - **Fushi pop-ups on Linux** scroll all the way back up. The top could stay cut off. Thanks to foob2483 for the report!
+- Jitendex installed from Kimochi's setup guide now keeps its own styling. Before, the part-of-speech tags ran together ("5-danintransitive") and example sentences weren't set apart. Updating doesn't repair a copy you already installed this way: delete it in Yomitan's dictionary settings and install it again.
 
 ## [1.6.1] - 2026-12-29
 
