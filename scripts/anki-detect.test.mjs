@@ -79,12 +79,18 @@ test('only Lapis, Kiku, Senren and Manatan count, by a name that starts with the
 test("a family's fields map onto the note type, and without its core fields it is not one", () => {
   assert.deepEqual(asMap(familyMappings('lapis', LAPIS)), {
     Expression: 'expression',
+    ExpressionFurigana: 'furigana-plain',
     ExpressionReading: 'reading',
     ExpressionAudio: 'audio',
-    MainDefinition: 'glossary',
+    SelectionText: 'popup-selection-text',
+    MainDefinition: 'main-definition',
     Sentence: '(sentence)',
-    SentenceFurigana: 'sentence-furigana',
-    Frequency: 'frequencies'
+    Glossary: 'glossary',
+    PitchPosition: 'pitch-accent-positions',
+    PitchCategories: 'pitch-accent-categories',
+    Frequency: 'frequencies',
+    FreqSort: 'frequency-harmonic-rank',
+    MiscInfo: 'session-name'
   })
   assert.deepEqual(asMap(familyMappings('senren', SENREN)), {
     word: 'expression',
@@ -276,11 +282,18 @@ test("Manatan SRS's note type is found and mapped like Kiku", async () => {
   assert.equal(found.deckName, 'Mining')
   assert.deepEqual(asMap(found.fieldMappings), {
     Expression: 'expression',
+    ExpressionFurigana: 'furigana-plain',
     ExpressionReading: 'reading',
     ExpressionAudio: 'audio',
-    MainDefinition: 'glossary',
+    SelectionText: 'popup-selection-text',
+    MainDefinition: 'main-definition',
     Sentence: '(sentence)',
     SentenceFurigana: 'sentence-furigana',
-    Frequency: 'frequencies'
+    Glossary: 'glossary',
+    PitchPosition: 'pitch-accent-positions',
+    PitchCategories: 'pitch-accent-categories',
+    Frequency: 'frequencies',
+    FreqSort: 'frequency-harmonic-rank',
+    MiscInfo: 'session-name'
   })
 })

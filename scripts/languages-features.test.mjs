@@ -159,22 +159,32 @@ test("DeepL's languages are native's, and its refusal reads as a sentence naming
 
 const LAPIS = [
   'Expression',
+  'ExpressionFurigana',
   'ExpressionReading',
   'ExpressionAudio',
   'MainDefinition',
   'Sentence',
   'SentenceFurigana',
+  'PitchPosition',
+  'PitchCategories',
   'Frequency'
 ]
 const SENREN = ['word', 'reading', 'definition', 'sentence', 'sentenceFurigana', 'pitchAccents']
 
 test('furigana and pitch markers are offered, and detected, for Japanese only', async () => {
   assert.deepEqual(markersFor(true), YOMITAN_MARKERS)
+  assert.ok(YOMITAN_MARKERS.includes('furigana'))
+  assert.ok(YOMITAN_MARKERS.includes('furigana-plain'))
   assert.deepEqual(
     markersFor(false),
     YOMITAN_MARKERS.filter((m) => !JAPANESE_ONLY_MARKERS.includes(m))
   )
-  assert.ok(!markersFor(false).includes('sentence-furigana') && !markersFor(false).includes('pitch-accents'))
+  assert.ok(
+    !markersFor(false).includes('furigana') &&
+      !markersFor(false).includes('furigana-plain') &&
+      !markersFor(false).includes('sentence-furigana') &&
+      !markersFor(false).includes('pitch-accents')
+  )
   const anki = (fields) => ({
     models: async () => ['Lapis', 'Senren'],
     fields: async (model) => fields[model],
@@ -186,8 +196,10 @@ test('furigana and pitch markers are offered, and detected, for Japanese only', 
   const ko = await detectAnkiSetup(reader, { japanese: false })
   assert.ok(ja.ok && ko.ok)
   const markers = (found) => found.fieldMappings.map((m) => m.marker).filter(Boolean)
-  assert.ok(markers(ja).includes('sentence-furigana'))
-  assert.ok(!markers(ko).includes('sentence-furigana'))
+  for (const marker of ['furigana-plain', 'pitch-accent-positions', 'pitch-accent-categories']) {
+    assert.ok(markers(ja).includes(marker), marker)
+    assert.ok(!markers(ko).includes(marker), marker)
+  }
   assert.deepEqual(
     markers(ko),
     markers(ja).filter((m) => !JAPANESE_ONLY_MARKERS.includes(m))
