@@ -1767,7 +1767,24 @@ const HANDLERS: Record<string, Handler> = {
   anki_model_field_names: (a) =>
     a?.modelName === 'Basic'
       ? ['Front', 'Back']
-      : ['Expression', 'ExpressionReading', 'MainDefinition', 'Sentence', 'ExpressionAudio', 'Picture'],
+      : [
+          'Expression',
+          'ExpressionFurigana',
+          'ExpressionReading',
+          'ExpressionAudio',
+          'SelectionText',
+          'MainDefinition',
+          'Sentence',
+          'SentenceFurigana',
+          'SentenceAudio',
+          'Picture',
+          'Glossary',
+          'PitchPosition',
+          'PitchCategories',
+          'Frequency',
+          'FreqSort',
+          'MiscInfo'
+        ],
   // Detect's searches: Lapis notes, most of them in Mining. Anything else (the pop-up's "In Anki"
   // check) finds nothing.
   anki_find_notes: (a) => {

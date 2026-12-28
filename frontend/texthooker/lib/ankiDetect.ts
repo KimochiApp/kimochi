@@ -12,7 +12,7 @@
      out filtered decks; again a tie is left to the person.
    Only reads: note types, their fields, decks and note searches. */
 
-import { JAPANESE_ONLY_MARKERS, type AnkiFieldMapping } from './types'
+import { JAPANESE_ONLY_MARKERS, MAIN_DEFINITION_MARKER, SESSION_NAME_MARKER, type AnkiFieldMapping } from './types'
 
 /** The AnkiConnect reads Detect needs (ankiconnect.ts's wrappers, or a stand-in in tests). */
 export interface AnkiReader {
@@ -47,18 +47,30 @@ export function noteFamily(model: string): Family | null {
 /** "(sentence)" is the pop-up's sentence; anything else a Yomitan marker. */
 type Source = string
 
-/** Each family's fields that Kimochi's markers can fill. Kiku is Lapis's successor and shares
-    its fields, as Manatan-NoteType (github.com/KolbyML/Manatan-NoteType) does. MainDefinition takes the whole glossary: the Yomitan API has no single-dictionary
-    marker, and Lapis shows MainDefinition first. */
+/** Each family's fields that Kimochi's markers can fill, as Lapis's README maps them. MainDefinition
+    takes the first dictionary with the word rather than one dictionary's `single-glossary-…`, so it
+    is never empty and follows the order set in Yomitan. MiscInfo, the page's title in a browser,
+    takes the session's name. Left out: SentenceFurigana, which Lapis asks to keep empty (it would
+    hide Sentence, and its bold word), and the fields card enhancement fills (Picture,
+    SentenceAudio). */
 const LAPIS: Record<string, Source> = {
   Expression: 'expression',
+  ExpressionFurigana: 'furigana-plain',
   ExpressionReading: 'reading',
   ExpressionAudio: 'audio',
-  MainDefinition: 'glossary',
+  SelectionText: 'popup-selection-text',
+  MainDefinition: MAIN_DEFINITION_MARKER,
   Sentence: '(sentence)',
-  SentenceFurigana: 'sentence-furigana',
-  Frequency: 'frequencies'
+  Glossary: 'glossary',
+  PitchPosition: 'pitch-accent-positions',
+  PitchCategories: 'pitch-accent-categories',
+  Frequency: 'frequencies',
+  FreqSort: 'frequency-harmonic-rank',
+  MiscInfo: SESSION_NAME_MARKER
 }
+/** Kiku is Lapis's successor and shares its fields, as Manatan-NoteType
+    (github.com/KolbyML/Manatan-NoteType) does; it takes sentence furigana. */
+const KIKU: Record<string, Source> = { ...LAPIS, SentenceFurigana: 'sentence-furigana' }
 const SENREN: Record<string, Source> = {
   word: 'expression',
   reading: 'reading',
@@ -69,7 +81,7 @@ const SENREN: Record<string, Source> = {
   pitchAccents: 'pitch-accents',
   frequencies: 'frequencies'
 }
-const PRESETS: Record<Family, Record<string, Source>> = { lapis: LAPIS, kiku: LAPIS, senren: SENREN, manatan: LAPIS }
+const PRESETS: Record<Family, Record<string, Source>> = { lapis: LAPIS, kiku: KIKU, senren: SENREN, manatan: KIKU }
 
 /** The fields a note type of the family must have to count as one. */
 const CORE: Record<Family, string[]> = {

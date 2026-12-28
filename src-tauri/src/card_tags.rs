@@ -41,8 +41,23 @@ pub fn current(settings: &Settings) -> Vec<String> {
         return Vec::new();
     }
     let template = setting.get("tags").and_then(Value::as_str).unwrap_or(DEFAULT_TAGS);
-    let session = crate::account::active_profile_dir().and_then(|dir| crate::anki_cards::active_session_name(&dir));
-    tags(template, session.as_deref())
+    tags(template, session_name().as_deref())
+}
+
+/// The name of the session the Log has open.
+fn session_name() -> Option<String> {
+    crate::account::active_profile_dir().and_then(|dir| crate::anki_cards::active_session_name(&dir))
+}
+
+/// The session's name as a field's HTML, for the pop-up's `session-name` marker (Lapis's MiscInfo);
+/// empty with no open session. Tags being off does not matter here: the field asks for it.
+pub fn session_field() -> String {
+    field_html(session_name().as_deref())
+}
+
+fn field_html(session: Option<&str>) -> String {
+    let name = session.unwrap_or("").trim();
+    name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 /// After the relay carried a dictionary extension's request: a card AnkiConnect added gets the tags.
@@ -86,6 +101,13 @@ mod tests {
         assert_eq!(tags(DEFAULT_TAGS, Some("Chrono Trigger")), ["kimochi", "Chrono_Trigger"]);
         assert_eq!(tags(DEFAULT_TAGS, Some("Persona 5 :: Part  1 ")), ["kimochi", "Persona_5_:_Part_1"]);
         assert_eq!(tags("kimochi, game::{{session-name}}", Some("P5R")), ["kimochi", "game::P5R"]);
+    }
+
+    #[test]
+    fn the_session_name_fills_a_field_as_it_is_written() {
+        assert_eq!(field_html(Some("Steins;Gate 0")), "Steins;Gate 0");
+        assert_eq!(field_html(Some("A & <B> :: \"C\"")), "A &amp; &lt;B&gt; :: &quot;C&quot;");
+        assert_eq!(field_html(None), "");
     }
 
     #[test]

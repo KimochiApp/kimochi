@@ -244,14 +244,19 @@ export const SETTINGS_DEFAULTS: Settings = {
 export type AnkiStatus = 'ok' | 'err' | 'unknown'
 
 /** Yomitan field markers we request via /ankiFields. Keep in sync with
-    src-tauri/src/yomitan.rs::ANKI_MARKERS. */
+    src-tauri/src/reader/yomitan.rs::ANKI_MARKERS. */
 export const YOMITAN_MARKERS: readonly string[] = [
   'expression',
   'reading',
+  'furigana',
+  'furigana-plain',
   'glossary',
   'dictionary',
   'frequencies',
+  'frequency-harmonic-rank',
   'pitch-accents',
+  'pitch-accent-positions',
+  'pitch-accent-categories',
   'part-of-speech',
   'tags',
   'conjugation',
@@ -260,16 +265,35 @@ export const YOMITAN_MARKERS: readonly string[] = [
   'sentence-furigana'
 ]
 
-/** Markers Yomitan fills for Japanese only (pitch accent, sentence furigana): left out of the
-    field-mapping list and Detect's mappings for other languages. A saved mapping still works. */
-export const JAPANESE_ONLY_MARKERS: readonly string[] = ['pitch-accents', 'sentence-furigana']
+/** Markers Yomitan fills for Japanese only (furigana, pitch accent): left out of the field-mapping
+    list and Detect's mappings for other languages. A saved mapping still works. */
+export const JAPANESE_ONLY_MARKERS: readonly string[] = [
+  'furigana',
+  'furigana-plain',
+  'pitch-accents',
+  'pitch-accent-positions',
+  'pitch-accent-categories',
+  'sentence-furigana'
+]
 
 /** The markers offered for mapping while reading Japanese (`japanese`) or another language. */
 export const markersFor = (japanese: boolean): readonly string[] =>
   japanese ? YOMITAN_MARKERS : YOMITAN_MARKERS.filter((m) => !JAPANESE_ONLY_MARKERS.includes(m))
 
-/** Markers a field can map to beyond YOMITAN_MARKERS, which Kimochi's pop-up fills itself. */
-export const LOCAL_MARKERS: readonly string[] = ['popup-selection-text']
+/** The definitions of the first dictionary that has the word (ankiMarkers.ts), as Hachidori names it. */
+export const MAIN_DEFINITION_MARKER = 'main-definition'
+
+/** The open session's name, as in card enhancement's tags; native fills it as the card is added. */
+export const SESSION_NAME_MARKER = 'session-name'
+
+/** Markers a field can map to beyond YOMITAN_MARKERS, which Kimochi's pop-up fills itself. (So it
+    does each dictionary's `single-glossary-…`: ankiMarkers.ts.) */
+export const LOCAL_MARKERS: readonly string[] = [
+  'popup-selection-text',
+  MAIN_DEFINITION_MARKER,
+  'glossary-first',
+  SESSION_NAME_MARKER
+]
 
 /* Stats (Bucket 1) */
 
@@ -318,10 +342,15 @@ export interface PresetsFile {
 export interface YomitanAnkiFields {
   expression?: string
   reading?: string
+  furigana?: string
+  'furigana-plain'?: string
   glossary?: string
   dictionary?: string
   frequencies?: string
+  'frequency-harmonic-rank'?: string
   'pitch-accents'?: string
+  'pitch-accent-positions'?: string
+  'pitch-accent-categories'?: string
   'part-of-speech'?: string
   tags?: string
   conjugation?: string
