@@ -62,6 +62,7 @@ test('multi-disc PSP serials match each disc separately', () => {
 test('the committed index pins every file and lists only game scripts that exist in it', async () => {
   const index = JSON.parse(await readFile(indexPath, 'utf8'))
   assert.match(index.commit, /^[0-9a-f]{40}$/)
+  assert.match(index.date, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/)
   assert.deepEqual(index.archive.urls, archiveUrls(index.commit))
   assert.ok(index.archive.size > 0)
   const files = new Map(index.files.map(([name, size, sha]) => [name, { size, sha }]))

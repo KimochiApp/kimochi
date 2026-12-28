@@ -7,6 +7,9 @@
 // not promised to stay the same, so the pin is every file's size and SHA-256 instead: the app
 // unpacks the archive and keeps it only if each file it needs matches (text_hook/agent/scripts.rs).
 //
+// The app also fetches newer scripts by itself and indexes them as `scriptEntry` does here
+// (text_hook/agent/updates.rs, `script_entry`): change the two together.
+//
 //   node scripts/agent-scripts-package.mjs [--commit <sha>] [--cache <dir>] [--check]
 //
 // --commit moves the pin (default: the one in the committed file). --check rebuilds in memory and
@@ -116,6 +119,14 @@ async function fetchCached(url, cache) {
   return data
 }
 
+/** When `commit` was made, as GitHub's API gives it: the app compares it with an update's. */
+async function commitDate(commit, cache) {
+  const reply = await fetchCached(`https://api.github.com/repos/${REPOSITORY}/commits/${commit}`, cache)
+  const date = JSON.parse(reply.toString('utf8')).commit?.committer?.date
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(date ?? '')) throw Error(`no date for commit ${commit}`)
+  return date
+}
+
 /** The index for `commit`: every file's pin, and every game script's entry. */
 export async function build({ commit, cache }) {
   const archive = await fetchCached(archiveUrls(commit)[0], cache)
@@ -138,6 +149,7 @@ export async function build({ commit, cache }) {
     repository: `https://github.com/${REPOSITORY}`,
     license: 'MIT',
     commit,
+    date: await commitDate(commit, cache),
     archive: { urls: archiveUrls(commit), size: archive.length },
     files,
     scripts

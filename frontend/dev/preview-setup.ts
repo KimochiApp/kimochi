@@ -143,6 +143,7 @@ import {
 import { MODEL_HANDLERS, modelControl, onModelSettingSet } from './preview-models'
 import { installPreviewControl } from './preview-control'
 import { EXTENSION_HANDLERS, extensionControl, startSeededDownloads, watchExtensions } from './preview-extensions'
+import { AGENT_SCRIPTS_HANDLERS } from './preview-agent-scripts'
 import { UPDATE_HANDLERS } from './preview-updates'
 import { APP_LOCATION_HANDLERS } from './preview-app-location'
 import { YOMITAN_API_HANDLERS } from './preview-yomitan-api'
@@ -1255,6 +1256,7 @@ const HANDLERS: Record<string, Handler> = {
   ...MODEL_HANDLERS,
   ...EXTENSION_HANDLERS,
   ...UPDATE_HANDLERS,
+  ...AGENT_SCRIPTS_HANDLERS,
   ...APP_LOCATION_HANDLERS,
   ...YOMITAN_API_HANDLERS,
   ...FUSHI_HANDLERS,

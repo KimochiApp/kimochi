@@ -1,6 +1,8 @@
-//! Which Agent script fits a game, from the index compiled in with the pinned scripts
-//! (`src-tauri/agent-scripts.json`, written by `scripts/agent-scripts-package.mjs`). Asked before
-//! anything is downloaded, so a game with a script can be offered one at once.
+//! Which Agent script fits a game, from the index of the scripts in use: the one compiled in with
+//! the pinned scripts (`src-tauri/agent-scripts.json`, written by
+//! `scripts/agent-scripts-package.mjs`), or that of a newer collection fetched since
+//! (`updates.rs`). Asked before anything is downloaded, so a game with a script can be offered one
+//! at once.
 //!
 //! - A game run by an emulator is told by the emulator's executable; its title id or disc serial
 //!   (`0100A3A00CC7E000`, `ULJM05800`), which most emulators put in their window title, picks the
@@ -12,20 +14,20 @@
 //!
 //! Where a title has several scripts (one per language of a multilingual release), the one in the
 //! language being read comes first.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 
 const INDEX_JSON: &str = include_str!("../../../agent-scripts.json");
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Archive {
     pub urls: Vec<String>,
     pub size: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Script {
     pub file: String,
     pub title: String,
@@ -47,19 +49,53 @@ pub struct Script {
     pub path: Option<PathBuf>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Index {
     pub repository: String,
     pub commit: String,
+    /// When `commit` was made, as GitHub writes it (`2026-12-25T23:03:13Z`).
+    pub date: String,
     pub archive: Archive,
     /// `[name, size, sha256]` for every file of the collection.
     pub files: Vec<(String, u64, String)>,
     pub scripts: Vec<Script>,
 }
 
+/// An index with its lookup. Never freed once in use: scripts are handed out as `&'static`, and a
+/// session keeps the one it was started with. An update a day would not be felt.
+struct Loaded {
+    index: Index,
+    lookup: OnceLock<Lookup>,
+}
+
+static ACTIVE: RwLock<Option<&'static Loaded>> = RwLock::new(None);
+
+fn pinned_loaded() -> &'static Loaded {
+    static PINNED: OnceLock<Loaded> = OnceLock::new();
+    PINNED.get_or_init(|| Loaded {
+        index: serde_json::from_str(INDEX_JSON).expect("agent-scripts.json is valid"),
+        lookup: OnceLock::new(),
+    })
+}
+
+fn loaded() -> &'static Loaded {
+    ACTIVE.read().unwrap_or_else(|e| e.into_inner()).unwrap_or_else(pinned_loaded)
+}
+
+/// The scripts this build was released with.
+pub fn pinned() -> &'static Index {
+    &pinned_loaded().index
+}
+
+/// The scripts in use: an update's, else the pinned ones.
 pub fn index() -> &'static Index {
-    static INDEX: OnceLock<Index> = OnceLock::new();
-    INDEX.get_or_init(|| serde_json::from_str(INDEX_JSON).expect("agent-scripts.json is valid"))
+    &loaded().index
+}
+
+/// Puts an update's scripts in use (`Some`), or goes back to the pinned ones (`None`).
+pub(super) fn activate(index: Option<Index>) {
+    let next = index.map(|index| &*Box::leak(Box::new(Loaded { index, lookup: OnceLock::new() })));
+    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = next;
 }
 
 /// The platform an emulator runs games of, from its executable's name.
@@ -200,7 +236,7 @@ pub struct Game<'a> {
     pub language: &'a str,
 }
 
-/// Pre-indexed view of the compiled-in scripts so frequent `texthook_targets` calls do no repeated
+/// Pre-indexed view of the scripts in use so frequent `texthook_targets` calls do no repeated
 /// title normalisation or full-collection scans.
 struct Lookup {
     /// `(platform, id)` → script indices.
@@ -246,11 +282,6 @@ impl Lookup {
     }
 }
 
-fn lookup() -> &'static Lookup {
-    static LOOKUP: OnceLock<Lookup> = OnceLock::new();
-    LOOKUP.get_or_init(|| Lookup::build(&index().scripts))
-}
-
 pub(super) fn best_for_language<'s>(
     candidates: impl IntoIterator<Item = &'s Script>,
     language: &str,
@@ -265,8 +296,9 @@ pub(super) fn best_for_language<'s>(
 
 /// The script for this game, if the collection has one.
 pub fn find(game: &Game) -> Option<&'static Script> {
-    let scripts = &index().scripts;
-    let map = lookup();
+    let loaded = loaded();
+    let scripts = &loaded.index.scripts;
+    let map = loaded.lookup.get_or_init(|| Lookup::build(scripts));
     let title = game.window_title.unwrap_or_default();
     let candidates: Vec<&'static Script> = match emulator_platform(game.exe) {
         Some(platform) => {

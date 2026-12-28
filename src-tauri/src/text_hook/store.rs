@@ -88,7 +88,7 @@ pub struct Manifest {
     pub engines: BTreeMap<String, Engine>,
 }
 
-fn safe_relative(name: &str) -> bool {
+pub(super) fn safe_relative(name: &str) -> bool {
     !name.is_empty()
         && !name.contains('\\')
         && !name.starts_with('/')

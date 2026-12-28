@@ -285,6 +285,9 @@ fn hook() -> Option<&'static Hook> {
 
 pub fn install(app: &tauri::AppHandle) {
     let _ = HOOK.set(Hook { app: app.clone(), session: Mutex::new(Session { phase: "idle", ..Default::default() }) });
+    if let Some(root) = hook().and_then(|h| h.root().ok()) {
+        agent::updates::install(app, root);
+    }
 }
 
 impl Hook {

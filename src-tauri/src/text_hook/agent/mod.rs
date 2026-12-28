@@ -5,8 +5,9 @@
 //!
 //! When a game has a script (`index.rs`), it is the first engine tried; LunaHook and Textractor
 //! follow if it cannot hook (`super::fall_back`). Nothing is bundled: Frida's `frida-inject` (pinned
-//! in the texthook manifest, one build per target platform) and the collection at its pinned commit
-//! (`scripts.rs`) are downloaded the first time a game needs them.
+//! in the texthook manifest, one build per target platform) and the collection (`scripts.rs`)
+//! are downloaded the first time a game needs them. The collection is the one pinned with this
+//! build until a newer one is fetched from upstream (`updates.rs`).
 //!
 //! The script frida-inject runs in the game is built here: `prelude.js` (which answers what the
 //! collection's runtime asks its host for, inside the game, and reports on standard error),
@@ -22,6 +23,7 @@ pub mod custom;
 pub(super) mod gadget;
 pub mod index;
 pub mod scripts;
+pub mod updates;
 
 use super::{fall_back, on_text, process, store, Hook, Session, Thread};
 use serde_json::{json, Value};

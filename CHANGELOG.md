@@ -8,8 +8,13 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Added
+
+- **Agent scripts update on their own.** When a game's patch breaks its [community script](https://github.com/0xDC00/scripts), Kimochi now gets the fix as soon as it's out, without waiting for a Kimochi release. Settings → **Text Hooker** shows which scripts you have, with **Check for updates**, and **Update automatically** can be turned off.
+
 ### Fixed
 
+- The community **Agent scripts** are up to date again, with a fix for *WITCH ON THE HOLY NIGHT* (Steam) 1.2 and scripts for more games.
 - Settings → **Overlay** and **Shortcuts & Controls**: scrolling to the bottom no longer slides the whole page up and leaves the window empty. It happened with your system's animations turned off (on Windows, **Animation effects**). Thanks to luischerub for the report!
 - Windows: dictionary custom CSS with `user-select: all` works in pop-ups again. Clicking such an element, a dictionary's name tag for example, selects all of its text, so Anki handlebars that read the selected text get it. Thanks to ななほし for the report!
 
