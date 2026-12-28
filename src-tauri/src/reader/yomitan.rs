@@ -18,6 +18,9 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(6);
 /// deepest real-world compounds.
 pub const MAX_ENTRIES: u32 = 32;
 
+/// What `/ankiFields` renders for each entry. Only markers of Yomitan's standard templates: it fails
+/// the whole request on one it has no template for, so a dictionary's own (`single-glossary-…`) is
+/// taken from `glossary` instead (frontend/texthooker/lib/ankiMarkers.ts).
 const ANKI_MARKERS: &[&str] = &[
     "expression",
     "reading",
@@ -26,7 +29,10 @@ const ANKI_MARKERS: &[&str] = &[
     "glossary",
     "dictionary",
     "frequencies",
+    "frequency-harmonic-rank",
     "pitch-accents",
+    "pitch-accent-positions",
+    "pitch-accent-categories",
     "part-of-speech",
     "tags",
     "conjugation",

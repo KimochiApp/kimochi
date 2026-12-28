@@ -244,7 +244,7 @@ export const SETTINGS_DEFAULTS: Settings = {
 export type AnkiStatus = 'ok' | 'err' | 'unknown'
 
 /** Yomitan field markers we request via /ankiFields. Keep in sync with
-    src-tauri/src/yomitan.rs::ANKI_MARKERS. */
+    src-tauri/src/reader/yomitan.rs::ANKI_MARKERS. */
 export const YOMITAN_MARKERS: readonly string[] = [
   'expression',
   'reading',
@@ -253,7 +253,10 @@ export const YOMITAN_MARKERS: readonly string[] = [
   'glossary',
   'dictionary',
   'frequencies',
+  'frequency-harmonic-rank',
   'pitch-accents',
+  'pitch-accent-positions',
+  'pitch-accent-categories',
   'part-of-speech',
   'tags',
   'conjugation',
@@ -268,6 +271,8 @@ export const JAPANESE_ONLY_MARKERS: readonly string[] = [
   'furigana',
   'furigana-plain',
   'pitch-accents',
+  'pitch-accent-positions',
+  'pitch-accent-categories',
   'sentence-furigana'
 ]
 
@@ -275,8 +280,12 @@ export const JAPANESE_ONLY_MARKERS: readonly string[] = [
 export const markersFor = (japanese: boolean): readonly string[] =>
   japanese ? YOMITAN_MARKERS : YOMITAN_MARKERS.filter((m) => !JAPANESE_ONLY_MARKERS.includes(m))
 
-/** Markers a field can map to beyond YOMITAN_MARKERS, which Kimochi's pop-up fills itself. */
-export const LOCAL_MARKERS: readonly string[] = ['popup-selection-text']
+/** The definitions of the first dictionary that has the word (ankiMarkers.ts), as Hachidori names it. */
+export const MAIN_DEFINITION_MARKER = 'main-definition'
+
+/** Markers a field can map to beyond YOMITAN_MARKERS, which Kimochi's pop-up fills itself. (So it
+    does each dictionary's `single-glossary-…`: ankiMarkers.ts.) */
+export const LOCAL_MARKERS: readonly string[] = ['popup-selection-text', MAIN_DEFINITION_MARKER, 'glossary-first']
 
 /* Stats (Bucket 1) */
 
@@ -330,7 +339,10 @@ export interface YomitanAnkiFields {
   glossary?: string
   dictionary?: string
   frequencies?: string
+  'frequency-harmonic-rank'?: string
   'pitch-accents'?: string
+  'pitch-accent-positions'?: string
+  'pitch-accent-categories'?: string
   'part-of-speech'?: string
   tags?: string
   conjugation?: string

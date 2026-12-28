@@ -6,6 +6,7 @@ import type { AnkiConnectStatus } from '@ui/anki-connect'
 import { attachSentenceAudio } from './sentenceAudio'
 import { attachScreenshot } from './screenshots'
 import { boldWord, type SentenceWord } from './boldWord'
+import { glossaryMarkerValue, markerFromText } from './ankiMarkers'
 import type { AnkiFieldMapping, AnkiMediaItem, AnkiStatus, YomitanAnkiFields } from './types'
 
 /* ---------------- status pub/sub ---------------- */
@@ -257,21 +258,28 @@ export function selectionHtml(text: string): string {
     .replace(/\r?\n/g, '<br>\n')
 }
 
+function markerValue(marker: string, yomitan: YomitanAnkiFields, sentence: string | null): string {
+  // The Yomitan API is asked about the word alone, so its own `sentence` is always empty.
+  if (marker === 'sentence') return sentence ?? ''
+  const v = glossaryMarkerValue(marker, yomitan) ?? (yomitan as Record<string, string | undefined>)[marker]
+  return typeof v === 'string' ? v : ''
+}
+
 function resolveFieldValue(mapping: AnkiFieldMapping, yomitan: YomitanAnkiFields, sentence: string | null): string {
   switch (mapping.mappingType) {
-    case 'marker': {
-      if (!mapping.marker) return ''
-      const v = (yomitan as Record<string, string | undefined>)[mapping.marker]
-      return typeof v === 'string' ? v : ''
-    }
+    case 'marker':
+      return mapping.marker ? markerValue(mapping.marker, yomitan, sentence) : ''
     case 'sentence':
       return sentence ?? ''
     case 'sentenceAudio':
     case 'wordAudio':
       // Filled in after the card is added (attachSentenceAudio).
       return ''
-    case 'literal':
-      return mapping.literal ?? ''
+    case 'literal': {
+      // A marker typed before Kimochi knew it, or with Yomitan's braces, was saved as text.
+      const marker = markerFromText(mapping.literal ?? '')
+      return marker ? markerValue(marker, yomitan, sentence) : (mapping.literal ?? '')
+    }
     case 'empty':
       return ''
     default:
