@@ -7,7 +7,14 @@
    template for, which a dictionary's becomes once it is turned off, removed or renamed (Jitendex
    and JMdict have their date in their name). It also costs Yomitan nothing to render. */
 
-import { LOCAL_MARKERS, MAIN_DEFINITION_MARKER, YOMITAN_MARKERS, type YomitanAnkiFields } from './types'
+import {
+  LOCAL_MARKERS,
+  MAIN_DEFINITION_MARKER,
+  SESSION_NAME_MARKER,
+  YOMITAN_MARKERS,
+  type AnkiFieldMapping,
+  type YomitanAnkiFields
+} from './types'
 
 const SINGLE_GLOSSARY = 'single-glossary-'
 /** Yomitan's variants of a dictionary's marker. They get the dictionary's definitions as they are. */
@@ -31,9 +38,18 @@ export const singleGlossaryMarker = (title: string): string => SINGLE_GLOSSARY +
 /** The marker `text` names, with or without Yomitan's braces (`{furigana-plain}`), or null. */
 export function markerFromText(text: string): string | null {
   const trimmed = text.trim()
+  // As it is written in card enhancement's tags.
+  if (trimmed === `{{${SESSION_NAME_MARKER}}}`) return SESSION_NAME_MARKER
   const name = /^\{([^{}]+)\}$/.exec(trimmed)?.[1] ?? trimmed
   if (YOMITAN_MARKERS.includes(name) || LOCAL_MARKERS.includes(name)) return name
   return /^single-glossary-[\p{L}\p{N}-]+$/u.test(name) ? name : null
+}
+
+/** Whether the field takes the session's name: `session-name`, or Yomitan's `document-title` from
+    an import, the title of the page read, which the Yomitan API leaves empty. */
+export function takesSessionName(mapping: AnkiFieldMapping): boolean {
+  const marker = mapping.mappingType === 'literal' ? markerFromText(mapping.literal ?? '') : mapping.marker
+  return marker === SESSION_NAME_MARKER || marker === 'document-title'
 }
 
 interface GlossaryItem {

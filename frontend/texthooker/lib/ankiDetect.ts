@@ -12,7 +12,7 @@
      out filtered decks; again a tie is left to the person.
    Only reads: note types, their fields, decks and note searches. */
 
-import { JAPANESE_ONLY_MARKERS, MAIN_DEFINITION_MARKER, type AnkiFieldMapping } from './types'
+import { JAPANESE_ONLY_MARKERS, MAIN_DEFINITION_MARKER, SESSION_NAME_MARKER, type AnkiFieldMapping } from './types'
 
 /** The AnkiConnect reads Detect needs (ankiconnect.ts's wrappers, or a stand-in in tests). */
 export interface AnkiReader {
@@ -49,9 +49,9 @@ type Source = string
 
 /** Each family's fields that Kimochi's markers can fill, as Lapis's README maps them. MainDefinition
     takes the first dictionary with the word rather than one dictionary's `single-glossary-…`, so it
-    is never empty and follows the order set in Yomitan. Left out: SentenceFurigana, which Lapis
-    asks to keep empty (it would hide Sentence, and its bold word); MiscInfo's `document-title`,
-    which the Yomitan API does not know; and the fields card enhancement fills (Picture,
+    is never empty and follows the order set in Yomitan. MiscInfo, the page's title in a browser,
+    takes the session's name. Left out: SentenceFurigana, which Lapis asks to keep empty (it would
+    hide Sentence, and its bold word), and the fields card enhancement fills (Picture,
     SentenceAudio). */
 const LAPIS: Record<string, Source> = {
   Expression: 'expression',
@@ -65,7 +65,8 @@ const LAPIS: Record<string, Source> = {
   PitchPosition: 'pitch-accent-positions',
   PitchCategories: 'pitch-accent-categories',
   Frequency: 'frequencies',
-  FreqSort: 'frequency-harmonic-rank'
+  FreqSort: 'frequency-harmonic-rank',
+  MiscInfo: SESSION_NAME_MARKER
 }
 /** Kiku is Lapis's successor and shares its fields, as Manatan-NoteType
     (github.com/KolbyML/Manatan-NoteType) does; it takes sentence furigana. */

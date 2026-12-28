@@ -113,7 +113,8 @@ async function cardFields(mappings, stored = (name) => name) {
   globalThis.__ankiLapis = async (command, args) => {
     if (command === 'anki_store_media_file') return stored(args.filename)
     assert.equal(command, 'anki_add_note')
-    added = args.fields
+    // As native does: the open session's name in the fields that ask for it.
+    added = { ...args.fields, ...Object.fromEntries(args.sessionFields.map((f) => [f, 'Steins;Gate'])) }
     return 1
   }
   await anki.sendCardForTerm({
@@ -157,7 +158,7 @@ const EXPECTED = {
   PitchCategories: 'nakadaka,kifuku',
   Frequency: FIELDS.frequencies,
   FreqSort: '208',
-  MiscInfo: ''
+  MiscInfo: 'Steins;Gate'
 }
 
 test("Detect's Lapis setup fills every field Lapis's README maps", async () => {
@@ -228,12 +229,16 @@ test('a marker saved as text, before it was known or with braces, is still fille
     literal('ExpressionFurigana', '{furigana-plain}'),
     literal('MainDefinition', 'single-glossary-jmdict-english'),
     literal('Hint', 'the {reading} of it'),
-    literal('IsClickCard', 'x')
+    literal('IsClickCard', 'x'),
+    literal('MiscInfo', '{{session-name}}'),
+    literal('NotInTheNoteType', '{session-name}')
   ])
   assert.equal(fields.ExpressionFurigana, '食[た]べる')
   assert.equal(fields.MainDefinition, list(JMDICT_1, JMDICT_2))
   assert.equal(fields.Hint, 'the {reading} of it', 'other text stays as typed')
   assert.equal(fields.IsClickCard, 'x')
+  assert.equal(fields.MiscInfo, 'Steins;Gate', "written as in card enhancement's tags")
+  assert.ok(!('NotInTheNoteType' in fields))
 })
 
 test('which text is a marker', () => {

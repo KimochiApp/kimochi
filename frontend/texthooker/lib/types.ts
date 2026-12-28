@@ -283,9 +283,17 @@ export const markersFor = (japanese: boolean): readonly string[] =>
 /** The definitions of the first dictionary that has the word (ankiMarkers.ts), as Hachidori names it. */
 export const MAIN_DEFINITION_MARKER = 'main-definition'
 
+/** The open session's name, as in card enhancement's tags; native fills it as the card is added. */
+export const SESSION_NAME_MARKER = 'session-name'
+
 /** Markers a field can map to beyond YOMITAN_MARKERS, which Kimochi's pop-up fills itself. (So it
     does each dictionary's `single-glossary-…`: ankiMarkers.ts.) */
-export const LOCAL_MARKERS: readonly string[] = ['popup-selection-text', MAIN_DEFINITION_MARKER, 'glossary-first']
+export const LOCAL_MARKERS: readonly string[] = [
+  'popup-selection-text',
+  MAIN_DEFINITION_MARKER,
+  'glossary-first',
+  SESSION_NAME_MARKER
+]
 
 /* Stats (Bucket 1) */
 

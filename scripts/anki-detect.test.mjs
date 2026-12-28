@@ -89,7 +89,8 @@ test("a family's fields map onto the note type, and without its core fields it i
     PitchPosition: 'pitch-accent-positions',
     PitchCategories: 'pitch-accent-categories',
     Frequency: 'frequencies',
-    FreqSort: 'frequency-harmonic-rank'
+    FreqSort: 'frequency-harmonic-rank',
+    MiscInfo: 'session-name'
   })
   assert.deepEqual(asMap(familyMappings('senren', SENREN)), {
     word: 'expression',
@@ -292,6 +293,7 @@ test("Manatan SRS's note type is found and mapped like Kiku", async () => {
     PitchPosition: 'pitch-accent-positions',
     PitchCategories: 'pitch-accent-categories',
     Frequency: 'frequencies',
-    FreqSort: 'frequency-harmonic-rank'
+    FreqSort: 'frequency-harmonic-rank',
+    MiscInfo: 'session-name'
   })
 })

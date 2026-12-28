@@ -6,7 +6,7 @@ import type { AnkiConnectStatus } from '@ui/anki-connect'
 import { attachSentenceAudio } from './sentenceAudio'
 import { attachScreenshot } from './screenshots'
 import { boldWord, type SentenceWord } from './boldWord'
-import { glossaryMarkerValue, markerFromText } from './ankiMarkers'
+import { glossaryMarkerValue, markerFromText, takesSessionName } from './ankiMarkers'
 import type { AnkiFieldMapping, AnkiMediaItem, AnkiStatus, YomitanAnkiFields } from './types'
 
 /* ---------------- status pub/sub ---------------- */
@@ -115,7 +115,7 @@ export function withStoredMediaNames(markers: YomitanAnkiFields, renamed: Map<st
 /** Add a note. Returns { id, duplicate }. Catches the "duplicate" error and
  *  recovers the existing note id via findNotes when possible. `card` names the
  *  word for the Anki tab's record of the session's cards (native reads it from
- *  the fields otherwise). */
+ *  the fields otherwise). Native puts the open session's name in `sessionFields`. */
 export async function addNote(
   url: string,
   deck: string,
@@ -127,7 +127,8 @@ export async function addNote(
   card: { term: string | null; reading: string | null } = {
     term: null,
     reading: null
-  }
+  },
+  sessionFields: string[] = []
 ): Promise<{ id: number; duplicate: boolean }> {
   try {
     const id = await invoke<number>('anki_add_note', {
@@ -138,7 +139,8 @@ export async function addNote(
       tags,
       allowDuplicate: false,
       term: card.term,
-      reading: card.reading
+      reading: card.reading,
+      sessionFields
     })
     return { id, duplicate: false }
   } catch (err) {
@@ -331,10 +333,17 @@ export async function sendCardForTerm(opts: SendCardOpts): Promise<SendCardResul
     markers,
     sentenceField
   )
-  const { id, duplicate } = await addNote(ankiUrl, deck, model, fields, tags, expressionFieldName, expressionValue, {
-    term: yomitan.fields.expression ?? null,
-    reading: yomitan.fields.reading ?? null
-  })
+  const { id, duplicate } = await addNote(
+    ankiUrl,
+    deck,
+    model,
+    fields,
+    tags,
+    expressionFieldName,
+    expressionValue,
+    { term: yomitan.fields.expression ?? null, reading: yomitan.fields.reading ?? null },
+    mappings.filter((m) => m.ankiField in fields && takesSessionName(m)).map((m) => m.ankiField)
+  )
   // Update the existence cache immediately so subsequent lookups reflect the added card.
   if (expressionValue.trim()) {
     const safeField = expressionFieldName.replace(/"/g, '\\"')
