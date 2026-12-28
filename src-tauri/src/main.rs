@@ -51,6 +51,7 @@ mod manga_ocr;
 mod meiki_ocr;
 mod model_store;
 mod mouse_buttons;
+mod native_log;
 mod ocr_resize;
 mod ocr_result;
 #[cfg(target_os = "windows")]
@@ -70,6 +71,7 @@ mod screenshots;
 mod sentence_audio;
 mod settings;
 mod sources;
+mod startup_failure;
 mod state;
 mod stats_api;
 mod stats_store;
@@ -4232,6 +4234,8 @@ fn main() {
             platform::hyprland_windows::hide_titlebars();
             let handle = app.handle().clone();
             debug_report::install(&handle);
+            // Before any window is built: why one could not be is only ever logged.
+            native_log::install();
             // An older Kimochi Yomitan API helper is brought up to the version this build pins.
             reader::yomitan_install::update_if_outdated(handle.clone());
             // Before any window loads: the WebView must never expire the dictionary engines'
@@ -4434,7 +4438,13 @@ fn main() {
             // window (the reader popup, the overlay, the popup host, an engine's window) and the
             // tray, shortcuts and watchers follow in `finish_setup`, once the main window has
             // painted (boot.rs), so none of them competes with its first frame for the main thread.
-            panels::create_eager(&handle, &store)?;
+            // Without it there is no app. Not an `Err` from here: Tauri panics on one, so Kimochi
+            // vanished without a word (#527).
+            if let Err(error) = panels::create_eager(&handle, &store) {
+                startup_failure::report(&handle, &service, &error);
+                handle.exit(1);
+                return Ok(());
+            }
             boot::mark("main-built");
             // Shared first-run omission: every platform previously ignored the persisted flag.
             let initial_panel = onboarding_panel(store.get("hasCompletedOnboarding")?.as_ref());
