@@ -129,6 +129,28 @@ function median(values: number[]): number {
   return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
 }
 
+export interface Boxed {
+  annotation: Annotation
+  box: BoundingBox
+}
+
+const KANA_ONLY = /^[\u3041-\u30ff\s]+$/
+
+/**
+ * Whether `a` is the reading of some of `b`: kana alone, smaller, and right against the side of `b`
+ * readings are set on (above a line, to the right of a column). `largest`: the size a reading has at
+ * most, as a share of its text's.
+ */
+export function isReadingOf(a: Boxed, b: Boxed, largest = 0.8): boolean {
+  const vertical = Boolean(b.annotation.isVertical)
+  const [height, over] = vertical ? [a.box.width, b.box.width] : [a.box.height, b.box.height]
+  if (height >= over * largest || !KANA_ONLY.test(a.annotation.description)) return false
+  const gap = vertical ? a.box.minX - b.box.maxX : b.box.minY - a.box.maxY
+  if (Math.abs(gap) > height * 0.7) return false
+  const middle = vertical ? (a.box.minY + a.box.maxY) / 2 : (a.box.minX + a.box.maxX) / 2
+  return vertical ? middle >= b.box.minY && middle <= b.box.maxY : middle >= b.box.minX && middle <= b.box.maxX
+}
+
 /** Annotation 0 is the whole text block; word annotations start at index 1. */
 export function wordAnnotations(annotations: Annotation[]): Annotation[] {
   return annotations.length > 1 ? annotations.slice(1) : annotations
@@ -183,12 +205,16 @@ export function filterLevelOf(threshold: number): number {
  * into words of wildly different lengths, and a whole-word median throws away
  * long Japanese words. That correction lives in the Electron working tree and is
  * carried over here deliberately.
+ *
+ * The height is that of the text alone: furigana comes in a box for each word, so there can be more
+ * of it than lines of text, and with it counted the median was furigana's own and none was dropped.
  */
 export function filterSmallTextAnnotations(annotations: Annotation[], threshold: number): Annotation[] {
   if (annotations.length <= 1) return annotations
 
   const boxed = annotations.map((annotation) => ({ annotation, box: getBoundingBox(annotation) }))
-  const medianHeight = median(boxed.map(({ annotation, box }) => (annotation.isVertical ? box.width : box.height)))
+  const text = boxed.filter((a) => !boxed.some((b) => isReadingOf(a, b)))
+  const medianHeight = median(text.map(({ annotation, box }) => (annotation.isVertical ? box.width : box.height)))
   const medianCharacterWidth = median(
     boxed.map(
       ({ annotation, box }) =>

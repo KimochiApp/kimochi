@@ -8,6 +8,10 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Fixed
+
+- **Filter out furigana and small text** now works with Google Lens and other engines that read whole paragraphs. Before, the readings stayed in the text, in front of the line they belong to ("はいたつ たつじん 配達の達人"), in the Log and on Anki cards too. With engines that read line by line, it no longer keeps every reading when a screen has more of them than lines of text.
+
 ## [1.6.2] - 2027-01-01
 
 ### Changed

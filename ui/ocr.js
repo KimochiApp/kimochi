@@ -8,7 +8,9 @@
  */
 
 import { getSetting, ocrFrame } from './native.js'
+import { languageOf } from './languages.js'
 import { normalizeOcrResult } from './ocr-result.js'
+import { withoutReadings } from './readings.js'
 
 /** @typedef {{fullText: string, textAnnotations: unknown[], geometry: boolean}} OcrOutcome */
 
@@ -40,13 +42,15 @@ export async function recognize(frame, settings) {
       )
       const ocr = result?.ocr
       if (!ocr) return null
+      const language = settings.language ?? getSetting('language')
+      const readings = languageOf(language).ruby && (getSetting('textOverlayGrouping')?.filterSmallText ?? true)
       return {
         // The language being read (the setting, unless the caller says) decides whether text may
-        // be vertical and how words join.
+        // be vertical and how words join, and with the small-text filter whether readings are left out.
         ...normalizeOcrResult(
-          ocr,
+          readings && Array.isArray(ocr.groups) ? { ...ocr, groups: withoutReadings(ocr.groups) } : ocr,
           settings.ocrMode === 'local' ? 'meikiocr' : settings.ocrMode,
-          settings.language ?? getSetting('language')
+          language
         ),
         // Preserve frame identity for the caller's freshness and publication guards.
         nativeScanId: result.id ?? null
