@@ -1360,7 +1360,11 @@
 }
 
 /* ------------------------------------------------------------------ settings layout */
+/* Positioned, so anything absolute in a page (a `.sr-only` list) scrolls with it. Otherwise it hangs
+   off the window's content box and gives that a second scroll (#526). The page's entrance animation
+   hides this by containing it too, but reduced motion turns that off. */
 .k-settings-page {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--k-space-6);

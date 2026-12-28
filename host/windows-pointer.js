@@ -41,6 +41,23 @@ function caretAt(doc, x, y, roots = []) {
   return null
 }
 
+// The outermost `user-select: all` element around a node: natively a press anywhere in it selects
+// all of it. A dictionary's custom CSS sets it, for example so a click on a tag selects its text
+// for an Anki handlebar (#530).
+function selectedWhole(node, view) {
+  let whole = null
+  try {
+    let element = node?.nodeType === 1 ? node : node?.parentElement
+    while (element && view.getComputedStyle(element).userSelect === 'all') {
+      whole = element
+      element = element.parentElement
+    }
+  } catch {
+    // No styles to read: ordinary text.
+  }
+  return whole
+}
+
 export async function installWindowsPointer(win = window, getPopups = () => []) {
   if (win.__windowsPointerInstalled) return
   win.__windowsPointerInstalled = true
@@ -212,11 +229,15 @@ export async function installWindowsPointer(win = window, getPopups = () => []) 
           return
         }
         // A press on text that its page did not claim starts a selection there and, until the
-        // pointer moves, collapses the one there was, as a native press would.
+        // pointer moves, collapses the one there was, as a native press would. In a
+        // `user-select: all` element it selects all of it, and a drag from there starts at the
+        // element's start.
         if (!onText(target, view) || mouse.defaultPrevented) return
-        const anchor = caretAt(doc, x, y, roots)
+        const whole = selectedWhole(target, view)
+        const anchor = whole ? { node: whole, offset: 0 } : caretAt(doc, x, y, roots)
         const selection = doc.getSelection?.()
-        if (anchor) selection?.collapse?.(anchor.node, anchor.offset)
+        if (whole) selection?.selectAllChildren?.(whole)
+        else if (anchor) selection?.collapse?.(anchor.node, anchor.offset)
         else selection?.removeAllRanges?.()
         gesture = { doc, roots, x, y, left: own.left, top: own.top, anchor, selecting: false, listeners: [] }
         gesture.listeners = follow(docs, gesture)
@@ -231,6 +252,11 @@ export async function installWindowsPointer(win = window, getPopups = () => []) 
       target.dispatchEvent(new view.MouseEvent(button === 0 ? 'click' : 'contextmenu', init))
       if (button !== 0) return
       if (drag?.doc !== doc) {
+        lastClick = null
+        return
+      }
+      // Already selected whole by the press: a double-click keeps it.
+      if (selectedWhole(target, view)) {
         lastClick = null
         return
       }

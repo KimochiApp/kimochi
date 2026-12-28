@@ -89,10 +89,6 @@ fn new_gilrs() -> Option<Gilrs> {
 const XINPUT_PROBE: Duration = Duration::from_secs(1);
 
 pub fn start(app: &tauri::AppHandle, service: &Shared) {
-    // gilrs reports a controller it cannot read (Windows.Gaming.Input's id or reading failing)
-    // only through `log`, then skips it: without this a pad that is listed but never presses
-    // leaves nothing behind.
-    install_gilrs_log();
     let app = app.clone();
     let service = service.clone();
     std::thread::spawn(move || {
@@ -754,34 +750,6 @@ impl RawEventLog {
         }
         // `active` (false: the controller pressed is not the one read) once the tick has picked.
         self.pending.push((event.id, value, false));
-    }
-}
-
-/// Forwards gilrs's own warnings and errors to the diagnostics log; everything else is dropped.
-struct GilrsLog;
-
-impl log::Log for GilrsLog {
-    fn enabled(&self, metadata: &log::Metadata) -> bool {
-        metadata.level() <= log::Level::Warn && metadata.target().starts_with("gilrs")
-    }
-    fn log(&self, record: &log::Record) {
-        if self.enabled(record.metadata()) {
-            crate::debug_report::record_now(json!({
-                "check": "gamepad-backend",
-                "level": record.level().as_str(),
-                "target": record.target(),
-                "message": record.args().to_string(),
-            }));
-        }
-    }
-    fn flush(&self) {}
-}
-
-fn install_gilrs_log() {
-    static LOGGER: GilrsLog = GilrsLog;
-    // Nothing else in Kimochi installs a `log` logger; if something ever does, it keeps its place.
-    if log::set_logger(&LOGGER).is_ok() {
-        log::set_max_level(log::LevelFilter::Warn);
     }
 }
 
