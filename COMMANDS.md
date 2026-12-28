@@ -1944,7 +1944,7 @@ cards, else the selected engine (`yomitan`, `hachidori`, …). Times are Unix ms
 
 | Command | Signature |
 | --- | --- |
-| `anki_add_note` | also takes `term?` and `reading?`: the card's word, for its record (else read from the fields) |
+| `anki_add_note` | also takes `term?` and `reading?`: the card's word, for its record (else read from the fields); and `sessionFields?`: the fields to fill with the open session's name (the `session-name` marker) |
 | `anki_cards_list` | `({sessionId}) -> AnkiCard[]`: the cards recorded in that session of the profile in use, oldest first (deleted ones left out) |
 | `anki_cards_delete` | `({sessionId, noteId, fromAnki})`: marks the card `deleted` in that session (kept so Sync carries it, never listed again) and announces it; with `fromAnki`, first deletes the note from Anki (`deleteNotes` through Kimochi's AnkiConnect), and if Anki refuses, nothing changes |
 

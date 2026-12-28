@@ -1,6 +1,7 @@
 //! Native window lifecycle, pinning, placement and bounds recovery.
 //! Mirrors the semantics of the Electron build's `src/main/native-windows.ts`.
 use crate::extensions;
+use crate::native_log;
 use crate::platform;
 use crate::settings::Settings;
 use kimochi_capture::Rect;
@@ -587,7 +588,14 @@ fn ensure(
             }
         }
     }
+    let _ = native_log::take_window_error();
     let window = builder.build().map_err(|e| format!("native: {e}"))?;
+    // `build` answers Ok for a window the runtime could not create (native_log.rs), and what
+    // follows would fail with "the underlying handle is not available", without the reason.
+    if window.is_visible().is_err() {
+        let reason = native_log::take_window_error().unwrap_or_else(|| "the window was not created".into());
+        return Err(format!("native: {reason}"));
+    }
     // The ground of the theme the page will draw, so the window is never a different colour before
     // its first frame (the slate background of kit/tokens.css; `NATIVE_BACKGROUND` in
     // kit/appearance-state.ts sets the same once the page runs). The appearance is already applied

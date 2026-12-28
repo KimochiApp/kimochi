@@ -465,9 +465,16 @@ jobs:
 
       # Linux ships the text hook helper too (Windows games under Proton/Wine), cross-built with
       # MinGW (installed with the Linux dependencies above; scripts/prepare-hookd.mjs).
-      - name: Install text hook helper Rust targets
+      # A Rust of their own: 1.101 and later need GNU Binutils 2.44 for these targets, and Ubuntu
+      # 24.04 has 2.41, whose DLLs crashed the games they were loaded into (#529). Once the runner
+      # has 2.44, go back to `rustup target add` and drop KIMOCHI_HOOKD_TOOLCHAIN.
+      - name: Install text hook helper Rust toolchain
         if: runner.os == 'Linux'
-        run: rustup target add x86_64-pc-windows-gnu i686-pc-windows-gnu
+        env:
+          TOOLCHAIN: 1.100.1
+        run: |
+          rustup toolchain install "$TOOLCHAIN" --profile minimal --target x86_64-pc-windows-gnu,i686-pc-windows-gnu
+          echo "KIMOCHI_HOOKD_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
 
       - name: Install macOS Wine helper Rust targets
         if: runner.os == 'macOS'

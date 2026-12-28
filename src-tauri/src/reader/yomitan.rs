@@ -18,13 +18,21 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(6);
 /// deepest real-world compounds.
 pub const MAX_ENTRIES: u32 = 32;
 
+/// What `/ankiFields` renders for each entry. Only markers of Yomitan's standard templates: it fails
+/// the whole request on one it has no template for, so a dictionary's own (`single-glossary-…`) is
+/// taken from `glossary` instead (frontend/texthooker/lib/ankiMarkers.ts).
 const ANKI_MARKERS: &[&str] = &[
     "expression",
     "reading",
+    "furigana",
+    "furigana-plain",
     "glossary",
     "dictionary",
     "frequencies",
+    "frequency-harmonic-rank",
     "pitch-accents",
+    "pitch-accent-positions",
+    "pitch-accent-categories",
     "part-of-speech",
     "tags",
     "conjugation",
@@ -939,6 +947,21 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     const ALWAYS: &(dyn Fn() -> bool + Send + Sync) = &|| true;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn anki_fields_requests_yomitan_word_furigana_templates() {
+        use crate::reader::ankiconnect::tests::serve;
+
+        let (url, seen) = serve(|_| (200, r#"{"fields":[]}"#.into()));
+        ankifields_first(&url, "猫", false, 1).await.unwrap();
+
+        let request = seen.lock().unwrap()[0].clone();
+        let body = request.split_once("\r\n\r\n").unwrap().1;
+        let body: Value = serde_json::from_str(body).unwrap();
+        let markers = body["markers"].as_array().unwrap();
+        assert!(markers.iter().any(|marker| marker.as_str() == Some("furigana")));
+        assert!(markers.iter().any(|marker| marker.as_str() == Some("furigana-plain")));
+    }
 
     /// The scanner's prefetch and the pop-up ask for the same word at almost the same time: one
     /// request answers both, and the answer is kept. A failure is not kept, and media is never.

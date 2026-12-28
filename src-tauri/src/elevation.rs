@@ -238,7 +238,7 @@ mod imp {
     pub fn wait_for_exit(_pid: u32, _limit: std::time::Duration) {}
 }
 
-pub use imp::launch_elevated;
+pub use imp::{launch_elevated, self_elevated};
 
 /// The argument an elevated restart carries: `--elevated-relaunch=<pid of the copy it replaces>`.
 pub const RELAUNCH_FLAG: &str = "--elevated-relaunch";

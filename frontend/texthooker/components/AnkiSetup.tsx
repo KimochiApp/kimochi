@@ -1,5 +1,6 @@
 /* oxlint-disable react/set-state-in-effect -- Adapted editor drafts synchronize to session/setting changes and reset when dialogs close. */
 import { useEffect, useState, type ReactNode } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { readTextFile } from '@tauri-apps/plugin-fs'
 import { Button, Callout, ChoiceGroup, Input, Select, SettingsRow, SettingsSection, Switch } from '@kit'
@@ -12,7 +13,9 @@ import { SETTINGS_DEFAULTS, type CardTagsSettings } from '@ui/settings'
 import { getSetting, setSetting } from '../../bridge/settings'
 import { useLanguage } from '../../bridge/useLanguage'
 import type { AnkiFieldMapping, Settings } from '@texthooker/lib/types'
-import { LOCAL_MARKERS, YOMITAN_MARKERS, markersFor } from '@texthooker/lib/types'
+import { LOCAL_MARKERS, markersFor } from '@texthooker/lib/types'
+import { markerFromText, singleGlossaryMarker } from '@texthooker/lib/ankiMarkers'
+import { definitionDictionaries, type DictionaryInfoEntry } from '@texthooker/lib/dictionaryInfo'
 import {
   extractConfigFromCardFormat,
   findTermCardFormats,
@@ -58,6 +61,8 @@ export function AnkiSetup({ settings, connection, title, description }: Props) {
   const [models, setModels] = useState<string[]>([])
   const [modelFields, setModelFields] = useState<string[]>([])
   const [refreshTick, setRefreshTick] = useState(0)
+  /** Each dictionary's own marker, offered when Yomitan can list its dictionaries (26.11.25.0+). */
+  const [dictionaryMarkers, setDictionaryMarkers] = useState<string[]>([])
 
   // Yomitan-config import state
   const [importOptions, setImportOptions] = useState<CardFormatOption[]>([])
@@ -186,6 +191,18 @@ export function AnkiSetup({ settings, connection, title, description }: Props) {
     }
   }, [ankiUrl, connection, refreshTick])
 
+  useEffect(() => {
+    let cancelled = false
+    void invoke<DictionaryInfoEntry[] | null>('yomitan_dictionary_info', { baseUrl: settings.yomitanApiUrl })
+      .catch(() => null)
+      .then((list) => {
+        if (!cancelled) setDictionaryMarkers(definitionDictionaries(list).map(singleGlossaryMarker))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [settings.yomitanApiUrl, connection, refreshTick])
+
   // Load fields when the model changes; mirror into settings so the popover
   // can reach them without a round-trip to AnkiConnect on every send.
   useEffect(() => {
@@ -261,9 +278,8 @@ export function AnkiSetup({ settings, connection, title, description }: Props) {
     if (trimmed === '(word audio)') {
       return { ankiField, mappingType: 'wordAudio' }
     }
-    if ([...YOMITAN_MARKERS, ...LOCAL_MARKERS].includes(trimmed)) {
-      return { ankiField, mappingType: 'marker', marker: trimmed }
-    }
+    const marker = markerFromText(trimmed)
+    if (marker) return { ankiField, mappingType: 'marker', marker }
     return { ankiField, mappingType: 'literal', literal: value }
   }
 
@@ -447,7 +463,7 @@ export function AnkiSetup({ settings, connection, title, description }: Props) {
             <option value="(sentence)" />
             <option value="(sentence audio)" />
             {japanese && <option value="(word audio)" />}
-            {[...markersFor(japanese), ...LOCAL_MARKERS].map((mk) => (
+            {[...markersFor(japanese), ...LOCAL_MARKERS, ...dictionaryMarkers].map((mk) => (
               <option key={mk} value={mk} />
             ))}
           </datalist>

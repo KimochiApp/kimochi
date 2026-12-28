@@ -306,12 +306,16 @@ pub async fn anki_add_note(
     url: String,
     deck: String,
     model: String,
-    fields: HashMap<String, String>,
+    mut fields: HashMap<String, String>,
     tags: Vec<String>,
     allow_duplicate: Option<bool>,
     term: Option<String>,
     reading: Option<String>,
+    session_fields: Option<Vec<String>>,
 ) -> Result<u64, String> {
+    for field in session_fields.unwrap_or_default() {
+        fields.insert(field, crate::card_tags::session_field());
+    }
     let allow = allow_duplicate.unwrap_or(false);
     let deck_name = deck.clone();
     let named: Vec<(String, String)> = fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
