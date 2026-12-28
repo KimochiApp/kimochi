@@ -1,85 +1,72 @@
 /**
- * DEV-ONLY: the Fushi server commands for the browser preview (`preview-setup.ts`), answering as
+ * DEV-ONLY: the Fushi commands for the browser preview (`preview-setup.ts`), answering as
  * `src-tauri/src/reader/fushi.rs` would.
  *
- *   ?fushi=found       (default) a server answers, not connected yet; any PIN but 000000 connects
- *   ?fushi=connected   connected to it
+ *   ?fushi=found       (default) it answers, not connected yet; the app approves after a moment,
+ *                      and a server shows a PIN (any but 000000 connects)
+ *   ?fushi=connected   connected, adding cards to Anki
  *   ?fushi=down        nothing answers
  *   ?fushi=changed     connected before, and now showing another certificate
- *   ?fushi=nocards     connected to a server that can't add Anki cards (`noanki`: not set up on it yet)
- *   ?fushi=app         the Fushi app's API answers, without a key (`appkey`: with one; any but "wrong")
- *   ?fushi=unset       no address entered
+ *   ?fushi=review      connected, adding cards to Fushi's own reviews
+ *   ?fushi=noanki      connected, with Anki not set up in Fushi (`nocards`: it can't add any)
+ *   ?via=server        a Fushi Server rather than the app (`&fushi=unset`: no address entered)
  *
  * Pair with ?window=settings&tab=dictionary&popup=fushi, or ?step=dictionaries&popup=fushi.
  */
 import { FUSHI_APP_ADDRESS, type FushiStatus } from '@ui/fushi'
 
-const seed = new URLSearchParams(location.search).get('fushi') ?? 'found'
-let paired = ['connected', 'changed', 'nocards', 'noanki'].includes(seed)
-let changed = seed === 'changed'
+const params = new URLSearchParams(location.search)
+const seed = params.get('fushi') ?? 'found'
+const cards = ({ review: 'review', noanki: 'unset', nocards: 'off' } as const)[seed] ?? 'anki'
+const connected = ['connected', 'changed', 'review', 'noanki', 'nocards'].includes(seed)
 
-const appSeed = seed === 'app' || seed === 'appkey'
-export const PREVIEW_FUSHI_URL = seed === 'unset' ? '' : appSeed ? FUSHI_APP_ADDRESS : 'https://192.168.1.5:38765'
-/** The address connected to: a token is good for one. */
-let pairedWith = PREVIEW_FUSHI_URL
+const server = params.get('via') === 'server'
+const SERVER = 'https://192.168.1.5:38765'
+export const PREVIEW_FUSHI = {
+  fushiUrl: server && seed !== 'unset' ? SERVER : '',
+  fushiVia: server ? ('server' as const) : ('app' as const)
+}
+const paired = new Set(connected ? [server ? SERVER : FUSHI_APP_ADDRESS] : [])
+let changed = seed === 'changed'
+let asked = ''
+
+const FINGERPRINT = Array.from({ length: 32 }, (_, i) =>
+  ((i * 37 + 20) % 256).toString(16).padStart(2, '0').toUpperCase()
+).join(':')
 
 function status(address: string): FushiStatus {
   const reachable = seed !== 'down'
-  const app = address === FUSHI_APP_ADDRESS
-  const mine = paired && pairedWith === address
-  if (app)
-    return {
-      address,
-      reachable,
-      kind: reachable ? 'app' : null,
-      keyNeeded: seed === 'appkey' && !mine,
-      cards: null,
-      name: null,
-      paired: mine,
-      connected: reachable && mine,
-      fingerprint: null,
-      certificateChanged: false,
-      latencyMs: reachable ? 3 : null,
-      error: reachable ? null : "The Fushi app didn't answer. Open it and turn on Fushi API server in its settings."
-    }
   return {
     address,
     reachable,
-    kind: reachable ? 'server' : null,
-    keyNeeded: false,
-    cards: seed === 'nocards' ? 'off' : seed === 'noanki' ? 'unset' : 'ready',
+    cards: reachable && paired.has(address) ? cards : null,
     name: reachable ? 'homeserver' : null,
-    paired: mine,
-    connected: reachable && mine && !changed,
-    fingerprint: reachable
-      ? Array.from({ length: 32 }, (_, i) => ((i * 37 + 20) % 256).toString(16).padStart(2, '0').toUpperCase()).join(
-          ':'
-        )
-      : null,
+    paired: paired.has(address),
+    connected: reachable && paired.has(address) && !changed,
+    fingerprint: reachable ? FINGERPRINT : null,
     certificateChanged: changed,
     latencyMs: reachable ? 12 : null,
     error: reachable ? null : "Couldn't reach the Fushi server. Check that it's running and the address is right."
   }
 }
 
+const later = <T>(value: T, ms: number): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(value), ms))
+
 export const FUSHI_HANDLERS: Record<string, (args: Record<string, unknown> | undefined) => unknown> = {
   fushi_check: (args) => status(String(args?.url ?? '')),
-  fushi_pair_start: () => new Promise((resolve) => setTimeout(() => resolve(null), 400)),
-  fushi_pair_confirm: (args) => {
-    if (args?.pin === '000000') throw "That PIN isn't right. Ask for a new one and try again."
-    paired = true
+  fushi_pair_start: (args) => {
+    asked = String(args?.url ?? '')
+    return later(asked !== FUSHI_APP_ADDRESS, 400)
+  },
+  fushi_pair_confirm: async (args) => {
+    if (args?.pin === '000000') throw "That PIN isn't right. Try again with a new one."
+    if (!args?.pin) await later(null, 4000)
+    paired.add(asked)
     changed = false
-    pairedWith = PREVIEW_FUSHI_URL
-    return status(PREVIEW_FUSHI_URL)
+    return status(asked)
   },
-  fushi_connect_app: (args) => {
-    if (args?.key === 'wrong') throw "That isn't the Fushi app's API key."
-    paired = true
-    pairedWith = String(args?.url ?? '')
-    return status(pairedWith)
-  },
-  fushi_forget: () => {
-    paired = false
+  fushi_forget: (args) => {
+    paired.delete(String(args?.url ?? ''))
     return null
   }
 }

@@ -1,6 +1,6 @@
 /**
- * The Fushi server's native side: whether it answers and accepts this computer (`fushi_check`),
- * and pairing with it by a PIN, or using the Fushi app's API. The token stays native. See `ui/fushi.ts` for the model.
+ * Fushi's native side: whether it answers and accepts this computer (`fushi_check`), and pairing
+ * with it. The token stays native. See `ui/fushi.ts` for the model.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
@@ -8,21 +8,17 @@ import type { FushiStatus } from '@ui/fushi'
 import { nativeError } from './tauri'
 
 export const fushiCheck = (url: string): Promise<FushiStatus> => invoke<FushiStatus>('fushi_check', { url })
-/** Has the server show a PIN. */
-export const fushiPairStart = (url: string): Promise<void> => invoke<void>('fushi_pair_start', { url })
+/** Asks Fushi to connect: whether it shows a PIN to finish with, or is approved there. */
+export const fushiPairStart = (url: string): Promise<boolean> => invoke<boolean>('fushi_pair_start', { url })
+/** Finishes with the PIN, or empty to wait for the approval. */
 export const fushiPairConfirm = (pin: string): Promise<FushiStatus> =>
   invoke<FushiStatus>('fushi_pair_confirm', { pin })
-/** Uses the Fushi app's own API, with its API key (empty for none). */
-export const fushiConnectApp = (url: string, key: string): Promise<FushiStatus> =>
-  invoke<FushiStatus>('fushi_connect_app', { url, key })
-export const fushiForget = (): Promise<void> => invoke<void>('fushi_forget')
+export const fushiForget = (url: string): Promise<void> => invoke<void>('fushi_forget', { url })
 
 /** An address the check refused (`invalid: …`), as an answer rather than a thrown error. */
 const refused = (address: string, error: unknown): FushiStatus => ({
   address,
   reachable: false,
-  kind: null,
-  keyNeeded: false,
   cards: null,
   name: null,
   paired: false,

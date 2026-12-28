@@ -37,7 +37,7 @@ download still finishes. Choosing another engine meanwhile replaces the switch.
 | **Hachidori** | A fast engine written in C++ and compiled to WebAssembly, with native dictionary indexes. Imports Yomitan dictionaries and MDict. | About 5 MB | Through AnkiConnect | Japanese and about twenty more |
 | **10ten** | Lightweight, works straight away with a bundled word dictionary, then downloads JMdict, kanji and names dictionaries in the background. | About 18 MB | None | Japanese |
 | **Yomitan API** | A pop-up built into Kimochi that looks words up through the Yomitan in your browser. | Small helper | Kimochi's card builder | Any |
-| **Fushi** (experimental) | Fushi's pop-up, looking words up on your own Fushi server. | About 1 MB | By your Fushi server | Any its dictionaries cover |
+| **Fushi** (experimental) | Fushi's pop-up, looking words up in your Fushi app or server. | About 1 MB | In Fushi | Any its dictionaries cover |
 | **OwOtan** (experimental) | A fork of Yomitan that stores dictionaries with Hoshidicts: quicker imports, less disk space. Keeps its own dictionaries. | About 16 MB | Yomitan's mining | Any |
 
 ## How engines are downloaded
@@ -184,45 +184,57 @@ Anki cards for this engine are set up in Kimochi, in **Settings → Anki**; see 
 Fushi is new in Kimochi and may have rough edges.
 :::
 
-Looks words up on your own [Fushi](https://github.com/hajisensai/Fushi) server, by hajisensai, so
-every device can share one set of dictionaries. Words open in Fushi's own pop-up, from its browser
-extension, which Kimochi downloads and runs unmodified.
+Looks words up with the dictionaries you have in [Fushi](https://github.com/hajisensai/Fushi), by
+hajisensai. Words open in Fushi's own pop-up, from its browser extension, which Kimochi downloads
+and runs unmodified. Kimochi doesn't install or start Fushi itself.
 
-Kimochi doesn't install or start the server. Run
-[Fushi Server](https://github.com/hajisensai/Fushi/blob/main/packages/fushi_server/README.md)
-(Linux and Windows on x64, or Docker) on this or another computer and add dictionaries to it. A
-Fushi app that's sharing its library should work the same way. If you have the Fushi app on this
-computer, you can [use it directly](#the-fushi-app-on-this-computer) instead.
+In **Settings → Dictionary**, choose **Fushi**, download it, then choose which Fushi to use:
 
-1. In **Settings → Dictionary**, choose **Fushi** and download it.
-2. Enter the **Server address**, such as `192.168.1.5`. Kimochi adds `https://` and Fushi's port,
-   38765.
-3. Choose **Connect…**. The server shows a six-digit PIN, in its terminal or on its web page.
-4. Enter the PIN in Kimochi.
+- **Fushi app** (the default): the app on this computer. Simple to set up, but it has to be open
+  while you play.
+- **Fushi Server**: runs on its own, on this or another computer, so it's always on and your devices
+  share its dictionaries. It takes more setup, and needs Anki set up on it.
 
-Fushi servers make their own certificate. Kimochi shows its fingerprint so you can compare it with
-the server's, remembers it, and won't look words up if it changes until you connect again.
+You can switch at any time; Kimochi remembers both connections.
+
+### The Fushi app
+
+1. In Fushi's settings, open **Fushi Interconnect** and turn on **Enable interconnect**. Then open
+   **Host service** and turn on **Enable sync server**. (**Fushi API server** isn't needed.)
+2. In Kimochi, choose **Connect…**.
+3. Fushi asks whether to let Kimochi in. Choose **Interconnect only**. If Fushi is set to use PINs,
+   it shows one to enter in Kimochi instead.
+
+### Fushi Server
+
+1. Run [Fushi Server](https://github.com/hajisensai/Fushi/blob/main/packages/fushi_server/README.md)
+   (Linux and Windows on x64, or Docker) and add dictionaries to it.
+2. In Kimochi, enter the **Server address**, such as `192.168.1.5`. Kimochi adds `https://` and
+   Fushi's port, 38765.
+3. Choose **Connect…** and enter the six-digit PIN from the server's terminal or web page.
+
+Fushi makes its own certificate. Kimochi shows a server's fingerprint so you can compare it,
+remembers it, and won't look words up if it changes until you connect again.
+
+### Pop-up and sounds
 
 **Open Fushi settings** has the pop-up's look and lookup options. Which dictionaries there are, and
-their order, is set on the server.
+their order, is set in Fushi.
 
-- **Word audio** plays if your server has audio sources. Without any, there's no sound button.
-- **Anki cards** are added by Fushi, not Kimochi. See [below](#anki-cards-with-fushi).
+- **Pop-up size**: drag the pop-up's corner, or set it in Fushi's settings page in Kimochi. The size
+  and colours you chose in the Fushi app aren't used, as Fushi doesn't share them.
+- **Word audio** plays if Fushi has audio sources. Without any, there's no sound button.
 - Dictionaries that run scripts of their own show their entries without them.
-
-### The Fushi app on this computer
-
-1. In the Fushi app's settings, turn on **Fushi API server**.
-2. In Kimochi, enter `127.0.0.1:19633` as the **Server address**.
-3. Choose **Connect…**. If the app has a **Fushi API key**, enter it.
-
-This only works on the same computer. Leave Fushi open while you play. The app's API doesn't send
-the pictures inside dictionary entries, so those are missing; a Fushi server does send them.
 
 ### Anki cards with Fushi
 
-- **The Fushi app** adds cards with its own Anki settings: choose the deck and note type there.
+- **The Fushi app** adds cards with its own Anki settings: choose the deck and note type there, and
+  set **Mining target** to **Anki**. Otherwise cards go to Fushi's own reviews.
 - **Fushi Server** has no Anki of its own. On its web page, sign it in to AnkiWeb or your own sync
   server under **Anki**, then choose a deck and note type. Cards reach your Anki when it next syncs.
+
+[Card enhancement](/lookups/anki/) (sentence audio, screenshots and tags) works with the Fushi app
+when it adds cards to Anki on this computer. Kimochi finds the new card through the AnkiConnect
+address in **Settings → Anki**. Cards from a server get none, as they arrive later.
 
 If a server can't add cards, **Settings → Dictionary** says so under **Connection**.

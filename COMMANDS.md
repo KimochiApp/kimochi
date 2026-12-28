@@ -1817,20 +1817,21 @@ the next time it starts the helper.
 ## Fushi server
 
 The Fushi engine (`popupType: 'fushi'`, experimental) runs Fushi's browser extension in the
-extension host, as published, and looks words up on a [Fushi](https://github.com/hajisensai/Fushi)
-server the reader runs: the headless `fushi-server`, or a Fushi app sharing its library
-(Interconnect), which speaks the same protocol on the same port (38765). It can use the Fushi app's
-own API instead ("Fushi API server" in the app, `http://127.0.0.1:19633`, what the extension talks to
-in a browser), on this computer only: that one adds cards with the app's Anki settings, where
-`fushi-server` needs Anki or reviews set up on it. Kimochi neither bundles nor starts either.
+extension host, as published, and looks words up in the reader's
+[Fushi](https://github.com/hajisensai/Fushi): the app on this computer, sharing its library
+(Interconnect, "Enable sync server"), or a headless `fushi-server`, which speaks the same protocol
+on the same port (38765). `yomitanSettings.fushiVia` (`'app' | 'server'`) chooses: the app is at
+`https://127.0.0.1:38765` (or plain HTTP there, if its TLS is off), a server at `fushiUrl`. Without
+`fushiVia` it is the app, unless an earlier Kimochi saved a `fushiUrl`. Kimochi neither bundles nor
+starts either. The app's other API ("Fushi API server", port 19633) isn't used: it wants a key
+copied by hand and has no dictionary pictures.
 
 | Command | Signature |
 | --- | --- |
 | `fushi_check` | `({url}) -> FushiStatus` |
-| `fushi_pair_start` | `({url}) -> void`: the server shows a six-digit PIN |
-| `fushi_pair_confirm` | `({pin}) -> FushiStatus`: one try per PIN; pairing replaces the server paired before |
-| `fushi_connect_app` | `({url, key}) -> FushiStatus`: use the Fushi app's API, with its API key (`''` for none); replaces the server connected before |
-| `fushi_forget` | `() -> void`: deletes this computer's token (the server lists the device until it is removed there) |
+| `fushi_pair_start` | `({url}) -> boolean`: asks to connect; whether Fushi shows a six-digit PIN (`true`), or the reader approves it there |
+| `fushi_pair_confirm` | `({pin}) -> FushiStatus`: finishes with the PIN, one try each, or `''` to wait up to two minutes for the approval. The app and one server are kept; pairing replaces the one of its kind |
+| `fushi_forget` | `({url}) -> void`: deletes this computer's token for that address (Fushi lists the device until it is removed there) |
 | `fushi_dictionaries` | `() -> number \| null`: how many dictionaries the paired server has; null when it doesn't say |
 | `fushi_fetch` | `({method, path, body, profile}) -> ArrayBuffer`: a request of the extension's, answered by the paired server: JSON `{status, statusText, headers}`, a line break, then the body |
 
@@ -1842,17 +1843,21 @@ Pictures, fonts and stylesheets are loaded by URL, from `fushi://localhost/api/m
 `/api/extension/fonts/dictionary`, which native answers from the server (`fushi::media`): nothing that
 could run there, and AVIF as PNG on Linux. Both reject with `fushi: …` when the server can't be used.
 
-`FushiStatus` is `{address, reachable, kind, keyNeeded, cards, name, paired, connected, fingerprint,
-certificateChanged, latencyMs, error}`: `kind` is `'server'`, `'app'` or null (nothing answered),
-`keyNeeded` that the app wants its API key, and `cards` whether a connected server adds Anki cards
-(`'ready'`, `'unset'`: not set up on it yet, `'off'`: it can't, null: it doesn't say); a server that doesn't answer is an answer, and only a refused address
+Fushi adds cards itself and names no note, so around `/api/mine` native asks Kimochi's AnkiConnect for
+the notes added today, and the one new note holding the word gets what follows any dictionary's card
+(`reader/fushi_cards.rs`): the session's list, sentence audio, tags and the screenshot. Neither service
+has `/api/anki/open`, so native answers it through the same AnkiConnect.
+
+`FushiStatus` is `{address, reachable, cards, name, paired, connected, fingerprint,
+certificateChanged, latencyMs, error}`: `cards` is where a connected Fushi adds cards (`'anki'`,
+`'review'`: its own reviews, `'unset'`: not set up on it yet, `'off'`: it can't, null: it doesn't say); a server that doesn't answer is an answer, and only a refused address
 (`invalid:`; plain `http://` is for loopback only) rejects. Pairing is Fushi's v2: the PIN is
 proved with an HMAC over both sides' nonces and never sent. The token and the certificate's SHA-256
 are kept in `<app data>/fushi-server.json` (mode 600 on Unix) and never reach a webview, a log or a
 diagnostic; the token is sent only to the address it was paired with, and redirects are not
 followed. A self-signed certificate is pinned when pairing and any other is refused
 (`certificateChanged`) until the reader connects again; a certificate this system trusts (a server
-behind a proxy) is checked the usual way. The app's API key is kept in the same file. None of the five that connect is callable from `overlay`.
+behind a proxy) is checked the usual way. None of the four that connect is callable from `overlay`.
 
 ## Save dialogs
 

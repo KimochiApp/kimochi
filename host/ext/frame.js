@@ -19,7 +19,7 @@ import { probeClaims, storeMarker } from './persistence.js'
 import { describe, platformInfo, randomId, within } from './util.js'
 import { extCommand } from './primitives.js'
 import { installPage } from './page.js'
-import { installFushiPage, installGatewayAudio, mediaReplies } from './fushi.js'
+import { installFushiPage, installGatewayAudio, mediaReplies, popupLook } from './fushi.js'
 import { installBlobBridge } from './blob-bridge.js'
 import { installRelayLink } from './relay-link.js'
 import { installSpeechSynthesis, needsSpeechSynthesis } from './speech-synthesis.js'
@@ -143,7 +143,8 @@ export function installFrame(win, { engine, descriptor }) {
   }
 
   if (engine === 'fushi' && kind === 'page') {
-    context.setReplies(mediaReplies(origin))
+    const [media, look] = [mediaReplies(origin), popupLook(context.chrome.storage.local)]
+    context.setReplies((message, answer) => media(message, look(message, answer)))
     installFushiPage(win, { report })
   }
 

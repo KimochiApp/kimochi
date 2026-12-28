@@ -104,13 +104,11 @@ export function DictionaryTab(): ReactNode {
               <HachidoriPortNotice origin={hachidoriOrigin} />
             ) : engine === 'fushi' ? (
               <>
-                <SettingsSection title="Fushi server" grouped>
-                  <FushiConnection
-                    address={yomitanSettings.fushiUrl ?? ''}
-                    onSave={(fushiUrl) => void setYomitanSettings({ ...yomitanSettings, fushiUrl })}
-                    onState={setFushi}
-                  />
-                </SettingsSection>
+                <FushiConnection
+                  settings={yomitanSettings}
+                  onSave={(change) => void setYomitanSettings({ ...yomitanSettings, ...change })}
+                  onState={setFushi}
+                />
                 {/* Until it is connected, the rows above say what is missing. */}
                 {fushi === 'connected' && <DictionaryReadiness engine={engine} />}
               </>
@@ -383,7 +381,7 @@ function AnkiLink({ engine }: { engine?: DictionaryEngine }): ReactNode {
     engine === 'tenten'
       ? '10ten does not add Anki cards.'
       : engine === 'fushi'
-        ? 'Your Fushi server or app adds the cards.'
+        ? 'Fushi adds the cards, with its own Anki settings.'
         : engine
           ? `Set up how ${DICTIONARY_ENGINES[engine].name} adds cards.`
           : 'Deck, note type and fields.'

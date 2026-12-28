@@ -15,6 +15,8 @@
  *   is fetched first and played from a blob ({@link installGatewayAudio}).
  * - **Pop-ups in pop-ups** are frames it only talks to at `chrome-extension://` ({@link
  *   installNestedBridge}).
+ * - **Its pop-up's size.** Its app says how large and in what style; the servers Kimochi pairs with
+ *   don't ({@link popupLook}).
  * - **Answers out of turn.** It draws whatever answer comes last, even to a word already left
  *   ({@link createLookupGuard}).
  */
@@ -163,6 +165,53 @@ export function mediaReplies(origin) {
   }
 }
 
+/** What Fushi's own app sends for its pop-up, at its defaults. Colours are left to the extension's theme. */
+const POPUP_LOOK = {
+  '--fushi-popup-zoom': '1.0000',
+  '--dict-columns': '3',
+  '--fushi-radius-card': '12px',
+  '--fushi-glass': '1',
+  '--fushi-dedup-pitch': '1',
+  '--fushi-harmonic-frequency': '1'
+}
+const POPUP_SIZE = { width: 480, height: 480 }
+const SIZE_KEY = 'kimochiPopupSize'
+
+/**
+ * A look-up's answer with a pop-up size and style, when the server sends none (`theme`): without
+ * one the pop-up has no width of its own, so it stretches with its text and grows after it is
+ * placed. A size the reader drags or types is sent to the server, which has nowhere to put it, so
+ * it is kept in the extension's own storage.
+ */
+export function popupLook(storage) {
+  const size = async () => {
+    const saved = await Promise.resolve(storage.get(SIZE_KEY)).catch(() => null)
+    const { width, height } = saved?.[SIZE_KEY] ?? {}
+    return width > 0 && height > 0 ? { width, height } : POPUP_SIZE
+  }
+  return (message, answer) => {
+    if (message?.type === 'lookup')
+      return Promise.resolve(answer).then(async (reply) => {
+        if (!reply?.data || reply.data.theme) return reply
+        const { width, height } = await size()
+        const theme = {
+          ...POPUP_LOOK,
+          '--fushi-popup-max-width': `${width}px`,
+          '--fushi-popup-max-height': `${height}px`
+        }
+        return { ...reply, data: { ...reply.data, theme } }
+      })
+    if (message?.type === 'popupSize')
+      return Promise.resolve(answer).then(async (reply) => {
+        const [width, height] = [Math.round(message.maxWidth), Math.round(message.maxHeight)]
+        if (![404, 405].includes(reply?.status) || !(width > 0 && height > 0)) return reply
+        await storage.set({ [SIZE_KEY]: { width, height } })
+        return { ok: true, status: 200 }
+      })
+    return answer
+  }
+}
+
 /** Its notices of a server it can't use. All are about the Fushi app beside a browser. */
 const CONNECTION_NOTICES = [
   'conn_api_off',
@@ -172,7 +221,7 @@ const CONNECTION_NOTICES = [
   'conn_wrong_service',
   'conn_yomitan_conflict'
 ]
-export const UNREACHABLE = 'Your Fushi server didn’t answer. Check it in Settings → Dictionary.'
+export const UNREACHABLE = 'Fushi didn’t answer. Check it in Settings → Dictionary.'
 
 /**
  * Why a card was not added. Fushi's pop-up says only that it failed, whatever the reason: a server
@@ -200,7 +249,7 @@ export function createCardNotices() {
 
 function cardNotice(reply) {
   // The route is there only on a Fushi that can add cards.
-  if (reply?.status === 404) return '✗ This Fushi server can’t add Anki cards. See Settings → Dictionary.'
+  if (reply?.status === 404) return '✗ This Fushi can’t add cards. See Settings → Dictionary.'
   // No answer from it at all: closed, or it turned the key or token down.
   if (reply && !reply.ok && !reply.status) return `✗ Card not added. ${UNREACHABLE}`
   if (!reply?.ok) return null
@@ -335,6 +384,6 @@ export function fushiReadiness({ dictionaries = null, error = null }) {
     return { phase: /Connect it/.test(why) ? 'setup-needed' : 'failed', message: why }
   }
   if (dictionaries === 0)
-    return { phase: 'setup-needed', message: 'Your Fushi server has no dictionaries yet. Add one in Fushi first.' }
+    return { phase: 'setup-needed', message: 'Fushi has no dictionaries yet. Add one in Fushi first.' }
   return { phase: 'ready', message: 'Fushi is ready.', ...(dictionaries === null ? {} : { dictionaries }) }
 }

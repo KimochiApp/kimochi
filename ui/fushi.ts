@@ -1,14 +1,20 @@
 /**
- * Connecting to a Fushi server, as the UI sees it: the address the reader types, native's answers
- * (`fushi_check`, `fushi_pair_confirm`; COMMANDS.md → Fushi server) and what to say about them.
- * Settings → Dictionary and onboarding share it.
+ * Connecting to Fushi, as the UI sees it: the app on this computer or a Fushi Server, the address
+ * the reader types for a server, native's answers (`fushi_check`, `fushi_pair_confirm`;
+ * COMMANDS.md → Fushi server) and what to say about them. Settings → Dictionary and onboarding
+ * share it.
  */
+import type { FushiVia } from './settings.js'
 
-/** The port a Fushi server listens on unless told otherwise. */
+/** The port Fushi listens on unless told otherwise. */
 export const FUSHI_PORT = 38765
 
-/** The Fushi app's own API on this computer, as its browser extension reaches it. */
-export const FUSHI_APP_ADDRESS = 'http://127.0.0.1:19633'
+/** The Fushi app on this computer. `APP` in src-tauri/src/reader/fushi.rs. */
+export const FUSHI_APP_ADDRESS = `https://127.0.0.1:${FUSHI_PORT}`
+
+/** Which Fushi looks words up: the app, unless a server's address was entered before there was a choice. */
+export const fushiVia = (settings: { fushiUrl?: string; fushiVia?: FushiVia }): FushiVia =>
+  settings.fushiVia ?? (settings.fushiUrl ? 'server' : 'app')
 
 /** Setting up a server of one's own. */
 export const FUSHI_SERVER_GUIDE = 'https://github.com/hajisensai/Fushi/blob/main/packages/fushi_server/README.md'
@@ -17,12 +23,8 @@ export const FUSHI_SERVER_GUIDE = 'https://github.com/hajisensai/Fushi/blob/main
 export interface FushiStatus {
   address: string
   reachable: boolean
-  /** A server (paired with by PIN), or the Fushi app's own API (an API key, if it has one). */
-  kind: 'server' | 'app' | null
-  /** The app's API wants a key before it answers. */
-  keyNeeded: boolean
-  /** Whether a connected server adds Anki cards: once set up there (`unset`), or not at all (`off`). Null: it doesn't say. */
-  cards: 'ready' | 'unset' | 'off' | null
+  /** Where it adds cards: Anki, its own reviews, nowhere until it is set up (`unset`) or at all (`off`). Null: it doesn't say. */
+  cards: 'anki' | 'review' | 'unset' | 'off' | null
   name: string | null
   paired: boolean
   connected: boolean
@@ -34,15 +36,13 @@ export interface FushiStatus {
 
 /**
  * What the reader typed as a full address: `192.168.1.5` is `https://192.168.1.5:38765`, while one
- * with a scheme keeps its own port (a server behind a proxy is at `https://…`, without one). The
- * app's API is plain HTTP, so its port on this computer is too.
+ * with a scheme keeps its own port (a server behind a proxy is at `https://…`, without one).
  * Written as native writes it, so the two compare equal.
  */
 export function fushiAddress(typed: string): string {
   const text = typed.trim()
   if (!text) return ''
-  const app = /^(localhost|127\.0\.0\.1|\[::1\]):19633\/*$/i.test(text)
-  const full = text.includes('://') ? text : `${app ? 'http' : 'https'}://${text}`
+  const full = text.includes('://') ? text : `https://${text}`
   try {
     const url = new URL(full)
     if (full !== text && !url.port && !/:443\/*$/.test(text)) url.port = String(FUSHI_PORT)
@@ -98,8 +98,11 @@ export const FUSHI_TONE: Record<FushiState, 'ok' | 'warn' | 'danger' | 'neutral'
   connected: 'ok'
 }
 
-export function describeFushi(state: FushiState, status: FushiStatus | null): string {
-  const app = status?.kind === 'app'
+const APP_CLOSED =
+  'Open the Fushi app. In its settings, under Fushi Interconnect, turn on “Enable interconnect”, then “Enable sync server” in Host service.'
+
+export function describeFushi(state: FushiState, status: FushiStatus | null, via: FushiVia): string {
+  const app = via === 'app'
   const name = app ? 'the Fushi app' : status?.name ? `“${status.name}”` : 'the Fushi server'
   switch (state) {
     case 'unset':
@@ -107,26 +110,32 @@ export function describeFushi(state: FushiState, status: FushiStatus | null): st
     case 'checking':
       return 'Checking…'
     case 'unreachable':
-      return status?.error ?? 'The Fushi server didn’t answer.'
+      return app ? APP_CLOSED : (status?.error ?? 'The Fushi server didn’t answer.')
     case 'unpaired':
-      return app && status?.keyNeeded
-        ? `Found ${name}. Connect with its API key to look words up with it.`
-        : `Found ${name}. Connect to look words up with it.`
+      return `Found ${name}. Connect to look words up with it.`
     case 'refused':
       return status?.error ?? 'Fushi refused this computer. Connect again.'
     case 'changed':
-      return 'This server’s certificate has changed since you connected. Only connect again if you reinstalled or moved it.'
+      return app
+        ? 'Fushi’s certificate has changed since you connected. Only connect again if you reinstalled or reset Fushi.'
+        : 'This server’s certificate has changed since you connected. Only connect again if you reinstalled or moved it.'
     case 'connected':
-      return app ? `Connected to ${name}. It adds Anki cards with its own settings.` : `Connected to ${name}.`
+      if (status?.cards === 'review')
+        return `Connected to ${name}. Cards go to Fushi’s own reviews: to use Anki, change “Mining target” in Fushi.`
+      return status?.cards === 'anki'
+        ? `Connected to ${name}. Cards go to Anki, as set up in Fushi.`
+        : `Connected to ${name}.`
   }
 }
 
-/** Why a connected server adds no Anki cards, and what to do on it; or null when it does, or doesn't say. */
-export function fushiCardProblem(state: FushiState, status: FushiStatus | null): string | null {
+/** Why a connected Fushi adds no cards, and what to do there; or null when it does, or doesn't say. */
+export function fushiCardProblem(state: FushiState, status: FushiStatus | null, via: FushiVia): string | null {
   if (state !== 'connected') return null
   if (status?.cards === 'unset')
-    return 'This Fushi server can’t add Anki cards yet: Anki isn’t set up on it. Set it up on the server’s web page, under Anki.'
-  if (status?.cards === 'off') return 'This Fushi server can’t add Anki cards: it came without its Anki part.'
+    return via === 'app'
+      ? 'Fushi can’t add cards yet. Open Anki, then choose a deck and note type in Fushi’s Anki settings.'
+      : 'This server can’t add cards yet. Set Anki up on its web page, under Anki.'
+  if (status?.cards === 'off') return 'This server can’t add cards: it came without its Anki part.'
   return null
 }
 

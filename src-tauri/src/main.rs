@@ -4001,7 +4001,6 @@ fn main() {
         reader::fushi::fushi_check,
         reader::fushi::fushi_pair_start,
         reader::fushi::fushi_pair_confirm,
-        reader::fushi::fushi_connect_app,
         reader::fushi::fushi_forget,
         reader::fushi::fushi_fetch,
         reader::fushi::fushi_dictionaries,

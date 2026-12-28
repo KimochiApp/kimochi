@@ -28,6 +28,7 @@ import {
   createCardNotices,
   createLookupGuard,
   mediaReplies,
+  popupLook,
   installGatewayAudio,
   installNestedBridge,
   installNotices
@@ -140,8 +141,9 @@ export function installApp(win, { engine, descriptor }) {
   const cardNotices = lookupGuard ? createCardNotices() : null
   if (lookupGuard) {
     const media = mediaReplies(origin)
+    const look = popupLook(context.chrome.storage.local)
     context.setReplies((message, answer) =>
-      media(message, cardNotices.replies(message, lookupGuard.replies(message, answer)))
+      media(message, look(message, cardNotices.replies(message, lookupGuard.replies(message, answer))))
     )
   }
 

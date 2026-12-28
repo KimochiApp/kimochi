@@ -260,6 +260,9 @@ export function resolveHookCardAppearance(
  */
 export type PopupType = 'builtin' | 'custom-api' | 'fushi' | 'hachidori' | 'tenten' | 'owotan'
 
+/** Which Fushi looks words up: the app on this computer, or a Fushi Server. */
+export type FushiVia = 'app' | 'server'
+
 /** The dictionary engine by name, as everything but the stored setting speaks of it. */
 export type DictionaryEngine = 'yomitan' | 'hachidori' | 'tenten' | 'custom-api' | 'fushi' | 'owotan'
 
@@ -448,6 +451,8 @@ export interface Settings {
     customApiUrl: string
     /** The Fushi server's address (`ui/fushi.ts`); empty until one is set. */
     fushiUrl: string
+    /** Unset until chosen: see `fushiVia` in `ui/fushi.ts`. */
+    fushiVia?: FushiVia
   }
   ocrMode: OcrMode
   scannedTextHistory: ScanHistoryEntry[]
@@ -834,9 +839,9 @@ export const DICTIONARY_ENGINES: Record<DictionaryEngine, DictionaryEngineInfo> 
   // The experimental ones come last in every list (the chooser and onboarding list in this order).
   fushi: {
     name: 'Fushi',
-    tagline: 'Your own Fushi server',
-    description: 'Looks words up on a Fushi server, or a computer sharing its Fushi library.',
-    strengths: ['One set of dictionaries for all your devices', 'Word audio and Anki mining'],
+    tagline: 'The dictionaries you have in Fushi',
+    description: 'Looks words up in the Fushi app on this computer, or on a Fushi Server.',
+    strengths: ['Uses the dictionaries you already have in Fushi', 'Word audio and Anki mining'],
     requirements: 'A download of about 1 MB. Needs Fushi running on this or another computer.',
     licence: 'GPL-3.0',
     upstream: 'https://github.com/hajisensai/Fushi',

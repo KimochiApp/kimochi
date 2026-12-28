@@ -247,7 +247,7 @@ function ConnectionSection({
         ANKI_ROUTE[engine] === 'engine'
           ? `${name} uses its own AnkiConnect address, in its Anki settings under Mining.`
           : ANKI_ROUTE[engine] === 'server'
-            ? `Cards from ${name} don't use this connection.`
+            ? `${name} adds cards with its own Anki settings. Kimochi uses this connection to enhance them.`
             : undefined
       }
     >
@@ -349,8 +349,8 @@ function CardsSection({
     return (
       <SettingsSection title="Cards">
         <SettingsRow
-          label={`Your ${name} server or app adds the cards.`}
-          description={`The ${name} app uses its own Anki settings. A server needs Anki, or ${name}'s reviews, set up on it: Settings → Dictionary says if it isn't.`}
+          label={`${name} adds the cards.`}
+          description={`Choose the deck and note type in ${name}. Card enhancement works when it adds them to Anki on this computer.`}
         >
           <Button size="sm" onClick={showDictionary}>
             Go to Dictionary

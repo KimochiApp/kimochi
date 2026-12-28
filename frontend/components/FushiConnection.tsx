@@ -1,10 +1,22 @@
 /**
- * Connecting to a Fushi server: its address, whether it answers, and pairing with the PIN it
- * shows, or the Fushi app's API with its key. The same rows in Settings → Dictionary and in onboarding's dictionary step.
+ * Connecting to Fushi: the app on this computer or a Fushi Server, whether it answers, and pairing
+ * with it. The same rows in Settings → Dictionary and in onboarding's dictionary step.
  */
 import { Fragment, useEffect, useRef, useState, type JSX } from 'react'
 import { open as openUrl } from '@tauri-apps/plugin-shell'
-import { Button, Callout, Dialog, DialogContent, Input, isComposing, SettingsRow, Spinner, StatusDot } from '@kit'
+import {
+  Button,
+  Callout,
+  ChoiceGroup,
+  Dialog,
+  DialogContent,
+  Input,
+  isComposing,
+  SettingsRow,
+  SettingsSection,
+  Spinner,
+  StatusDot
+} from '@kit'
 import {
   FUSHI_APP_ADDRESS,
   FUSHI_SERVER_GUIDE,
@@ -15,98 +27,117 @@ import {
   fushiAddressProblem,
   fushiCardProblem,
   fushiState,
+  fushiVia,
   type FushiState,
   type FushiStatus
 } from '@ui/fushi'
-import { fushiConnectApp, fushiForget, fushiPairConfirm, fushiPairStart, useFushiStatus } from '../bridge/fushi'
+import type { FushiVia } from '@ui/settings'
+import { fushiForget, fushiPairConfirm, fushiPairStart, useFushiStatus } from '../bridge/fushi'
 import { nativeError } from '../bridge/tauri'
 import { describeUrlRestriction } from '../bridge/yomitan'
 import './yomitan-api-setup.css'
 
+interface Chosen {
+  fushiUrl?: string
+  fushiVia?: FushiVia
+}
+
 export function FushiConnection({
-  address,
+  settings,
   onSave,
   onState
 }: {
-  address: string
-  onSave: (address: string) => void
+  settings: Chosen
+  onSave: (change: Chosen) => void
   /** Hears each change of state (onboarding's Continue waits for `connected`). */
   onState?: (state: FushiState) => void
 }): JSX.Element {
+  const via = fushiVia(settings)
+  const address = via === 'app' ? FUSHI_APP_ADDRESS : (settings.fushiUrl ?? '')
   const [pairing, setPairing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { status, refresh } = useFushiStatus(address, !pairing)
   const state = fushiState(address, status)
   useEffect(() => onState?.(state), [state, onState])
 
-  const cardProblem = fushiCardProblem(state, status)
+  const cardProblem = fushiCardProblem(state, status, via)
 
-  const attempt = (action: Promise<unknown>): void => {
+  const disconnect = (): void => {
     setError(null)
-    action.then(refresh).catch((caught: unknown) => setError(nativeError(caught).message))
+    fushiForget(address)
+      .then(refresh)
+      .catch((caught: unknown) => setError(nativeError(caught).message))
   }
-  const connect = (): void => {
-    // The app asks for nothing when it has no key set.
-    if (status?.kind === 'app' && !status.keyNeeded) attempt(fushiConnectApp(address, ''))
-    else {
-      setError(null)
-      setPairing(true)
-    }
-  }
-
-  const onDone = (): void => {
-    setPairing(false)
-    void refresh()
+  const choose = (next: FushiVia): void => {
+    setError(null)
+    onSave({ fushiVia: next })
   }
 
   return (
     <>
-      <AddressRow value={address} onSave={onSave} />
-      <SettingsRow
-        label={
-          <span className="yomitan-setup-row-label">
-            {state === 'checking' ? <Spinner label="Checking" /> : <StatusDot tone={FUSHI_TONE[state]} />}
-            Connection
-          </span>
-        }
-        description={describeFushi(state, status)}
-      >
-        {state === 'connected' ? (
-          <Button size="sm" onClick={() => attempt(fushiForget())}>
-            Disconnect
-          </Button>
-        ) : canPair(state) ? (
-          <Button size="sm" variant="primary" onClick={connect}>
-            Connect…
-          </Button>
-        ) : (
-          <Button size="sm" disabled={state !== 'unreachable'} onClick={() => void refresh()}>
-            Check
-          </Button>
+      <SettingsSection title="Look words up with" grouped={false}>
+        <ChoiceGroup<FushiVia>
+          aria-label="Which Fushi to use"
+          value={via}
+          onValueChange={choose}
+          options={[
+            {
+              value: 'app',
+              label: 'Fushi app',
+              detail: 'On this computer. Simple to set up, but it has to be open while you play.'
+            },
+            {
+              value: 'server',
+              label: 'Fushi Server',
+              detail: 'Always on, and shared by your devices. Takes more setup, Anki included.'
+            }
+          ]}
+        />
+      </SettingsSection>
+      <SettingsSection grouped>
+        {via === 'server' && (
+          <AddressRow value={settings.fushiUrl ?? ''} onSave={(fushiUrl) => onSave({ fushiUrl, fushiVia: 'server' })} />
         )}
-      </SettingsRow>
-      {error && (
-        <div className="settings-note">
-          <Callout tone="danger">{error}</Callout>
-        </div>
-      )}
-      {cardProblem && (
-        <div className="settings-note">
-          <Callout tone="warn">
-            <span className="fushi-address">
-              {cardProblem} Or use the Fushi app on this computer: turn on <b>Fushi API server</b> in its settings, then{' '}
-              <button type="button" className="k-link" onClick={() => onSave(FUSHI_APP_ADDRESS)}>
-                switch to the app
-              </button>
-              .
+        <SettingsRow
+          label={
+            <span className="yomitan-setup-row-label">
+              {state === 'checking' ? <Spinner label="Checking" /> : <StatusDot tone={FUSHI_TONE[state]} />}
+              Connection
             </span>
-          </Callout>
-        </div>
-      )}
+          }
+          description={describeFushi(state, status, via)}
+        >
+          {state === 'connected' ? (
+            <Button size="sm" onClick={disconnect}>
+              Disconnect
+            </Button>
+          ) : canPair(state) ? (
+            <Button size="sm" variant="primary" onClick={() => (setError(null), setPairing(true))}>
+              Connect…
+            </Button>
+          ) : (
+            <Button size="sm" disabled={state !== 'unreachable'} onClick={() => void refresh()}>
+              Check
+            </Button>
+          )}
+        </SettingsRow>
+        {(error ?? cardProblem) && (
+          <div className="settings-note">
+            <Callout tone={error ? 'danger' : 'warn'}>{error ?? cardProblem}</Callout>
+          </div>
+        )}
+      </SettingsSection>
       <Dialog open={pairing} onOpenChange={setPairing}>
-        {pairing &&
-          status &&
-          (status.kind === 'app' ? <KeyDialog {...{ status, onDone }} /> : <PairDialog {...{ status, onDone }} />)}
+        {pairing && status && (
+          <PairDialog
+            status={status}
+            via={via}
+            onDone={() => {
+              setPairing(false)
+              void refresh()
+            }}
+          />
+        )}
       </Dialog>
     </>
   )
@@ -139,8 +170,7 @@ function AddressRow({ value, onSave }: { value: string; onSave: (value: string) 
         controlId="dictionary-fushi-url"
         description={
           <span className="fushi-address">
-            The computer running Fushi Server. For the Fushi app on this computer, turn on <b>Fushi API server</b> in
-            its settings and enter <span className="k-mono">127.0.0.1:19633</span>.{' '}
+            The computer running Fushi Server.{' '}
             <button
               type="button"
               className="k-link"
@@ -184,83 +214,41 @@ function AddressRow({ value, onSave }: { value: string; onSave: (value: string) 
   )
 }
 
-/** The Fushi app's API key, for an app that has one. */
-function KeyDialog({ status, onDone }: { status: FushiStatus; onDone: () => void }): JSX.Element {
-  const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const ready = key.trim() !== '' && !busy
-  const connect = (): void => {
-    if (!ready) return
-    setBusy(true)
-    setError(null)
-    fushiConnectApp(status.address, key)
-      .then(onDone)
-      .catch((caught: unknown) => {
-        setError(nativeError(caught).message)
-        setBusy(false)
-      })
-  }
-  return (
-    <DialogContent
-      title="Connect to the Fushi app"
-      description="Enter the Fushi API key from the app’s settings, under Fushi API server."
-      footer={
-        <Button variant="primary" disabled={!ready} onClick={connect}>
-          {busy ? 'Connecting…' : 'Connect'}
-        </Button>
-      }
-    >
-      <div className="yomitan-setup-body">
-        <Input
-          autoFocus
-          type="password"
-          mono
-          aria-label="Fushi API key"
-          autoComplete="off"
-          value={key}
-          disabled={busy}
-          aria-invalid={error ? true : undefined}
-          onChange={(event) => {
-            setKey(event.target.value)
-            setError(null)
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !isComposing(event)) connect()
-          }}
-        />
-        {error && <Callout tone="danger">{error}</Callout>}
-      </div>
-    </DialogContent>
-  )
-}
-
-/** Opening it asks the server for a PIN; a PIN is good for one try. */
-function PairDialog({ status, onDone }: { status: FushiStatus; onDone: () => void }): JSX.Element {
-  const [phase, setPhase] = useState<'asking' | 'ready' | 'confirming' | 'failed'>('asking')
+/** Opening it asks Fushi to connect: approved there, or finished here with the PIN it shows, good for one try. */
+function PairDialog({ status, via, onDone }: { status: FushiStatus; via: FushiVia; onDone: () => void }): JSX.Element {
+  const [phase, setPhase] = useState<'asking' | 'approve' | 'pin' | 'confirming' | 'failed'>('asking')
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const input = useRef<HTMLInputElement>(null)
+  const done = useRef(onDone)
+  useEffect(() => {
+    done.current = onDone
+  })
   const { address } = status
 
-  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
-    fushiPairStart(address)
-      .then(() => {
-        if (!live) return
-        setPhase('ready')
-        input.current?.focus()
-      })
-      .catch((caught: unknown) => {
-        if (!live) return
-        setError(nativeError(caught).message)
-        setPhase('failed')
-      })
+    const start = async (): Promise<void> => {
+      const needsPin = await fushiPairStart(address)
+      if (!live) return
+      setPhase(needsPin ? 'pin' : 'approve')
+      if (needsPin) return
+      await fushiPairConfirm('')
+      if (live) done.current()
+    }
+    start().catch((caught: unknown) => {
+      if (!live) return
+      setError(nativeError(caught).message)
+      setPhase('failed')
+    })
     return () => {
       live = false
     }
   }, [address, attempt])
+  useEffect(() => {
+    if (phase === 'pin') input.current?.focus()
+  }, [phase])
 
   const retry = (): void => {
     setPhase('asking')
@@ -270,7 +258,7 @@ function PairDialog({ status, onDone }: { status: FushiStatus; onDone: () => voi
   }
   const complete = /^\d{6}$/.test(pin)
   const confirm = (): void => {
-    if (!complete || phase !== 'ready') return
+    if (!complete || phase !== 'pin') return
     setPhase('confirming')
     fushiPairConfirm(pin)
       .then(onDone)
@@ -279,27 +267,30 @@ function PairDialog({ status, onDone }: { status: FushiStatus; onDone: () => voi
         setPhase('failed')
       })
   }
+  const withPin = phase === 'pin' || phase === 'confirming'
 
   return (
     <DialogContent
-      title={`Connect to ${status.name ?? 'Fushi'}`}
-      description="Your Fushi server is showing a six-digit PIN. Enter it here."
+      title={via === 'app' ? 'Connect to the Fushi app' : `Connect to ${status.name ?? 'Fushi'}`}
+      description={
+        withPin ? 'Fushi is showing a six-digit PIN. Enter it here.' : 'Fushi asks whether to let Kimochi in.'
+      }
       footer={
         phase === 'failed' ? (
           <Button variant="primary" onClick={retry}>
-            Get a new PIN
+            Try again
           </Button>
-        ) : (
-          <Button variant="primary" disabled={!complete || phase !== 'ready'} onClick={confirm}>
+        ) : withPin ? (
+          <Button variant="primary" disabled={!complete || phase !== 'pin'} onClick={confirm}>
             {phase === 'confirming' ? 'Connecting…' : 'Connect'}
           </Button>
-        )
+        ) : undefined
       }
     >
       <div className="yomitan-setup-body">
         {error ? (
           <Callout tone="danger">{error}</Callout>
-        ) : (
+        ) : withPin ? (
           <Input
             ref={input}
             mono
@@ -308,17 +299,22 @@ function PairDialog({ status, onDone }: { status: FushiStatus; onDone: () => voi
             autoComplete="off"
             placeholder="123456"
             value={pin}
-            disabled={phase !== 'ready'}
+            disabled={phase !== 'pin'}
             onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))}
             onKeyDown={(event) => {
               if (event.key === 'Enter') confirm()
             }}
           />
+        ) : (
+          <span className="yomitan-setup-row-label" role="status">
+            <Spinner label="Waiting" />
+            {phase === 'approve' ? 'Choose “Interconnect only” in Fushi to allow it.' : 'Asking Fushi…'}
+          </span>
         )}
-        <p className="yomitan-setup-aside">
-          Look in the terminal running Fushi Server, on its web page, or in the Fushi app on that computer.
-        </p>
-        {status.fingerprint && (
+        {withPin && via === 'server' && (
+          <p className="yomitan-setup-aside">Look on the server’s web page, or in the terminal it runs in.</p>
+        )}
+        {withPin && via === 'server' && status.fingerprint && (
           <p className="yomitan-setup-aside">
             To be sure it’s your server, compare its certificate fingerprint with the one Fushi shows:{' '}
             <span className="k-mono">

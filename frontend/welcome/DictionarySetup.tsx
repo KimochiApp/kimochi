@@ -1,7 +1,7 @@
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, Clock, Download, ExternalLink, Library } from 'lucide-react'
-import { Badge, Button, Callout, SettingsSection, Spinner, StatusDot, type Tone } from '@kit'
+import { Badge, Button, Callout, Spinner, StatusDot, type Tone } from '@kit'
 import { nativeError } from '../bridge/tauri'
 import {
   DICTIONARY_ENGINES,
@@ -141,7 +141,7 @@ function YomitanApiSetup(): JSX.Element {
   )
 }
 
-/** Fushi, once downloaded: its server's address and pairing, then whether it has dictionaries. Skippable. */
+/** Fushi, once downloaded: the app or a server, and pairing, then whether it has dictionaries. Skippable. */
 function FushiSetup(): JSX.Element {
   const navigate = useNavigate()
   const [settings, setSettings] = useSetting<YomitanSettings>('yomitanSettings', {
@@ -151,14 +151,12 @@ function FushiSetup(): JSX.Element {
   const [state, setState] = useState<FushiState>('unset')
   const ready = useDictionaryReadiness('fushi').phase === 'ready' && state === 'connected'
   return (
-    <Step title="Connect to Fushi" lede="Look words up with the dictionaries on your Fushi server.">
-      <SettingsSection title="Fushi server" grouped>
-        <FushiConnection
-          address={settings.fushiUrl ?? ''}
-          onSave={(fushiUrl) => void setSettings({ ...settings, fushiUrl })}
-          onState={setState}
-        />
-      </SettingsSection>
+    <Step title="Connect to Fushi" lede="Look words up with the dictionaries you have in Fushi.">
+      <FushiConnection
+        settings={settings}
+        onSave={(change) => void setSettings({ ...settings, ...change })}
+        onState={setState}
+      />
       {state === 'connected' && <DictionaryReadiness engine="fushi" />}
       <StepActions>
         {!ready && (
