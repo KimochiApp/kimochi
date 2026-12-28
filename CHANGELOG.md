@@ -11,6 +11,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 ### Fixed
 
 - Settings → **Overlay** and **Shortcuts & Controls**: scrolling to the bottom no longer slides the whole page up and leaves the window empty. It happened with your system's animations turned off (on Windows, **Animation effects**). Thanks to luischerub for the report!
+- 🐧 Hyprland: the dictionary pop-up works over games that keep the mouse inside their window, as many Proton and Wine games do. Its buttons (Add to Anki among them) and scrolling went to the game instead, and clicking away didn't close it.
 - Windows: dictionary custom CSS with `user-select: all` works in pop-ups again. Clicking such an element, a dictionary's name tag for example, selects all of its text, so Anki handlebars that read the selected text get it. Thanks to ななほし for the report!
 
 ## [1.5.7] - 2026-12-25
