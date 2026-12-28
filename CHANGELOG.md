@@ -15,6 +15,7 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ### Fixed
 
+- Steam Deck and Linux: hooking a Windows game works again. In 1.5.7 it could crash the game, or fail with "Could not run the hook helper with the game's Wine". Thanks to Hector for the report!
 - Yomitan API: **Lapis**, Kiku and Manatan cards now get all their fields: the word's furigana, a main definition from one dictionary with the rest under Glossary, your selected text, pitch accents, the frequency sort and the session's name. A field mapping imported from Yomitan fills them too. If you set mining up with **Detect**, run it again (**Settings → Anki → Mining**) to use the new fields.
 - Settings → **Overlay** and **Shortcuts & Controls**: scrolling to the bottom no longer slides the whole page up and leaves the window empty. It happened with your system's animations turned off (on Windows, **Animation effects**). Thanks to luischerub for the report!
 - Windows: dictionary custom CSS with `user-select: all` works in pop-ups again. Clicking such an element, a dictionary's name tag for example, selects all of its text, so Anki handlebars that read the selected text get it. Thanks to ななほし for the report!

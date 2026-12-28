@@ -10,12 +10,17 @@
 // the helper with a Proton or Wine game's own Wine, inside its prefix, and injects the DLL from
 // there (src-tauri/src/text_hook/wine.rs). On ARM64 Linux that Wine runs under Box64 or FEX, and
 // the helper with it.
+//
+// KIMOCHI_HOOKD_TOOLCHAIN names the rustup toolchain that builds them, instead of the default one:
+// Rust 1.101 and later need GNU Binutils 2.44 for the MinGW targets (pe-relocations.mjs), and CI's
+// Ubuntu 24.04 has 2.41.
 import { spawnSync } from 'node:child_process'
-import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cargoTargetDir } from './cargo-target-dir.mjs'
 import { macosHookToolchain } from './macos-hook-toolchain.mjs'
+import { misplacedRelocations } from './pe-relocations.mjs'
 import { STATIC_CRT } from './static-crt.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -42,6 +47,19 @@ const builds =
           ]
         : []
 
+/// Copies a built helper into the bundle, unless a MinGW linker broke it: a game would crash on it.
+async function stage(target, built, staged) {
+  const misplaced = target.includes('-windows-gnu') ? misplacedRelocations(await readFile(built)).length : 0
+  if (misplaced)
+    throw new Error(
+      `${path.basename(built)} would crash the games it is loaded into: the linker relocated ${misplaced} thread-local ` +
+        'offsets. Rust 1.101 and later need GNU Binutils 2.44 or newer here. With an older one, run ' +
+        '`rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-gnu,i686-pc-windows-gnu` ' +
+        'and build with KIMOCHI_HOOKD_TOOLCHAIN=1.100.1.'
+    )
+  await copyFile(built, staged)
+}
+
 if (['win32', 'linux', 'darwin'].includes(process.platform)) {
   await mkdir(destination, { recursive: true })
   // The bundle names this directory on Linux whether or not it has helpers in it.
@@ -56,6 +74,7 @@ if (['win32', 'linux', 'darwin'].includes(process.platform)) {
     const buildEnv = target.includes('-windows-gnu')
       ? {
           ...process.env,
+          ...(process.env.KIMOCHI_HOOKD_TOOLCHAIN ? { RUSTUP_TOOLCHAIN: process.env.KIMOCHI_HOOKD_TOOLCHAIN } : {}),
           [`CARGO_TARGET_${target.toUpperCase().replaceAll('-', '_')}_LINKER`]: compiler,
           ...(macCompiler ? { PATH: `${macCompiler}${path.delimiter}${process.env.PATH}` } : {})
         }
@@ -84,7 +103,8 @@ if (['win32', 'linux', 'darwin'].includes(process.platform)) {
     // in x86/ so the two can share the name. A Wine that has the DLL loads its own instead.
     const folder = target.includes('-windows-gnu') && arch === 'x86' ? path.join(destination, 'x86') : destination
     await mkdir(folder, { recursive: true })
-    await copyFile(
+    await stage(
+      target,
       path.join(cargoTargetDir(path.join(root, 'hookd')), `${target}/release/kimochi-hookd.exe`),
       path.join(folder, `kimochi-hookd-${arch}.exe`)
     )
@@ -131,11 +151,13 @@ if (['win32', 'linux', 'darwin'].includes(process.platform)) {
       throw new Error(
         `Voice hook ${arch} build failed (${voice.status}). Install the ${target} Rust target and ${tools}.`
       )
-    await copyFile(
+    await stage(
+      target,
       path.join(cargoTargetDir(path.join(root, 'voicehook')), `${target}/release/vhhook.dll`),
       path.join(destination, `kimochi-voicehook-${arch}.dll`)
     )
-    await copyFile(
+    await stage(
+      target,
       path.join(cargoTargetDir(path.join(root, 'voicehook')), `${target}/release/kimochicursor.dll`),
       path.join(destination, `kimochi-cursorhook-${arch}.dll`)
     )
