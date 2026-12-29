@@ -607,4 +607,28 @@ pub fn region_keyboard(window: &tauri::WebviewWindow, on: bool) -> Result<(), St
     }
 }
 
+/// Whether a game's pointer constraint can keep the pointer from Kimochi's pop-ups here, and
+/// [`rescue_pointer`] win it back (`state::PointerRescue`, #541): Kimochi's layer surfaces on
+/// Hyprland, whose IPC reports the pointer over the game. Other compositors are left as they are
+/// until someone sees the same there.
+pub fn pointer_rescue_available() -> bool {
+    layer::available()
+        && !gamescope::active()
+        && session().compositor.as_deref() == Some("Hyprland")
+        && wayland_pointer_feed().is_some()
+}
+
+/// Whether one of Kimochi's layer surfaces (the overlay, a Yomitan API pop-up…) has the pointer,
+/// which the compositor puts at `(x, y)` ([`crate::state::surface_hears`]).
+pub fn own_surface_has_pointer(x: f64, y: f64) -> bool {
+    let heard = layer::own_pointer().map(|p| (p.x, p.y, p.at.elapsed()));
+    crate::state::surface_hears(heard, x, y)
+}
+
+/// Take the keyboard on a layer surface to win the pointer back from a game, or give it back
+/// ([`layer::rescue_pointer`]).
+pub fn rescue_pointer(window: &tauri::WebviewWindow, take: bool) -> Result<(), String> {
+    layer::rescue_pointer(window, take)
+}
+
 pub mod capture;

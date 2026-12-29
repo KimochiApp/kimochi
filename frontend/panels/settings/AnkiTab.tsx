@@ -40,12 +40,15 @@ import {
   normalizeAnkiConnectUrl,
   type AnkiConnectStatus
 } from '@ui/anki-connect'
+import { FUSHI_SERVER_UNENHANCED, fushiVia } from '@ui/fushi'
+import { SETTINGS_DEFAULTS, type FushiVia } from '@ui/settings'
 import { AnkiSetup } from '@texthooker/components/AnkiSetup'
 import { checkAnkiConnect } from '@texthooker/lib/ankiconnect'
 import { updateSettings } from '@texthooker/lib/settings'
 import type { Settings } from '@texthooker/lib/types'
 import { setSetting } from '../../bridge/settings'
 import { nativeError } from '../../bridge/tauri'
+import { useSetting } from '../../bridge/useSetting'
 import {
   DICTIONARY_ENGINES,
   openDictionarySettingsSection,
@@ -73,6 +76,12 @@ const TABS = [
   label: string
   icon: ReactNode
 }[]
+
+/** The Fushi that adds the cards: Kimochi can enhance the app's, not a server's. */
+function useFushiVia(): FushiVia {
+  const [saved] = useSetting('yomitanSettings', SETTINGS_DEFAULTS.yomitanSettings)
+  return fushiVia(saved)
+}
 
 export function AnkiTab(): ReactNode {
   return <WithReaderSettings>{(settings) => <AnkiPage settings={settings} />}</WithReaderSettings>
@@ -239,6 +248,7 @@ function ConnectionSection({
   const suggestion =
     status && (status.state === 'notRunning' || status.state === 'notAnkiConnect') ? status.suggestion : null
   const name = DICTIONARY_ENGINES[engine].name
+  const enhances = useFushiVia() === 'app'
 
   return (
     <SettingsSection
@@ -247,7 +257,7 @@ function ConnectionSection({
         ANKI_ROUTE[engine] === 'engine'
           ? `${name} uses its own AnkiConnect address, in its Anki settings under Mining.`
           : ANKI_ROUTE[engine] === 'server'
-            ? `Cards from ${name} don't use this connection.`
+            ? `${name} adds cards with its own Anki settings.${enhances ? ' Kimochi uses this connection to enhance them.' : ''}`
             : undefined
       }
     >
@@ -331,6 +341,7 @@ function CardsSection({
 }): ReactNode {
   const name = DICTIONARY_ENGINES[engine].name
   const route = ANKI_ROUTE[engine]
+  const via = useFushiVia()
   const showDictionary = (): void => {
     setSetting('settingsActiveTab', 'dictionary').catch((error) =>
       console.error('Open Settings → Dictionary failed:', nativeError(error).message)
@@ -349,9 +360,17 @@ function CardsSection({
     return (
       <SettingsSection title="Cards">
         <SettingsRow
-          label={`Your ${name} server adds the cards.`}
-          description={`They go where that server keeps them: its Anki, or ${name}'s own reviews. Set it up in ${name}.`}
-        />
+          label={`${name} adds the cards.`}
+          description={`Choose the deck and note type in ${name}. ${
+            via === 'app'
+              ? 'Card enhancement works when it adds them to Anki on this computer.'
+              : FUSHI_SERVER_UNENHANCED
+          }`}
+        >
+          <Button size="sm" onClick={showDictionary}>
+            Go to Dictionary
+          </Button>
+        </SettingsRow>
       </SettingsSection>
     )
   }

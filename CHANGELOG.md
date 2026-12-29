@@ -11,12 +11,21 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 ### Added
 
 - **Agent scripts update on their own.** When a game's patch breaks its [community script](https://github.com/0xDC00/scripts), Kimochi now gets the fix as soon as it's out, without waiting for a Kimochi release. Settings → **Text Hooker** shows which scripts you have, with **Check for updates**, and **Update automatically** can be turned off.
+- Yomitan API cards can now map Anki fields to **word furigana** (`furigana`) or its plain form (`furigana-plain`). Thanks to Oreoezi!
+- Yomitan API cards can also use **one dictionary's definitions** (`single-glossary-…`, as Yomitan names them), the first dictionary's (`main-definition`), pitch accent positions and categories, the frequency rank used for sorting, and the **session's name** (`session-name`).
 
 ### Fixed
 
 - The community **Agent scripts** are up to date again, with a fix for *WITCH ON THE HOLY NIGHT* (Steam) 1.2 and scripts for more games.
+- **Fushi**: Kimochi now connects to the **Fushi app** on your computer by default, and you can switch to a **Fushi Server** in Settings → Dictionary. Turn on Fushi's sync server, choose **Connect** in Kimochi and approve it in Fushi. The PIN box only appears when Fushi shows a PIN. Thanks to foob2483 for the report!
+- **Fushi**: card enhancement (sentence audio, screenshots and tags) now works for cards Fushi adds to Anki on this computer.
+- **Fushi**: pop-ups keep a steady size and can be resized, **Open in Anki** works, and Kimochi says why a card wasn't added. A connected Fushi app no longer shows as refused.
+- Steam Deck and Linux: hooking a Windows game works again. In 1.5.7 it could crash the game, or fail with "Could not run the hook helper with the game's Wine". Thanks to Hector for the report!
+- Yomitan API: **Lapis**, Kiku and Manatan cards now get all their fields: the word's furigana, a main definition from one dictionary with the rest under Glossary, your selected text, pitch accents, the frequency sort and the session's name. A field mapping imported from Yomitan fills them too. If you set mining up with **Detect**, run it again (**Settings → Anki → Mining**) to use the new fields.
 - Settings → **Overlay** and **Shortcuts & Controls**: scrolling to the bottom no longer slides the whole page up and leaves the window empty. It happened with your system's animations turned off (on Windows, **Animation effects**). Thanks to luischerub for the report!
+- 🐧 Hyprland: the dictionary pop-up works over games that keep the mouse inside their window, as many Proton and Wine games do. Its buttons (Add to Anki among them) and scrolling went to the game instead, and clicking away didn't close it.
 - Windows: dictionary custom CSS with `user-select: all` works in pop-ups again. Clicking such an element, a dictionary's name tag for example, selects all of its text, so Anki handlebars that read the selected text get it. Thanks to ななほし for the report!
+- Windows: when Microsoft Edge WebView2, which draws Kimochi's windows, can't start, Kimochi now tells you why and what to try. Before, it closed without a word and seemed not to open at all.
 
 ## [1.5.7] - 2026-12-25
 

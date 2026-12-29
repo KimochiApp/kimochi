@@ -151,6 +151,10 @@ pub struct OwnPointer {
     pub x: f64,
     pub y: f64,
     pub down: bool,
+    /// When the surface last heard the pointer. An enter can come with no leave after it (a game
+    /// holding the pointer, #541): only a recent event, or the pointer still where it was heard,
+    /// says it is really there (`state::surface_hears`).
+    pub at: std::time::Instant,
 }
 
 struct OwnPointerSlot {
@@ -188,7 +192,10 @@ fn own_pointer_event(label: &str, position: Option<(f64, f64)>, down: Option<boo
     let previous = slot.as_ref().filter(|s| s.label == label).map(|s| s.pointer);
     let (x, y) = position.map_or_else(|| previous.map_or((-1e6, -1e6), |p| (p.x, p.y)), |(x, y)| (ox + x, oy + y));
     let down = down.unwrap_or_else(|| previous.is_some_and(|p| p.down));
-    *slot = Some(OwnPointerSlot { label: label.to_string(), pointer: OwnPointer { x, y, down } });
+    *slot = Some(OwnPointerSlot {
+        label: label.to_string(),
+        pointer: OwnPointer { x, y, down, at: std::time::Instant::now() },
+    });
 }
 
 /// Follow the pointer over `window`'s WebView (see [`OwnPointer`]). Connected on the WebView,
@@ -628,6 +635,31 @@ pub fn region_keyboard(window: &tauri::WebviewWindow, on: bool) -> Result<(), St
             let Ok(gtk) = window.gtk_window() else { return };
             unsafe {
                 (api.keyboard)(gtk.as_ptr().cast(), if on { 2 } else { 0 });
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// Take the keyboard on `window` (EXCLUSIVE), or give it back (NONE), to win the pointer back from a
+/// game holding it in a pointer constraint (`state::PointerRescue`, #541). Hyprland, on a layer
+/// surface turning exclusive, drops the game's pointer focus "so native constraints … cannot
+/// prevent the subsequent mouse movement from hit-testing the layer" and hit-tests at once; turning
+/// it back to NONE returns the keyboard to the game while the pointer stays on whichever of
+/// Kimochi's surfaces it is over. Not while the crop editor has the keyboard (`region_keyboard`).
+pub fn rescue_pointer(window: &tauri::WebviewWindow, take: bool) -> Result<(), String> {
+    if !available() || region_editing() {
+        return Ok(());
+    }
+    let window = window.clone();
+    let handle = window.clone();
+    handle
+        .run_on_main_thread(move || {
+            let Some(api) = API.get().and_then(Option::as_ref) else { return };
+            let Ok(gtk) = window.gtk_window() else { return };
+            unsafe {
+                (api.keyboard)(gtk.as_ptr().cast(), if take { 1 } else { 0 });
+                // gtk-layer-shell sends the new mode with the surface's next commit.
+                gtk_widget_queue_draw(gtk.as_ptr().cast());
             }
         })
         .map_err(|e| e.to_string())

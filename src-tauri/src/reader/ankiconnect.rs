@@ -306,12 +306,16 @@ pub async fn anki_add_note(
     url: String,
     deck: String,
     model: String,
-    fields: HashMap<String, String>,
+    mut fields: HashMap<String, String>,
     tags: Vec<String>,
     allow_duplicate: Option<bool>,
     term: Option<String>,
     reading: Option<String>,
+    session_fields: Option<Vec<String>>,
 ) -> Result<u64, String> {
+    for field in session_fields.unwrap_or_default() {
+        fields.insert(field, crate::card_tags::session_field());
+    }
     let allow = allow_duplicate.unwrap_or(false);
     let deck_name = deck.clone();
     let named: Vec<(String, String)> = fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -424,12 +428,17 @@ async fn relay_named(names: &Mutex<StoredNames>, url: &str, request: &Value) -> 
 pub async fn anki_connect_relay(app: tauri::AppHandle, url: String, body: String) -> Result<RelayReply, String> {
     let request = relay_body(&body)?;
     let Relayed { sent, answered, reply } = relay_named(super::relay_media::shared(), &url, &request).await?;
-    // What follows a card reads the note as AnkiConnect got it.
-    crate::anki_cards::after_relay(&app, &url, &sent, answered.status, &answered.body);
-    crate::sentence_audio::after_relay(&app, &url, &sent, answered.status, &answered.body);
-    crate::card_tags::after_relay(&app, &url, &sent, answered.status, &answered.body);
-    crate::screenshots::after_relay(&app, &url, &sent, answered.status, &answered.body);
+    after_added(&app, &url, &sent, answered.status, &answered.body);
     Ok(reply)
+}
+
+/// What follows a card a dictionary added, given its `addNote` as AnkiConnect got it: it is listed
+/// in the session, and card enhancement fills it in. Any other request is left alone.
+pub(super) fn after_added(app: &tauri::AppHandle, url: &str, sent: &Value, status: u16, answer: &str) {
+    crate::anki_cards::after_relay(app, url, sent, status, answer);
+    crate::sentence_audio::after_relay(app, url, sent, status, answer);
+    crate::card_tags::after_relay(app, url, sent, status, answer);
+    crate::screenshots::after_relay(app, url, sent, status, answer);
 }
 
 // ---------------------------------------------------------------- connection check

@@ -4,7 +4,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { load } from './load.mjs'
 
-const { fushiAddress, fushiAddressProblem, fushiState, describeFushi, canPair, FUSHI_TONE } = await load('fushi.ts')
+const {
+  FUSHI_APP_ADDRESS,
+  FUSHI_TONE,
+  canPair,
+  describeFushi,
+  fushiAddress,
+  fushiAddressProblem,
+  fushiCardProblem,
+  fushiState,
+  fushiVia
+} = await load('fushi.ts')
 
 test('a bare host gets https and the Fushi port; a full address keeps its own', () => {
   assert.equal(fushiAddress(' 192.168.1.5 '), 'https://192.168.1.5:38765')
@@ -14,6 +24,27 @@ test('a bare host gets https and the Fushi port; a full address keeps its own', 
   assert.equal(fushiAddress('https://fushi.example.com/'), 'https://fushi.example.com')
   assert.equal(fushiAddress('http://127.0.0.1:38765'), 'http://127.0.0.1:38765')
   assert.equal(fushiAddress(''), '')
+})
+
+test('the app is used unless a server was entered, and a choice wins', () => {
+  assert.equal(fushiVia({}), 'app')
+  assert.equal(fushiVia({ fushiUrl: '' }), 'app')
+  assert.equal(fushiVia({ fushiUrl: 'https://nas:38765' }), 'server', 'one set up before there was a choice')
+  assert.equal(fushiVia({ fushiUrl: 'https://nas:38765', fushiVia: 'app' }), 'app')
+  assert.equal(fushiVia({ fushiUrl: '', fushiVia: 'server' }), 'server')
+  assert.equal(fushiAddress('127.0.0.1'), FUSHI_APP_ADDRESS)
+})
+
+test('it says where cards go, and what to do when they go nowhere', () => {
+  assert.match(describeFushi('connected', { cards: 'anki' }, 'app'), /Fushi app\. Cards go to Anki/)
+  assert.match(describeFushi('connected', { cards: 'review' }, 'app'), /own reviews.*Mining target/)
+  assert.match(describeFushi('unreachable', { error: 'x' }, 'app'), /Enable sync server/)
+  assert.equal(describeFushi('unreachable', { error: 'x' }, 'server'), 'x')
+  assert.match(fushiCardProblem('connected', { cards: 'unset' }, 'app'), /deck and note type/)
+  assert.match(fushiCardProblem('connected', { cards: 'unset' }, 'server'), /web page/)
+  assert.match(fushiCardProblem('connected', { cards: 'off' }, 'server'), /can’t add cards/)
+  for (const cards of ['anki', 'review', null]) assert.equal(fushiCardProblem('connected', { cards }, 'app'), null)
+  assert.equal(fushiCardProblem('unreachable', { cards: 'off' }, 'server'), null)
 })
 
 test('plain http is refused except on this computer', () => {
@@ -35,5 +66,5 @@ test('the connection has one state, and only some are helped by connecting', () 
   assert.equal(fushiState(at, status({ certificateChanged: true })), 'changed')
   assert.equal(fushiState(at, status()), 'refused')
   assert.deepEqual(Object.keys(FUSHI_TONE).filter(canPair).sort(), ['changed', 'refused', 'unpaired'])
-  assert.equal(describeFushi('connected', status()), 'Connected to “nas”.')
+  assert.equal(describeFushi('connected', status(), 'server'), 'Connected to “nas”.')
 })

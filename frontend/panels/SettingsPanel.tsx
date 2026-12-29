@@ -22,6 +22,7 @@ import { settingsNavFor, settingsTabOf } from './settings/settingsNav'
 import { useCapabilities } from '../bridge/capabilities'
 import { ReaderSettingsProvider } from './settings/ReaderSettingsProvider'
 import { useSetting } from '../bridge/useSetting'
+import '../components/settings-note.css'
 import './settings-panel.css'
 
 function SettingsPanel(): JSX.Element {

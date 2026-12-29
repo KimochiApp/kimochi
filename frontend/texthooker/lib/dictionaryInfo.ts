@@ -20,6 +20,7 @@ export interface DictionaryInfoEntry {
   author?: string
   description?: string
   url?: string
+  counts?: { terms?: { total?: number } }
   options?: DictionaryInfoOptions | null
 }
 
@@ -41,6 +42,13 @@ export function indexDictionaryInfo(
 export function dictionaryAlias(title: string, infoMap?: ReadonlyMap<string, DictionaryInfoEntry> | null): string {
   const alias = infoMap?.get(title)?.options?.alias?.trim()
   return alias || title
+}
+
+/** The active profile's dictionaries that have definitions, by name, in the order listed. */
+export function definitionDictionaries(list: readonly DictionaryInfoEntry[] | null | undefined): string[] {
+  return [...indexDictionaryInfo(list).values()]
+    .filter((entry) => entry.options?.enabled && (entry.counts?.terms?.total ?? 0) > 0)
+    .map((entry) => entry.title)
 }
 
 /** Concise metadata summary for a dictionary badge tooltip, or null when nothing extra is known. */

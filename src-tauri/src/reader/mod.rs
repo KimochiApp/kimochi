@@ -2,6 +2,7 @@
 pub mod ankiconnect;
 pub mod explain;
 pub mod fushi;
+pub mod fushi_cards;
 pub mod popover;
 pub mod relay_media;
 pub mod translate;

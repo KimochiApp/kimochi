@@ -146,6 +146,34 @@ test('notices about its app are said for a server; its other toasts are its own'
   assert.doesNotThrow(() => host.installNotices({}))
 })
 
+test('a card that was not added says why, where Fushi says only that it failed', async () => {
+  const said = []
+  const strings = { mine_failed: 'Mining failed', mine_done: 'Card created' }
+  const win = { fushiToast: (text) => void said.push(text), fushiT: (key) => strings[key] ?? key }
+  const cards = host.createCardNotices()
+  host.installNotices(win, cards)
+  /** As bridge-shim.js does: ask, then say one or the other. */
+  const mine = async (reply) => {
+    const { ok, data } = await cards.replies({ type: 'mine' }, Promise.resolve(reply))
+    win.fushiToast(ok && data.result === 'success' ? '✓ Card created' : '✗ Mining failed')
+    return said.at(-1)
+  }
+  const result = (data) => ({ ok: true, status: 200, data })
+  assert.match(await mine({ ok: false, status: 404, data: null }), /can’t add cards/)
+  assert.match(await mine(result({ result: 'notConfigured' })), /isn’t set up in Fushi/)
+  assert.match(await mine(result({ result: 'queued' })), /later/)
+  assert.match(await mine(result({ result: 'error', message: 'Anki is closed' })), /Fushi says: Anki is closed$/)
+  assert.ok((await mine({ ok: false, error: 'Failed to fetch' })).includes(host.UNREACHABLE))
+  assert.equal(await mine({ ok: false, status: 500, data: null }), '✗ Mining failed')
+  assert.equal(await mine(result({ result: 'success' })), '✓ Card created')
+  win.fushiToast('✗ Mining failed')
+  assert.equal(said.at(-1), '✗ Mining failed', 'an earlier reason is not said again')
+  const other = { ok: false, status: 404 }
+  assert.equal(cards.replies({ type: 'favorite' }, other), other)
+  win.fushiToast('✗ Mining failed')
+  assert.equal(said.at(-1), '✗ Mining failed')
+})
+
 test("a pop-up's frame is answered where it is, since WebKit won't post to chrome-extension:", () => {
   class MessageEvent extends Event {
     constructor(type, { data, origin }) {
@@ -178,6 +206,27 @@ test("a pop-up's frame is answered where it is, since WebKit won't post to chrom
   send(ready, 'fushi://localhost')
   assert.deepEqual(posted, [['connect', '*', ['port']]])
   assert.equal(heard.at(-1), 'chrome-extension://kimochi-fushi')
+})
+
+test('a look-up without a size gets one, which the reader can change', async () => {
+  const kept = {}
+  const storage = {
+    get: async (key) => (key in kept ? { [key]: kept[key] } : {}),
+    set: async (values) => void Object.assign(kept, values)
+  }
+  const look = host.popupLook(storage)
+  const lookup = (data) => look({ type: 'lookup' }, Promise.resolve({ ok: true, data }))
+  const width = async () => (await lookup({ popupJson: '[]' })).data.theme['--fushi-popup-max-width']
+  assert.equal(await width(), '480px')
+  const resize = { type: 'popupSize', maxWidth: 600.4, maxHeight: 420 }
+  assert.deepEqual(await look(resize, { ok: false, status: 405 }), { ok: true, status: 200 })
+  assert.equal(await width(), '600px')
+  const theme = { '--fushi-popup-max-width': '300px' }
+  assert.deepEqual((await lookup({ theme })).data.theme, theme, "a server's own is left alone")
+  assert.deepEqual(await look(resize, { ok: false, status: 500 }), { ok: false, status: 500 })
+  assert.equal(await lookup(null).then((reply) => reply.data), null)
+  const other = {}
+  assert.equal(look({ type: 'mine' }, other), other)
 })
 
 test('readiness: connect it, add a dictionary, or say what is wrong', () => {

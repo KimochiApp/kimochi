@@ -5,6 +5,7 @@ import type { SettingsTabName } from '../../bridge/tauri'
 import { loadedSettingsPage, loadSettingsPage, preloadAllSettingsPagesWhenIdle } from './settingsPages'
 // The page scroller's and settings panel's styles. Imported here, not eagerly in MainPanel,
 // so the Log's initial bundle only pays for them when Settings is opened.
+import '../../components/settings-note.css'
 import '../settings-panel.css'
 import './settings-shell.css'
 

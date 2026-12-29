@@ -1693,7 +1693,10 @@ moves at 5 a second per pointer, hover changes, and each region-editor gesture w
 that drove it and the ones it ignored), and on Windows `pointer-press` for every press the mouse
 hook delivers to the overlay (screen and local point, and whether it came from a mouse, a pen or
 touch, or was injected). Elements are described by tag, classes, role and label, never their
-text.
+text. On Hyprland, `pointer-rescue` (`{error, apiCards}`) is recorded each time the overlay took
+the keyboard for a moment to win the pointer back for a dictionary pop-up from a game holding it
+in a pointer constraint (`state::PointerRescue`, #541: the pointer had been over the pop-up for
+150 ms with none of Kimochi's surfaces hearing it); `apiCards` says a Yomitan API pop-up was up.
 Every 5 s a `vitals` record (`src-tauri/src/vitals.rs`) gives `gapMs` (time since the last one;
 well over 5000 means Kimochi or the machine stalled) and `counts` (how often, since the last
 one, the overlay switched click-through on or off, had its input region set, was placed or
@@ -1817,17 +1820,21 @@ the next time it starts the helper.
 ## Fushi server
 
 The Fushi engine (`popupType: 'fushi'`, experimental) runs Fushi's browser extension in the
-extension host, as published, and looks words up on a [Fushi](https://github.com/hajisensai/Fushi)
-server the reader runs: the headless `fushi-server`, or a Fushi app sharing its library
-(Interconnect), which speaks the same protocol on the same port (38765). Kimochi neither bundles nor
-starts a server.
+extension host, as published, and looks words up in the reader's
+[Fushi](https://github.com/hajisensai/Fushi): the app on this computer, sharing its library
+(Interconnect, "Enable sync server"), or a headless `fushi-server`, which speaks the same protocol
+on the same port (38765). `yomitanSettings.fushiVia` (`'app' | 'server'`) chooses: the app is at
+`https://127.0.0.1:38765` (or plain HTTP there, if its TLS is off), a server at `fushiUrl`. Without
+`fushiVia` it is the app, unless an earlier Kimochi saved a `fushiUrl`. Kimochi neither bundles nor
+starts either. The app's other API ("Fushi API server", port 19633) isn't used: it wants a key
+copied by hand and has no dictionary pictures.
 
 | Command | Signature |
 | --- | --- |
 | `fushi_check` | `({url}) -> FushiStatus` |
-| `fushi_pair_start` | `({url}) -> void`: the server shows a six-digit PIN |
-| `fushi_pair_confirm` | `({pin}) -> FushiStatus`: one try per PIN; pairing replaces the server paired before |
-| `fushi_forget` | `() -> void`: deletes this computer's token (the server lists the device until it is removed there) |
+| `fushi_pair_start` | `({url}) -> boolean`: asks to connect; whether Fushi shows a six-digit PIN (`true`), or the reader approves it there |
+| `fushi_pair_confirm` | `({pin}) -> FushiStatus`: finishes with the PIN, one try each, or `''` to wait up to two minutes for the approval. The app and one server are kept; pairing replaces the one of its kind |
+| `fushi_forget` | `({url}) -> void`: deletes this computer's token for that address (Fushi lists the device until it is removed there) |
 | `fushi_dictionaries` | `() -> number \| null`: how many dictionaries the paired server has; null when it doesn't say |
 | `fushi_fetch` | `({method, path, body, profile}) -> ArrayBuffer`: a request of the extension's, answered by the paired server: JSON `{status, statusText, headers}`, a line break, then the body |
 
@@ -1839,15 +1846,21 @@ Pictures, fonts and stylesheets are loaded by URL, from `fushi://localhost/api/m
 `/api/extension/fonts/dictionary`, which native answers from the server (`fushi::media`): nothing that
 could run there, and AVIF as PNG on Linux. Both reject with `fushi: …` when the server can't be used.
 
-`FushiStatus` is `{address, reachable, name, paired, connected, fingerprint, certificateChanged,
-latencyMs, error}`; a server that doesn't answer is an answer, and only a refused address
+Fushi adds cards itself and names no note, so around `/api/mine` native asks Kimochi's AnkiConnect for
+the notes added today, and the one new note holding the word gets what follows any dictionary's card
+(`reader/fushi_cards.rs`): the session's list, sentence audio, tags and the screenshot. Neither service
+has `/api/anki/open`, so native answers it through the same AnkiConnect.
+
+`FushiStatus` is `{address, reachable, cards, name, paired, connected, fingerprint,
+certificateChanged, latencyMs, error}`: `cards` is where a connected Fushi adds cards (`'anki'`,
+`'review'`: its own reviews, `'unset'`: not set up on it yet, `'off'`: it can't, null: it doesn't say); a server that doesn't answer is an answer, and only a refused address
 (`invalid:`; plain `http://` is for loopback only) rejects. Pairing is Fushi's v2: the PIN is
 proved with an HMAC over both sides' nonces and never sent. The token and the certificate's SHA-256
 are kept in `<app data>/fushi-server.json` (mode 600 on Unix) and never reach a webview, a log or a
 diagnostic; the token is sent only to the address it was paired with, and redirects are not
 followed. A self-signed certificate is pinned when pairing and any other is refused
 (`certificateChanged`) until the reader connects again; a certificate this system trusts (a server
-behind a proxy) is checked the usual way. None of the four that pair is callable from `overlay`.
+behind a proxy) is checked the usual way. None of the four that connect is callable from `overlay`.
 
 ## Save dialogs
 
@@ -1939,7 +1952,7 @@ cards, else the selected engine (`yomitan`, `hachidori`, …). Times are Unix ms
 
 | Command | Signature |
 | --- | --- |
-| `anki_add_note` | also takes `term?` and `reading?`: the card's word, for its record (else read from the fields) |
+| `anki_add_note` | also takes `term?` and `reading?`: the card's word, for its record (else read from the fields); and `sessionFields?`: the fields to fill with the open session's name (the `session-name` marker) |
 | `anki_cards_list` | `({sessionId}) -> AnkiCard[]`: the cards recorded in that session of the profile in use, oldest first (deleted ones left out) |
 | `anki_cards_delete` | `({sessionId, noteId, fromAnki})`: marks the card `deleted` in that session (kept so Sync carries it, never listed again) and announces it; with `fromAnki`, first deletes the note from Anki (`deleteNotes` through Kimochi's AnkiConnect), and if Anki refuses, nothing changes |
 
