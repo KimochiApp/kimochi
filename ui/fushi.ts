@@ -139,6 +139,10 @@ export function fushiCardProblem(state: FushiState, status: FushiStatus | null, 
   return null
 }
 
+/** Shown where a Fushi Server is chosen while card enhancement (Settings → Anki) is on: the server
+    adds cards to its own Anki, out of Kimochi's reach until they sync. */
+export const FUSHI_SERVER_UNENHANCED = 'Kimochi can’t add sentence audio, screenshots or tags to a server’s cards.'
+
 /** Whether connecting (again) is what helps. */
 export const canPair = (state: FushiState): boolean =>
   state === 'unpaired' || state === 'refused' || state === 'changed'

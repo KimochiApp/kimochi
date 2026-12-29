@@ -20,6 +20,7 @@ import {
 import {
   FUSHI_APP_ADDRESS,
   FUSHI_SERVER_GUIDE,
+  FUSHI_SERVER_UNENHANCED,
   FUSHI_TONE,
   canPair,
   describeFushi,
@@ -31,10 +32,12 @@ import {
   type FushiState,
   type FushiStatus
 } from '@ui/fushi'
-import type { FushiVia } from '@ui/settings'
+import { SETTINGS_DEFAULTS, type FushiVia } from '@ui/settings'
 import { fushiForget, fushiPairConfirm, fushiPairStart, useFushiStatus } from '../bridge/fushi'
 import { nativeError } from '../bridge/tauri'
+import { useSetting } from '../bridge/useSetting'
 import { describeUrlRestriction } from '../bridge/yomitan'
+import './settings-note.css'
 import './yomitan-api-setup.css'
 
 interface Chosen {
@@ -61,6 +64,7 @@ export function FushiConnection({
   useEffect(() => onState?.(state), [state, onState])
 
   const cardProblem = fushiCardProblem(state, status, via)
+  const enhancing = useCardEnhancement()
 
   const disconnect = (): void => {
     setError(null)
@@ -95,6 +99,11 @@ export function FushiConnection({
         />
       </SettingsSection>
       <SettingsSection grouped>
+        {via === 'server' && enhancing && (
+          <div className="settings-note">
+            <Callout tone="warn">{FUSHI_SERVER_UNENHANCED}</Callout>
+          </div>
+        )}
         {via === 'server' && (
           <AddressRow value={settings.fushiUrl ?? ''} onSave={(fushiUrl) => onSave({ fushiUrl, fushiVia: 'server' })} />
         )}
@@ -141,6 +150,14 @@ export function FushiConnection({
       </Dialog>
     </>
   )
+}
+
+/** Whether Settings → Anki → Card enhancement adds anything to the cards Fushi makes. */
+function useCardEnhancement(): boolean {
+  const [audio] = useSetting('sentenceAudio', SETTINGS_DEFAULTS.sentenceAudio)
+  const [screenshot] = useSetting('cardScreenshot', SETTINGS_DEFAULTS.cardScreenshot)
+  const [tags] = useSetting('cardTags', SETTINGS_DEFAULTS.cardTags)
+  return [audio, screenshot, tags].some((part) => part.enabled)
 }
 
 /** Saved when the field is left or Enter is pressed, completed to a full address. */
