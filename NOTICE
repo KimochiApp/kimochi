@@ -365,7 +365,8 @@ LICENSE.txt. Source: the upstream tag v5.2.0.
 Agent scripts: https://github.com/0xDC00/scripts (MIT, Copyright (c) 2021
 0xDC00; PC_HCode.js states GPL-3.0). Used for games the collection has a
 script for. Downloaded on demand at the commit pinned in
-src-tauri/agent-scripts.json, each file checked by size and SHA-256, and run
+src-tauri/agent-scripts.json, each file checked by size and SHA-256, or at a
+newer upstream commit when the scripts are updated in the app, and run
 unmodified; its LICENSE travels with the download.
 
 Frida: https://github.com/frida/frida (wxWindows Library Licence 3.1). Runs

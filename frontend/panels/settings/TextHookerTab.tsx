@@ -87,6 +87,7 @@ import {
 } from '../../main/hookGames'
 import { useCapabilities } from '../../bridge/capabilities'
 import { HookProcessDialog } from '../../main/HookProcessDialog'
+import { AgentScriptsUpdates } from './AgentScriptsUpdates'
 import { WithReaderSettings } from './ReaderSettingsProvider'
 import { HookCardPreview } from './HookCardPreview'
 import { HookCardLookRow } from './CardLook'
@@ -893,26 +894,30 @@ function ShowCardRow({
 
 /**
  * Agent scripts (text_hook/agent), for every game: a game the Agent collection has a script for is
- * hooked by it first. Off, such a game is hooked as any other.
+ * hooked by it first. Off, such a game is hooked as any other. On, the collection's version and its
+ * updates follow.
  */
 function AgentScriptsRow(): ReactNode {
   const [on, setOn] = useSetting<boolean>('textHookerAgentScripts', true)
   return (
-    <SettingsRow
-      label="Agent scripts"
-      controlId="th-agent-scripts"
-      description={
-        <>
-          Help hook known games.{' '}
-          <button type="button" className="th-inline-link" onClick={() => void openUrl(AGENT_SCRIPTS_URL)}>
-            Browse all scripts
-            <ArrowUpRight aria-hidden />
-          </button>
-        </>
-      }
-    >
-      <Switch id="th-agent-scripts" checked={on !== false} onCheckedChange={(next) => void setOn(next)} />
-    </SettingsRow>
+    <>
+      <SettingsRow
+        label="Agent scripts"
+        controlId="th-agent-scripts"
+        description={
+          <>
+            Help hook known games.{' '}
+            <button type="button" className="th-inline-link" onClick={() => void openUrl(AGENT_SCRIPTS_URL)}>
+              Browse all scripts
+              <ArrowUpRight aria-hidden />
+            </button>
+          </>
+        }
+      >
+        <Switch id="th-agent-scripts" checked={on !== false} onCheckedChange={(next) => void setOn(next)} />
+      </SettingsRow>
+      {on !== false && <AgentScriptsUpdates />}
+    </>
   )
 }
 

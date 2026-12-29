@@ -2400,7 +2400,7 @@ packaged runtimes and other builds need separate compatibility testing.
 **Agent scripts** (`text_hook/agent/`). A game the Agent collection (https://github.com/0xDC00/scripts,
 MIT) has a script for is hooked by that script first, LunaHook and Textractor following if it
 cannot hook the game. The match is native and needs no download (`text_hook/agent/index.rs`, over
-the index compiled in from `src-tauri/agent-scripts.json`): an emulator (Yuzu and its successors,
+the index compiled in from `src-tauri/agent-scripts.json`, or that of an update, below): an emulator (Yuzu and its successors,
 Ryujinx, PPSSPP, PCSX2, RPCS3, Vita3K, Citra/Azahar, DOSBox-X) by its executable, then the title id
 or disc serial in its window title, else the game's name there; a Steam game by its app id
 (`steam_appid.txt`, else the library's `appmanifest_<id>.acf` for its install folder); any other
@@ -2408,8 +2408,8 @@ PC game by its exact title only. Off with `textHookerAgentScripts: false`; per g
 `textHookerGames.<exe>.engine` (`'agent'` (default) | `'luna'`) says which comes first. On first
 use it downloads Frida's `frida-inject` (texthook manifest `agent-x64` / `agent-arm64`, Frida 17;
 under Wine on macOS and Linux `agent-wine`, Frida 16, which starts inside Wine where 17 does not; xz-compressed, pinned
-both packed and unpacked) and the collection at its pinned commit (GitHub's archive, every file
-checked against the pin, into `<app local data>/texthook/agent-scripts-<commit>/`). Then
+both packed and unpacked) and the collection at its index's commit (GitHub's archive, every file
+checked against the index, into `<app local data>/texthook/agent-scripts-<commit>/`). Then
 `frida-inject -p <pid> -s <script> -R qjs` runs (under Wine, the Windows build in the game's
 prefix, as the sidecar does) a script built per session in `texthook/agent-run/`: `prelude.js`
 (answers the collection's runtime inside the game: its files from the collection folder only,
@@ -2426,6 +2426,42 @@ the game. A watcher notices the game closing, or frida-inject stopping, within h
 helper can keep its standard error open after it exits); a script that neither loads nor fails within
 45 s hands over too. Debug builds only: `KIMOCHI_AGENT_SCRIPT=<file>` gives every game that script
 (a file put in the collection folder), for trying the engine on a game the collection does not know.
+
+**Script updates** (`agent/updates.rs`). Between releases the collection is updated straight from
+upstream. A check asks `api.github.com` for the newest commit; it is offered when it is neither in
+use nor older than the pinned one. An update downloads GitHub's archive of that commit, checks that
+it is that commit's and whole (every file's CRC), indexes it as `scripts/agent-scripts-package.mjs`
+does, refuses it if the runtime or most of the games are missing, unpacks it into its own
+`texthook/agent-scripts-<commit>/`, and only then writes `texthook/agent-scripts-update.json` (its
+index, atomically), which puts it in use. A failure at any step changes nothing. The pinned scripts
+return when the update on disk is unreadable or not whole, and once a release pins scripts at least
+as new. A game already hooked keeps the scripts it started with; older collections are removed at
+launch. With `textHookerAgentScriptsAutoUpdate` on (default `true`), a release build checks 25
+seconds after launch and every six hours and applies what it finds, quietly: failures go to
+`evidence.jsonl` (`agent-scripts-check`, `agent-scripts-update`). Off (or with
+`textHookerAgentScripts: false`), nothing is asked until the reader does; a `tauri dev` binary never
+checks on its own.
+
+| Command | Signature |
+| --- | --- |
+| `agent_scripts_status` | `() -> AgentScriptsStatus` |
+| `agent_scripts_check` | `() -> AgentScriptsStatus` — the reader's own check; its failure is shown. Returns `checking` at once; the result follows on the event. Updates at once when automatic updates are on. No-op while checking or updating |
+| `agent_scripts_update` | `() -> AgentScriptsStatus` — updates to the scripts on offer (`latest`), or tries again after a failure; an error without any |
+
+```ts
+AgentScriptsStatus = {
+  state: 'idle' | 'checking' | 'current' | 'available' | 'updating' | 'failed',
+  stage, message,                    // which step failed ('check' | 'update'), and why
+  commit, date, scripts,             // the collection in use, when its commit was made, how many game scripts
+  bundled,                           // whether it is the one pinned with this build
+  latest: { commit, date } | null,   // the newer one on offer
+  receivedBytes,                     // while updating
+  checkedAt,                         // the last successful check, ms since the epoch
+  automatic                          // whether this build checks on its own
+}
+```
+
+Emits `agent-scripts-status` with an `AgentScriptsStatus` on every change.
 
 **The reader's own scripts** (`agent/custom.rs`), off unless `textHookerCustomScripts: true` (Settings
 → Text Hooker → Agent scripts → Custom scripts, which asks for confirmation; `kimochi scripts enable`): `.js` files

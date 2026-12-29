@@ -10,11 +10,13 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ### Added
 
+- **Agent scripts update on their own.** When a game's patch breaks its [community script](https://github.com/0xDC00/scripts), Kimochi now gets the fix as soon as it's out, without waiting for a Kimochi release. Settings → **Text Hooker** shows which scripts you have, with **Check for updates**, and **Update automatically** can be turned off.
 - Yomitan API cards can now map Anki fields to **word furigana** (`furigana`) or its plain form (`furigana-plain`). Thanks to Oreoezi!
 - Yomitan API cards can also use **one dictionary's definitions** (`single-glossary-…`, as Yomitan names them), the first dictionary's (`main-definition`), pitch accent positions and categories, the frequency rank used for sorting, and the **session's name** (`session-name`).
 
 ### Fixed
 
+- The community **Agent scripts** are up to date again, with a fix for *WITCH ON THE HOLY NIGHT* (Steam) 1.2 and scripts for more games.
 - **Fushi**: Kimochi now connects to the **Fushi app** on your computer by default, and you can switch to a **Fushi Server** in Settings → Dictionary. Turn on Fushi's sync server, choose **Connect** in Kimochi and approve it in Fushi. The PIN box only appears when Fushi shows a PIN. Thanks to foob2483 for the report!
 - **Fushi**: card enhancement (sentence audio, screenshots and tags) now works for cards Fushi adds to Anki on this computer.
 - **Fushi**: pop-ups keep a steady size and can be resized, **Open in Anki** works, and Kimochi says why a card wasn't added. A connected Fushi app no longer shows as refused.
