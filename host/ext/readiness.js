@@ -138,7 +138,7 @@ function watchFushi({ win, invoke, publish }) {
     }
     timer = win.setTimeout(poll, ready && !missed ? FUSHI_READY_MS : FUSHI_WAITING_MS)
   }
-  send({ phase: 'starting', message: 'Looking for your Fushi server…' })
+  send({ phase: 'starting', message: 'Looking for Fushi…' })
   void poll()
   const stop = () => {
     stopped = true

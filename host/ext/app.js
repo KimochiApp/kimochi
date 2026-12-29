@@ -25,8 +25,10 @@ import { createNetworkServer, guardPageFetch } from './network.js'
 import { installGlobals } from './frame.js'
 import {
   PAGE_CSS,
+  createCardNotices,
   createLookupGuard,
   mediaReplies,
+  popupLook,
   installGatewayAudio,
   installNestedBridge,
   installNotices
@@ -136,9 +138,13 @@ export function installApp(win, { engine, descriptor }) {
   }
 
   const lookupGuard = context && engine === 'fushi' ? createLookupGuard() : null
+  const cardNotices = lookupGuard ? createCardNotices() : null
   if (lookupGuard) {
     const media = mediaReplies(origin)
-    context.setReplies((message, answer) => media(message, lookupGuard.replies(message, answer)))
+    const look = popupLook(context.chrome.storage.local)
+    context.setReplies((message, answer) =>
+      media(message, look(message, cardNotices.replies(message, lookupGuard.replies(message, answer))))
+    )
   }
 
   // ---------------------------------------------------------------- hub (overlay, harness)
@@ -326,7 +332,7 @@ export function installApp(win, { engine, descriptor }) {
       await new Promise((resolve) => win.document.addEventListener('DOMContentLoaded', resolve, { once: true }))
     }
     await injectContentScripts(win, { origin, descriptor, report })
-    if (engine === 'fushi') installNotices(win)
+    if (engine === 'fushi') installNotices(win, cardNotices)
     contentRunning = true
     win.addEventListener('error', (event) => {
       if (String(event.filename ?? '').startsWith(origin)) {

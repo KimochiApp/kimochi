@@ -146,7 +146,7 @@ import { EXTENSION_HANDLERS, extensionControl, startSeededDownloads, watchExtens
 import { UPDATE_HANDLERS } from './preview-updates'
 import { APP_LOCATION_HANDLERS } from './preview-app-location'
 import { YOMITAN_API_HANDLERS } from './preview-yomitan-api'
-import { FUSHI_HANDLERS, PREVIEW_FUSHI_URL } from './preview-fushi'
+import { FUSHI_HANDLERS, PREVIEW_FUSHI } from './preview-fushi'
 import { ACCOUNT_HANDLERS, PREVIEW_SIGNED_IN } from './preview-account'
 import { STEAM_HANDLERS } from './preview-steam'
 import { SENTENCE_AUDIO_HANDLERS, demoLineAdded } from './preview-sentence-audio'
@@ -545,7 +545,7 @@ const settings: Record<string, unknown> = {
   ...(params.get('whatsnew') === 'update' ? { lastSeenVersion: '0.0.2' } : {}),
   // `?popup=hachidori` stands in for a stored engine (the store is in memory, so a reload resets it).
   ...(params.get('popup')
-    ? { yomitanSettings: { popupType: params.get('popup'), customApiUrl: '', fushiUrl: PREVIEW_FUSHI_URL } }
+    ? { yomitanSettings: { popupType: params.get('popup'), customApiUrl: '', ...PREVIEW_FUSHI } }
     : {}),
   // `?readalong=fullscreen`: Settings → Overlay → Game Mode's full-screen dictionary chosen.
   ...(params.get('readalong') === 'fullscreen' ? { gameModeSettings: { dictionaryView: 'fullscreen' } } : {}),

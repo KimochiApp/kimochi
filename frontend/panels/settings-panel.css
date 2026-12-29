@@ -195,36 +195,6 @@
   color: var(--k-text-2);
 }
 
-/* A notice or free content block inside a settings group, divided like a row. Callouts inside a
-   group lose their filled box and read as an inline row: tone icon, text, then the action. */
-.settings-note {
-  padding: var(--k-space-2-5) var(--k-space-3);
-}
-.k-settings-row + .settings-note,
-.settings-note + .k-settings-row,
-.settings-note + .settings-note {
-  border-top: 1px solid var(--k-line);
-}
-.k-settings-sub > .settings-note + .k-settings-row,
-.k-settings-sub > .k-settings-row + .settings-note {
-  border-top-color: var(--gray-a3);
-}
-.settings-note > .k-callout {
-  width: 100%;
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.settings-note > .k-callout > .k-callout-body {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--k-space-3);
-}
-.settings-note > .k-callout > .k-callout-body > .k-button {
-  flex: none;
-}
-
 /* URL field with a connection status dot. */
 .settings-url {
   display: flex;
