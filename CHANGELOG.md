@@ -8,6 +8,8 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-28
+
 ### Text Hooker 🪝
 
 - **Agent scripts update on their own.** When a game's patch breaks its [community script](https://github.com/0xDC00/scripts), Kimochi now gets the fix as soon as it's out, without waiting for a Kimochi release. Settings → **Text Hooker** shows which scripts you have, with **Check for updates**, and **Update automatically** can be turned off.
