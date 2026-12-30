@@ -66,6 +66,10 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Direct3D11",
   "Win32_Graphics_Dxgi_Common",
   "Win32_System_Threading",
+  # Outliving a failure in WGC's own thread (src/wgc_guard.rs).
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Kernel",
+  "Win32_System_LibraryLoader",
   # Hiding the yellow capture border (src/windows.rs, capture_border).
   "Graphics_Capture",
   "Security_Authorization_AppCapabilityAccess",

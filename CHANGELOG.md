@@ -8,6 +8,10 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows in Parallels and other virtual machines:** Kimochi no longer crashes when the virtual machine resumes after being suspended, and it goes on reading the game's window by itself. Before, even when it didn't crash, it could stop seeing the game until you picked the window again. Thanks to カール for the report!
+
 ## [1.6.0] - 2026-12-28
 
 ### Text Hooker 🪝
