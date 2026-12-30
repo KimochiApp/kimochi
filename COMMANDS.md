@@ -1853,7 +1853,9 @@ could run there, and AVIF as PNG on Linux. Both reject with `fushi: …` when th
 
 Fushi adds cards itself and names no note, so around `/api/mine` native asks Kimochi's AnkiConnect for
 the notes added today, and the one new note holding the word gets what follows any dictionary's card
-(`reader/fushi_cards.rs`): the session's list, sentence audio, tags and the screenshot. A server
+(`reader/fushi_cards.rs`): the session's list, sentence audio, tags and the screenshot. The request
+itself carries the screenshot too (`Hub.withPicture`), for Fushi's own card fields, unless
+`cardScreenshot.enabled` is off. A server
 has no `/api/anki/open`, so native answers it through the same AnkiConnect.
 
 `FushiStatus` is `{address, reachable, cards, name, paired, keyNeeded, connected, fingerprint,

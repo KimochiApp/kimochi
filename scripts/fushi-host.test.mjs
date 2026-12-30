@@ -232,6 +232,93 @@ test('a look-up without a size gets one, which the reader can change', async () 
   assert.equal(look({ type: 'mine' }, other), other)
 })
 
+test('a card gets the picture on screen only while screenshots are on', async () => {
+  const { Hub } = await load('host/ext/hub.js')
+  const card = { type: 'mine', fields: {} }
+  assert.ok(ENGINES.fushi.minePicture(card))
+  const made = async (setting) => {
+    const hub = {
+      invoke: async (command, args) => {
+        assert.deepEqual([command, args], ['settings_get', { key: 'cardScreenshot' }])
+        if (setting instanceof Error) throw setting
+        return setting
+      },
+      captureVisibleTab: async () => 'data:image/jpeg;base64,AAAA'
+    }
+    return Hub.prototype.withPicture.call(hub, card)
+  }
+  assert.deepEqual(await made({ enabled: false }), card)
+  for (const on of [{ enabled: true }, null, Error('unreadable')])
+    assert.deepEqual(await made(on), { ...card, screenshotBase64: 'AAAA' })
+})
+
+test("a card's sentence stops at the text being read; a look-up still runs on", () => {
+  const box = { name: 'box' }
+  const text = (inside) => ({
+    nodeType: 3,
+    parentElement: { closest: (selector) => inside.find(([part]) => selector.includes(part))?.[1] ?? null }
+  })
+  const selection = {
+    findParagraph: (node) => node.paragraph ?? null,
+    isIgnoredLookupText: (node) => node.furigana === true,
+    getSentence(node) {
+      return { within: this.findParagraph(node), skips: this.isIgnoredLookupText(node) }
+    }
+  }
+  host.installSentences({ fushiSelection: selection })
+  const line = text([['.hook-card-text', box]])
+  assert.deepEqual(selection.getSentence(line, 0), { within: box, skips: false })
+  assert.equal(selection.findParagraph(line), null)
+  assert.deepEqual(selection.getSentence({ ...line, paragraph: 'p' }, 0).within, 'p', 'its own comes first')
+  assert.ok(selection.getSentence(text([['[data-no-scan]', {}]]), 0).skips)
+  assert.ok(selection.getSentence({ ...line, furigana: true }, 0).skips)
+  host.installSentences({})
+})
+
+test('on Linux a pop-up that stopped scrolling is moved a pixel and back, once', () => {
+  const session = (os) => {
+    let heard = null
+    let due = null
+    const win = {
+      __KIMOCHI_PLATFORM__: { os },
+      document: { addEventListener: (type, listener) => type === 'scroll' && (heard = listener) },
+      setTimeout: (run) => ((due = run), 1),
+      clearTimeout: () => (due = null)
+    }
+    host.installScrollSettling(win)
+    return {
+      scroll: (target) => heard?.({ target }),
+      settle: () => (due?.(), (due = null)),
+      waiting: () => !!due,
+      heard
+    }
+  }
+  assert.equal(session('macos').heard, null)
+  const linux = session('linux')
+  const moves = []
+  let top = 0
+  const popup = {
+    id: 'fushi-popup-host',
+    get scrollTop() {
+      return top
+    },
+    set scrollTop(to) {
+      moves.push((top = to))
+    }
+  }
+  linux.scroll({ id: 'log', scrollTop: 0 })
+  assert.ok(!linux.waiting(), 'nothing but its pop-ups')
+  linux.scroll(popup)
+  linux.settle()
+  assert.deepEqual(moves, [1, 0])
+  linux.scroll(popup)
+  assert.ok(!linux.waiting(), 'its own move is not another scroll')
+  top = 40
+  linux.scroll(popup)
+  linux.settle()
+  assert.deepEqual(moves, [1, 0, 39, 40])
+})
+
 test('readiness: connect it, add a dictionary, or say what is wrong', () => {
   const { fushiReadiness } = host
   assert.equal(fushiReadiness({ dictionaries: 6 }).phase, 'ready')

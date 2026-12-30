@@ -17,10 +17,13 @@
  *   installNestedBridge}).
  * - **Its pop-up's size, style and sound button.** Its app sends them with each look-up; a Fushi
  *   Server doesn't ({@link popupLook}).
+ * - **A card's sentence** is read from the text on the page, which is not laid out as a web page's
+ *   ({@link installSentences}).
+ * - **Scrolling** its pop-up on Linux ({@link installScrollSettling}).
  * - **Answers out of turn.** It draws whatever answer comes last, even to a word already left
  *   ({@link createLookupGuard}).
  */
-import { extCommand } from './primitives.js'
+import { extCommand, platformInfo } from './primitives.js'
 import { NULL_BODY } from './frame-network.js'
 
 /** `GATEWAY` in src-tauri/src/reader/fushi.rs. `.invalid` never resolves, so nothing can leak. */
@@ -304,6 +307,66 @@ export function createLookupGuard() {
   }
 }
 
+/** Each run of text Kimochi shows to be read: an overlay box, the Text Hooker's card, a Log line, Read along's. */
+const READ_TEXT = '[data-ocr-word-box], .hook-card-text, .line, .gd-sentence'
+/** What stands among it without being part of it: buttons, hints, marks and notes. */
+const NOT_READ = '[data-no-scan], [aria-hidden="true"], .line-media, .line-note, .line-actions'
+
+/**
+ * The sentence a card gets, from the text being read alone. Fushi reads outwards from the word to the
+ * nearest full stop, within a paragraph (`<p>`); Kimochi's text is in none, so it went on through the
+ * whole page, hidden menus and hints included. After its content scripts are in.
+ */
+export function installSentences(win) {
+  const selection = win.fushiSelection
+  if (typeof selection?.getSentence !== 'function') return
+  const elementOf = (node) => (node?.nodeType === 3 ? node.parentElement : node)
+  // Only while it reads a sentence: a look-up still runs on from one box into the next.
+  const reader = Object.create(selection, {
+    findParagraph: {
+      value: (node) => selection.findParagraph(node) ?? elementOf(node)?.closest?.(READ_TEXT) ?? null
+    },
+    isIgnoredLookupText: {
+      value: (node) => selection.isIgnoredLookupText(node) || Boolean(elementOf(node)?.closest?.(NOT_READ))
+    }
+  })
+  const { getSentence } = selection
+  selection.getSentence = (node, offset) => getSentence.call(reader, node, offset)
+}
+
+/** The elements its pop-ups scroll in: the first one's, and that of one opened inside it. */
+const SCROLLERS = new Set(['fushi-popup-host', 'fushi-nested-root'])
+const SETTLED_MS = 100
+
+/**
+ * Linux: draws a pop-up where it was scrolled to. Fushi scrolls by script, a step per frame, and
+ * WebKitGTK can leave the last step undrawn: at the top by its own account, with the first lines
+ * still cut off, and as it is at the top, scrolling up does nothing. A pixel away and back, once it
+ * has stopped, makes WebKitGTK draw it again.
+ */
+export function installScrollSettling(win) {
+  if (platformInfo(win).os !== 'linux') return
+  let timer = null
+  let settled = null
+  win.document.addEventListener(
+    'scroll',
+    ({ target }) => {
+      if (!SCROLLERS.has(target?.id)) return
+      // The move there and back is told of too.
+      if (settled?.target === target && settled.top === target.scrollTop) return
+      settled = null
+      win.clearTimeout(timer)
+      timer = win.setTimeout(() => {
+        const top = target.scrollTop
+        settled = { target, top }
+        target.scrollTop = top > 0 ? top - 1 : 1
+        target.scrollTop = top
+      }, SETTLED_MS)
+    },
+    { capture: true, passive: true }
+  )
+}
+
 /** Sections of its settings for things Kimochi does itself or that only a browser has. */
 const SETTINGS_CSS = `#connectionCard, #advancedConnection, #sec-subtitle, #sec-subtitle-style, #sec-shortcut,
 #sectionNav a[href="#sec-subtitle"], #sectionNav a[href="#sec-subtitle-style"], #sectionNav a[href="#sec-shortcut"] {
@@ -316,6 +379,7 @@ const SETTINGS_CSS = `#connectionCard, #advancedConnection, #sec-subtitle, #sec-
  */
 export function installFushiPage(win, { report }) {
   installGatewayAudio(win)
+  installScrollSettling(win)
   const doc = win.document
   const style = doc.createElement('style')
   style.textContent = SETTINGS_CSS

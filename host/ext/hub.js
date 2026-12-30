@@ -841,10 +841,13 @@ export class Hub {
 
   /**
    * A card's request with the captured frame in it (descriptor `minePicture`), as bare base64.
-   * Without one to give, the card is made without a picture; `captureVisibleTab` reports why.
+   * Without one to give, the card is made without a picture; `captureVisibleTab` reports why. So is
+   * every card while Settings → Anki → Enhance with screenshot is off: the picture is Kimochi's doing.
    */
   async withPicture(message) {
     try {
+      const wanted = await this.invoke('settings_get', { key: 'cardScreenshot' }).catch(() => null)
+      if (wanted?.enabled === false) return message
       const picture = await this.captureVisibleTab({ options: { format: 'jpeg', quality: 90 } })
       return { ...message, screenshotBase64: picture.slice(picture.indexOf(',') + 1) }
     } catch {

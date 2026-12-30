@@ -31,7 +31,9 @@ import {
   popupLook,
   installGatewayAudio,
   installNestedBridge,
-  installNotices
+  installNotices,
+  installScrollSettling,
+  installSentences
 } from './fushi.js'
 import { describe, extensionOrigin, originOf, randomId, sleep, tabIdFor, within } from './util.js'
 import { canLookUp, watchReadiness } from './readiness.js'
@@ -309,6 +311,7 @@ export function installApp(win, { engine, descriptor }) {
     installOpenPopupRoot(win, descriptor)
     if (engine === 'fushi') {
       installGatewayAudio(win)
+      installScrollSettling(win)
       installNestedBridge(win, { origin, runtimeId: context.runtimeId })
       const style = win.document.createElement('style')
       style.textContent = PAGE_CSS
@@ -332,7 +335,10 @@ export function installApp(win, { engine, descriptor }) {
       await new Promise((resolve) => win.document.addEventListener('DOMContentLoaded', resolve, { once: true }))
     }
     await injectContentScripts(win, { origin, descriptor, report })
-    if (engine === 'fushi') installNotices(win, cardNotices)
+    if (engine === 'fushi') {
+      installNotices(win, cardNotices)
+      installSentences(win)
+    }
     contentRunning = true
     win.addEventListener('error', (event) => {
       if (String(event.filename ?? '').startsWith(origin)) {

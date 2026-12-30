@@ -15,6 +15,9 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 ### Fixed
 
 - **Fushi Server:** pop-ups have their sound button again.
+- **Fushi cards without a screenshot:** with **Enhance with screenshot** off in Settings → Anki, Kimochi no longer gives Fushi a screenshot for the card. Thanks to foob2483 for the report!
+- **Fushi cards' sentence** is only the text you were reading. It could also hold hidden text from Kimochi's own menus and hints. Thanks to foob2483 for the report!
+- **Fushi pop-ups on Linux** scroll all the way back up. The top could stay cut off. Thanks to foob2483 for the report!
 
 ## [1.6.1] - 2026-12-29
 
