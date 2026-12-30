@@ -451,6 +451,8 @@ export interface Settings {
     customApiUrl: string
     /** The Fushi server's address (`ui/fushi.ts`); empty until one is set. */
     fushiUrl: string
+    /** The Fushi app's address, if it isn't the usual one. */
+    fushiAppUrl?: string
     /** Unset until chosen: see `fushiVia` in `ui/fushi.ts`. */
     fushiVia?: FushiVia
   }

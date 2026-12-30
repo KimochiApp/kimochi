@@ -6,8 +6,8 @@
  * - **Its server.** In a browser it asks a Fushi server for everything, at an address and with a
  *   token kept in its own storage. Here it is given a stand-in address ({@link GATEWAY}), and every
  *   request to that goes to native's `fushi_fetch` (src-tauri/src/reader/fushi.rs), which sends the
- *   ones a dictionary needs to the server the reader paired with. No page ever holds the server's
- *   address or token.
+ *   ones a dictionary needs to the Fushi the reader chose. No page ever holds its address, token or
+ *   key.
  * - **Pictures and fonts** are loaded by URL (`<img>`, `url()`), which no `fetch` sees: they are
  *   asked of the extension's own origin, where native answers them from the server ({@link
  *   mediaReplies}).
@@ -15,8 +15,8 @@
  *   is fetched first and played from a blob ({@link installGatewayAudio}).
  * - **Pop-ups in pop-ups** are frames it only talks to at `chrome-extension://` ({@link
  *   installNestedBridge}).
- * - **Its pop-up's size.** Its app says how large and in what style; the servers Kimochi pairs with
- *   don't ({@link popupLook}).
+ * - **Its pop-up's size, style and sound button.** Its app sends them with each look-up; a Fushi
+ *   Server doesn't ({@link popupLook}).
  * - **Answers out of turn.** It draws whatever answer comes last, even to a word already left
  *   ({@link createLookupGuard}).
  */
@@ -175,11 +175,16 @@ const POPUP_LOOK = {
   '--fushi-harmonic-frequency': '1'
 }
 const POPUP_SIZE = { width: 480, height: 480 }
+/**
+ * Its pop-up shows a sound button only when told of audio sources, and reads no more of them than that
+ * there are some: the server itself picks the sound.
+ */
+const AUDIO_SOURCES = ['server']
 const SIZE_KEY = 'kimochiPopupSize'
 
 /**
- * A look-up's answer with a pop-up size and style, when the server sends none (`theme`): without
- * one the pop-up has no width of its own, so it stretches with its text and grows after it is
+ * A look-up's answer with audio sources, and a pop-up size and style, when the server sends none
+ * (`audioSources`, `theme`). Without a size the pop-up has no width of its own, so it stretches with its text and grows after it is
  * placed. A size the reader drags or types is sent to the server, which has nowhere to put it, so
  * it is kept in the extension's own storage.
  */
@@ -192,14 +197,16 @@ export function popupLook(storage) {
   return (message, answer) => {
     if (message?.type === 'lookup')
       return Promise.resolve(answer).then(async (reply) => {
-        if (!reply?.data || reply.data.theme) return reply
+        if (!reply?.data) return reply
+        const data = { audioSources: AUDIO_SOURCES, ...reply.data }
+        if (data.theme) return { ...reply, data }
         const { width, height } = await size()
         const theme = {
           ...POPUP_LOOK,
           '--fushi-popup-max-width': `${width}px`,
           '--fushi-popup-max-height': `${height}px`
         }
-        return { ...reply, data: { ...reply.data, theme } }
+        return { ...reply, data: { ...data, theme } }
       })
     if (message?.type === 'popupSize')
       return Promise.resolve(answer).then(async (reply) => {

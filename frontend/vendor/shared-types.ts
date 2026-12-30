@@ -97,6 +97,8 @@ export type YomitanSettings = {
   customApiUrl: string
   /** The Fushi server's address. */
   fushiUrl?: string
+  /** The Fushi app's address, if it isn't the usual one. */
+  fushiAppUrl?: string
   /** The Fushi app on this computer, or a Fushi Server; see `fushiVia` in `ui/fushi.ts`. */
   fushiVia?: 'app' | 'server'
   /** Yomitan API only: fetch the overlay's words while the reader isn't looking anything up

@@ -103,7 +103,7 @@ button index held as the lookup key (`gamepad::lookup_held`), defaults on a Stea
 back grip no shortcut's chord uses, L4 (17) first, and to `null` elsewhere; an `xinput` left by
 1.0.0 is ignored: Windows picks its backend itself, see below),
 `lastSelectedSource.{sourceId,type,name,appName}`,
-`yomitanSettings.{popupType,customApiUrl,fushiUrl}` (`popupType`: `'builtin'` (Built-in Yomitan) \| `'custom-api'` (Yomitan API) \| `'fushi'` (a Fushi server at `fushiUrl`) \| `'hachidori'` \| `'tenten'`; an empty `customApiUrl` means `http://127.0.0.1:19633`), `serverSettings.{mode}` (`'cloud'`),
+`yomitanSettings.{popupType,customApiUrl,fushiUrl,fushiAppUrl,fushiVia}` (`popupType`: `'builtin'` (Built-in Yomitan) \| `'custom-api'` (Yomitan API) \| `'fushi'` (see [Fushi](#fushi)) \| `'hachidori'` \| `'tenten'`; an empty `customApiUrl` means `http://127.0.0.1:19633`), `serverSettings.{mode}` (`'cloud'`),
 `textOverlayGrouping.{enabled,proximityThreshold,filterSmallText,filterSmallTextThreshold}`
 (`false, 100, true, 0.75`), `overlayOpacity` (80), `liveOverlayEnabled` (false),
 `dictionaryPopupOpacity` (100: how opaque every engine's dictionary pop-up is drawn, 10–100),
@@ -1817,50 +1817,55 @@ sets each browser's `HKCU` key above with `reg add`. A running `yomitan-host.exe
 it open) is renamed to `.exe.old` and the new one renamed into place; the browser runs the new one
 the next time it starts the helper.
 
-## Fushi server
+## Fushi
 
 The Fushi engine (`popupType: 'fushi'`, experimental) runs Fushi's browser extension in the
 extension host, as published, and looks words up in the reader's
-[Fushi](https://github.com/hajisensai/Fushi): the app on this computer, sharing its library
-(Interconnect, "Enable sync server"), or a headless `fushi-server`, which speaks the same protocol
-on the same port (38765). `yomitanSettings.fushiVia` (`'app' | 'server'`) chooses: the app is at
-`https://127.0.0.1:38765` (or plain HTTP there, if its TLS is off), a server at `fushiUrl`. Without
-`fushiVia` it is the app, unless an earlier Kimochi saved a `fushiUrl`. Kimochi neither bundles nor
-starts either. The app's other API ("Fushi API server", port 19633) isn't used: it wants a key
-copied by hand and has no dictionary pictures.
+[Fushi](https://github.com/hajisensai/Fushi). `yomitanSettings.fushiVia` (`'app' | 'server'`)
+chooses which; without it, it is the app, unless an earlier Kimochi saved a `fushiUrl`. Kimochi
+neither bundles nor starts either.
+
+- **`app`**: the Fushi app on this computer, through its "Fushi API server", as its extension does in
+  a browser. Plain HTTP on loopback only, at `fushiAppUrl` (empty: `http://127.0.0.1:19633`). There is
+  no pairing: it answers as it is, or wants its API key. Its look-ups carry the reader's own pop-up
+  style and audio sources. It has no `/api/media/dictionary` (as of 3.4.2), so no dictionary pictures;
+  the route is asked for all the same, and will work once Fushi has it. Its sync server, which
+  Kimochi 1.6 used, isn't used: it sends neither style nor audio sources.
+- **`server`**: a headless `fushi-server` at `fushiUrl` (port 38765 by default), paired with.
 
 | Command | Signature |
 | --- | --- |
-| `fushi_check` | `({url}) -> FushiStatus` |
-| `fushi_pair_start` | `({url}) -> boolean`: asks to connect; whether Fushi shows a six-digit PIN (`true`), or the reader approves it there |
+| `fushi_check` | `({via, url}) -> FushiStatus` |
+| `fushi_app_key` | `({url, key}) -> FushiStatus`: uses the app with its API key, kept once the app accepts it |
+| `fushi_pair_start` | `({url}) -> boolean`: asks a server to connect; whether it shows a six-digit PIN (`true`), or the reader approves it there |
 | `fushi_pair_confirm` | `({pin}) -> FushiStatus`: finishes with the PIN, one try each, or `''` to wait up to two minutes for the approval. The app and one server are kept; pairing replaces the one of its kind |
-| `fushi_forget` | `({url}) -> void`: deletes this computer's token for that address (Fushi lists the device until it is removed there) |
-| `fushi_dictionaries` | `() -> number \| null`: how many dictionaries the paired server has; null when it doesn't say |
-| `fushi_fetch` | `({method, path, body, profile}) -> ArrayBuffer`: a request of the extension's, answered by the paired server: JSON `{status, statusText, headers}`, a line break, then the body |
+| `fushi_forget` | `({via, url}) -> void`: deletes the app's key, or this computer's token for a server (Fushi lists the device until it is removed there) |
+| `fushi_dictionaries` | `() -> number \| null`: how many dictionaries Fushi has; null when it doesn't say, as the app doesn't |
+| `fushi_fetch` | `({method, path, body, profile}) -> ArrayBuffer`: a request of the extension's, answered by the chosen Fushi: JSON `{status, statusText, headers}`, a line break, then the body |
 
 The extension is configured with a stand-in address, `http://fushi.invalid:19633`, and a stand-in
 token; `host/ext/fushi.js` hands its requests to `fushi_fetch`. Native sends on only the routes looking
-words up needs (`ROUTES` in `reader/fushi.rs`), only while Fushi is the dictionary and the paired
-server is the one Settings names, with the real token, a timeout per route and a 48 MiB limit.
+words up needs (`ROUTES` in `reader/fushi.rs`), only while Fushi is the dictionary, and
+only to the one Settings names, with the real token or key, a timeout per route and a 48 MiB limit.
 Pictures, fonts and stylesheets are loaded by URL, from `fushi://localhost/api/media/dictionary` and
 `/api/extension/fonts/dictionary`, which native answers from the server (`fushi::media`): nothing that
 could run there, and AVIF as PNG on Linux. Both reject with `fushi: …` when the server can't be used.
 
 Fushi adds cards itself and names no note, so around `/api/mine` native asks Kimochi's AnkiConnect for
 the notes added today, and the one new note holding the word gets what follows any dictionary's card
-(`reader/fushi_cards.rs`): the session's list, sentence audio, tags and the screenshot. Neither service
-has `/api/anki/open`, so native answers it through the same AnkiConnect.
+(`reader/fushi_cards.rs`): the session's list, sentence audio, tags and the screenshot. A server
+has no `/api/anki/open`, so native answers it through the same AnkiConnect.
 
-`FushiStatus` is `{address, reachable, cards, name, paired, connected, fingerprint,
-certificateChanged, latencyMs, error}`: `cards` is where a connected Fushi adds cards (`'anki'`,
+`FushiStatus` is `{address, reachable, cards, name, paired, keyNeeded, connected, fingerprint,
+certificateChanged, latencyMs, error}`: `keyNeeded` is an app that wants a key, or refused the one it was given; `cards` is where a connected server adds cards (`'anki'`,
 `'review'`: its own reviews, `'unset'`: not set up on it yet, `'off'`: it can't, null: it doesn't say); a server that doesn't answer is an answer, and only a refused address
-(`invalid:`; plain `http://` is for loopback only) rejects. Pairing is Fushi's v2: the PIN is
-proved with an HMAC over both sides' nonces and never sent. The token and the certificate's SHA-256
-are kept in `<app data>/fushi-server.json` (mode 600 on Unix) and never reach a webview, a log or a
-diagnostic; the token is sent only to the address it was paired with, and redirects are not
+(`invalid:`; plain `http://` is for loopback only, and the app nowhere else) rejects. Pairing is Fushi's v2: the PIN is
+proved with an HMAC over both sides' nonces and never sent. The token, the certificate's SHA-256
+and the app's key are kept in `<app data>/fushi-server.json` (mode 600 on Unix) and never reach a webview, a log or a
+diagnostic; each is sent only to the address it was entered for, and redirects are not
 followed. A self-signed certificate is pinned when pairing and any other is refused
 (`certificateChanged`) until the reader connects again; a certificate this system trusts (a server
-behind a proxy) is checked the usual way. None of the four that connect is callable from `overlay`.
+behind a proxy) is checked the usual way. None of the five that connect is callable from `overlay`.
 
 ## Save dialogs
 

@@ -1,6 +1,6 @@
 /**
- * Connecting to Fushi: the app on this computer or a Fushi Server, whether it answers, and pairing
- * with it. The same rows in Settings → Dictionary and in onboarding's dictionary step.
+ * Connecting to Fushi: the app on this computer, with its API key if it has one, or a Fushi Server,
+ * paired with; and whether it answers. The same rows in Settings → Dictionary and in onboarding's dictionary step.
  */
 import { Fragment, useEffect, useRef, useState, type JSX } from 'react'
 import { open as openUrl } from '@tauri-apps/plugin-shell'
@@ -27,13 +27,14 @@ import {
   fushiAddress,
   fushiAddressProblem,
   fushiCardProblem,
+  fushiChosen,
   fushiState,
   fushiVia,
   type FushiState,
   type FushiStatus
 } from '@ui/fushi'
 import { SETTINGS_DEFAULTS, type FushiVia } from '@ui/settings'
-import { fushiForget, fushiPairConfirm, fushiPairStart, useFushiStatus } from '../bridge/fushi'
+import { fushiAppKey, fushiForget, fushiPairConfirm, fushiPairStart, useFushiStatus } from '../bridge/fushi'
 import { nativeError } from '../bridge/tauri'
 import { useSetting } from '../bridge/useSetting'
 import { describeUrlRestriction } from '../bridge/yomitan'
@@ -42,6 +43,7 @@ import './yomitan-api-setup.css'
 
 interface Chosen {
   fushiUrl?: string
+  fushiAppUrl?: string
   fushiVia?: FushiVia
 }
 
@@ -56,21 +58,25 @@ export function FushiConnection({
   onState?: (state: FushiState) => void
 }): JSX.Element {
   const via = fushiVia(settings)
-  const address = via === 'app' ? FUSHI_APP_ADDRESS : (settings.fushiUrl ?? '')
+  const address = fushiChosen(settings)
   const [pairing, setPairing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const { status, refresh } = useFushiStatus(address, !pairing)
+  const { status, refresh } = useFushiStatus(via, address, !pairing)
   const state = fushiState(address, status)
   useEffect(() => onState?.(state), [state, onState])
 
-  const cardProblem = fushiCardProblem(state, status, via)
+  const cardProblem = fushiCardProblem(state, status)
   const enhancing = useCardEnhancement()
 
   const disconnect = (): void => {
     setError(null)
-    fushiForget(address)
+    fushiForget(via, address)
       .then(refresh)
       .catch((caught: unknown) => setError(nativeError(caught).message))
+  }
+  const onDone = (): void => {
+    setPairing(false)
+    void refresh()
   }
   const choose = (next: FushiVia): void => {
     setError(null)
@@ -104,8 +110,20 @@ export function FushiConnection({
             <Callout tone="warn">{FUSHI_SERVER_UNENHANCED}</Callout>
           </div>
         )}
-        {via === 'server' && (
-          <AddressRow value={settings.fushiUrl ?? ''} onSave={(fushiUrl) => onSave({ fushiUrl, fushiVia: 'server' })} />
+        {via === 'server' ? (
+          <AddressRow
+            key="server"
+            via="server"
+            value={settings.fushiUrl ?? ''}
+            onSave={(fushiUrl) => onSave({ fushiUrl, fushiVia: 'server' })}
+          />
+        ) : (
+          <AddressRow
+            key="app"
+            via="app"
+            value={address}
+            onSave={(url) => onSave({ fushiAppUrl: url === FUSHI_APP_ADDRESS ? '' : url, fushiVia: 'app' })}
+          />
         )}
         <SettingsRow
           label={
@@ -117,12 +135,15 @@ export function FushiConnection({
           description={describeFushi(state, status, via)}
         >
           {state === 'connected' ? (
-            <Button size="sm" onClick={disconnect}>
-              Disconnect
-            </Button>
+            // An app without a key has nothing to disconnect.
+            status?.paired && (
+              <Button size="sm" onClick={disconnect}>
+                {via === 'app' ? 'Forget key' : 'Disconnect'}
+              </Button>
+            )
           ) : canPair(state) ? (
             <Button size="sm" variant="primary" onClick={() => (setError(null), setPairing(true))}>
-              Connect…
+              {via === 'app' ? 'Enter key…' : 'Connect…'}
             </Button>
           ) : (
             <Button size="sm" disabled={state !== 'unreachable'} onClick={() => void refresh()}>
@@ -137,16 +158,13 @@ export function FushiConnection({
         )}
       </SettingsSection>
       <Dialog open={pairing} onOpenChange={setPairing}>
-        {pairing && status && (
-          <PairDialog
-            status={status}
-            via={via}
-            onDone={() => {
-              setPairing(false)
-              void refresh()
-            }}
-          />
-        )}
+        {pairing &&
+          status &&
+          (via === 'app' ? (
+            <KeyDialog address={address} onDone={onDone} />
+          ) : (
+            <PairDialog status={status} onDone={onDone} />
+          ))}
       </Dialog>
     </>
   )
@@ -160,8 +178,17 @@ function useCardEnhancement(): boolean {
   return [audio, screenshot, tags].some((part) => part.enabled)
 }
 
-/** Saved when the field is left or Enter is pressed, completed to a full address. */
-function AddressRow({ value, onSave }: { value: string; onSave: (value: string) => void }): JSX.Element {
+/** Saved when the field is left or Enter is pressed, completed to a full address. The app's goes back to its usual one when cleared. */
+function AddressRow({
+  via,
+  value,
+  onSave
+}: {
+  via: FushiVia
+  value: string
+  onSave: (value: string) => void
+}): JSX.Element {
+  const app = via === 'app'
   const [draft, setDraft] = useState(value)
   const [error, setError] = useState<string | null>(null)
   // A change saved elsewhere (another window, Sync) replaces the field.
@@ -172,8 +199,8 @@ function AddressRow({ value, onSave }: { value: string; onSave: (value: string) 
     setError(null)
   }
   const save = (typed: string): void => {
-    const next = fushiAddress(typed)
-    const problem = next ? (fushiAddressProblem(next) ?? describeUrlRestriction(next)) : null
+    const next = fushiAddress(typed, via) || (app ? FUSHI_APP_ADDRESS : '')
+    const problem = next ? (fushiAddressProblem(next, via) ?? describeUrlRestriction(next)) : null
     setError(problem)
     if (problem) return
     setDraft(next)
@@ -183,23 +210,27 @@ function AddressRow({ value, onSave }: { value: string; onSave: (value: string) 
     <>
       <SettingsRow
         stacked
-        label="Server address"
+        label={app ? 'App address' : 'Server address'}
         controlId="dictionary-fushi-url"
         description={
-          <span className="fushi-address">
-            The computer running Fushi Server.{' '}
-            <button
-              type="button"
-              className="k-link"
-              onClick={() =>
-                void openUrl(FUSHI_SERVER_GUIDE).catch((caught: unknown) =>
-                  console.error('Open link failed:', nativeError(caught).message)
-                )
-              }
-            >
-              How to set up a server
-            </button>
-          </span>
+          app ? (
+            'Leave this as it is unless you changed the port in Fushi.'
+          ) : (
+            <span className="fushi-address">
+              The computer running Fushi Server.{' '}
+              <button
+                type="button"
+                className="k-link"
+                onClick={() =>
+                  void openUrl(FUSHI_SERVER_GUIDE).catch((caught: unknown) =>
+                    console.error('Open link failed:', nativeError(caught).message)
+                  )
+                }
+              >
+                How to set up a server
+              </button>
+            </span>
+          )
         }
       >
         <div className="settings-url fushi-url">
@@ -210,7 +241,7 @@ function AddressRow({ value, onSave }: { value: string; onSave: (value: string) 
             spellCheck={false}
             autoComplete="off"
             aria-invalid={error ? true : undefined}
-            placeholder="192.168.1.5"
+            placeholder={app ? FUSHI_APP_ADDRESS : '192.168.1.5'}
             onChange={(event) => {
               setDraft(event.target.value)
               setError(null)
@@ -231,8 +262,59 @@ function AddressRow({ value, onSave }: { value: string; onSave: (value: string) 
   )
 }
 
-/** Opening it asks Fushi to connect: approved there, or finished here with the PIN it shows, good for one try. */
-function PairDialog({ status, via, onDone }: { status: FushiStatus; via: FushiVia; onDone: () => void }): JSX.Element {
+/** The Fushi app's API key, for an app that has one. */
+function KeyDialog({ address, onDone }: { address: string; onDone: () => void }): JSX.Element {
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const ready = key.trim() !== '' && !busy
+  const connect = (): void => {
+    if (!ready) return
+    setBusy(true)
+    setError(null)
+    fushiAppKey(address, key)
+      .then(onDone)
+      .catch((caught: unknown) => {
+        setError(nativeError(caught).message)
+        setBusy(false)
+      })
+  }
+  return (
+    <DialogContent
+      title="Connect to the Fushi app"
+      description="Copy the Fushi API key from Fushi’s settings, under Local services, and paste it here. You only do this once."
+      footer={
+        <Button variant="primary" disabled={!ready} onClick={connect}>
+          {busy ? 'Connecting…' : 'Connect'}
+        </Button>
+      }
+    >
+      <div className="yomitan-setup-body">
+        <Input
+          autoFocus
+          type="password"
+          mono
+          aria-label="Fushi API key"
+          autoComplete="off"
+          value={key}
+          disabled={busy}
+          aria-invalid={error ? true : undefined}
+          onChange={(event) => {
+            setKey(event.target.value)
+            setError(null)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !isComposing(event)) connect()
+          }}
+        />
+        {error && <Callout tone="danger">{error}</Callout>}
+      </div>
+    </DialogContent>
+  )
+}
+
+/** Opening it asks the server to connect: approved there, or finished here with the PIN it shows, good for one try. */
+function PairDialog({ status, onDone }: { status: FushiStatus; onDone: () => void }): JSX.Element {
   const [phase, setPhase] = useState<'asking' | 'approve' | 'pin' | 'confirming' | 'failed'>('asking')
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -288,7 +370,7 @@ function PairDialog({ status, via, onDone }: { status: FushiStatus; via: FushiVi
 
   return (
     <DialogContent
-      title={via === 'app' ? 'Connect to the Fushi app' : `Connect to ${status.name ?? 'Fushi'}`}
+      title={`Connect to ${status.name ?? 'Fushi'}`}
       description={
         withPin ? 'Fushi is showing a six-digit PIN. Enter it here.' : 'Fushi asks whether to let Kimochi in.'
       }
@@ -325,13 +407,13 @@ function PairDialog({ status, via, onDone }: { status: FushiStatus; via: FushiVi
         ) : (
           <span className="yomitan-setup-row-label" role="status">
             <Spinner label="Waiting" />
-            {phase === 'approve' ? 'Choose “Interconnect only” in Fushi to allow it.' : 'Asking Fushi…'}
+            {phase === 'approve' ? 'Allow it in Fushi to finish.' : 'Asking Fushi…'}
           </span>
         )}
-        {withPin && via === 'server' && (
+        {withPin && (
           <p className="yomitan-setup-aside">Look on the server’s web page, or in the terminal it runs in.</p>
         )}
-        {withPin && via === 'server' && status.fingerprint && (
+        {withPin && status.fingerprint && (
           <p className="yomitan-setup-aside">
             To be sure it’s your server, compare its certificate fingerprint with the one Fushi shows:{' '}
             <span className="k-mono">

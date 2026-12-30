@@ -223,6 +223,9 @@ test('a look-up without a size gets one, which the reader can change', async () 
   assert.equal(await width(), '600px')
   const theme = { '--fushi-popup-max-width': '300px' }
   assert.deepEqual((await lookup({ theme })).data.theme, theme, "a server's own is left alone")
+  const sources = async (data) => (await lookup(data)).data.audioSources
+  assert.ok((await sources({ theme })).length, 'without any, its pop-up has no sound button')
+  assert.deepEqual(await sources({ theme, audioSources: [] }), [], 'the app says when it has none')
   assert.deepEqual(await look(resize, { ok: false, status: 500 }), { ok: false, status: 500 })
   assert.equal(await lookup(null).then((reply) => reply.data), null)
   const other = {}
