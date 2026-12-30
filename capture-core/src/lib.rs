@@ -10,6 +10,8 @@ mod macos;
 pub use macos::{display_name as mac_display_name, MacCapture};
 // Compiled everywhere so its pure catalog logic is tested on every machine; the
 // WGC backend inside it is Windows-only. Inside, the `windows` crate is `::windows`.
+#[cfg(target_os = "windows")]
+mod wgc_guard;
 mod windows;
 pub use windows::CaptureBorder;
 #[cfg(target_os = "windows")]

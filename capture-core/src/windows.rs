@@ -726,9 +726,29 @@ mod wgc {
         /// The item itself closed (window destroyed, monitor detached).
         closed: AtomicBool,
         used: Mutex<Option<Instant>>,
+        /// `wgc_guard::ended_threads` when the session started.
+        ended_threads: usize,
     }
 
     impl Slot {
+        /// Why nothing more can come from a session that has not ended: its graphics device went
+        /// away (a virtual machine resumed, a driver restarted). Windows does not close the item
+        /// or stop the session's thread then, so asking for frames would wait forever (#548).
+        fn lost(&self) -> Option<String> {
+            let removed = self
+                .frames
+                .lock()
+                .unwrap()
+                .gpu
+                .as_ref()
+                .and_then(|gpu| unsafe { gpu.device.GetDeviceRemovedReason() }.err());
+            if let Some(reason) = removed {
+                return Some(format!("{:#010x}", reason.code().0));
+            }
+            // One of the frame pools' own threads failed. It does not say whose, so every session
+            // from before that starts again.
+            (crate::wgc_guard::ended_threads() != self.ended_threads).then(|| "capture thread ended".into())
+        }
         fn touch(&self) {
             *self.used.lock().unwrap() = Some(Instant::now());
         }
@@ -867,7 +887,8 @@ mod wgc {
     }
 
     fn start_session(target: Target, prefer_crop: bool) -> Result<Session> {
-        let slot = Arc::new(Slot::default());
+        crate::wgc_guard::install();
+        let slot = Arc::new(Slot { ended_threads: crate::wgc_guard::ended_threads(), ..Slot::default() });
         slot.prefer_crop.store(prefer_crop, Ordering::Relaxed);
         slot.touch();
         // Starting waits on Windows' capture server, which can wedge (#49): bounded, so
@@ -1121,6 +1142,15 @@ mod wgc {
             if self.sessions.get(source_id).is_some_and(|s| !s.alive()) {
                 self.drop_session(source_id);
             }
+            if let Some(reason) = self.sessions.get(source_id).and_then(|s| s.slot.lost()) {
+                crate::diagnostic(serde_json::json!({
+                    "check": "windows-capture-device-lost",
+                    "reason": reason,
+                    // Each would have been a crash.
+                    "threadsEnded": crate::wgc_guard::ended_threads(),
+                }));
+                self.drop_session(source_id);
+            }
             if !self.sessions.contains_key(source_id) {
                 self.evict_for_new_session();
                 let session = start_session(target, prefer_crop)?;
@@ -1239,7 +1269,7 @@ mod wgc {
             let running = self
                 .sessions
                 .get(source_id)
-                .filter(|s| s.alive())
+                .filter(|s| s.alive() && s.slot.lost().is_none())
                 .and_then(|s| s.slot.current().map(|f| (s.slot.clone(), f)));
             let located = match running {
                 Some((slot, frame)) => locate(target, &slot, frame),
