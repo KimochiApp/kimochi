@@ -199,11 +199,15 @@ You can switch at any time; Kimochi remembers both connections.
 
 ### The Fushi app
 
-1. In Fushi's settings, open **Fushi Interconnect** and turn on **Enable interconnect**. Then open
-   **Host service** and turn on **Enable sync server**. (**Fushi API server** isn't needed.)
-2. In Kimochi, choose **Connect…**.
-3. Fushi asks whether to let Kimochi in. Choose **Interconnect only**. If Fushi is set to use PINs,
-   it shows one to enter in Kimochi instead.
+1. In Fushi's settings, open **Local services** and turn on **Fushi API server**.
+2. If Kimochi asks for a key, copy **Fushi API key** from the same place, choose **Enter key…** in
+   Kimochi and paste it.
+
+If you changed the port in Fushi, enter it under **App address**. The usual one is 19633, which the
+Yomitan API uses too: only one of them can run at a time, unless you give Fushi another port.
+
+Connected Kimochi 1.6 to the app? Follow these steps once. The sync server it used isn't needed any
+more.
 
 ### Fushi Server
 
@@ -221,9 +225,12 @@ remembers it, and won't look words up if it changes until you connect again.
 **Open Fushi settings** has the pop-up's look and lookup options. Which dictionaries there are, and
 their order, is set in Fushi.
 
-- **Pop-up size**: drag the pop-up's corner, or set it in Fushi's settings page in Kimochi. The size
-  and colours you chose in the Fushi app aren't used, as Fushi doesn't share them.
-- **Word audio** plays if Fushi has audio sources. Without any, there's no sound button.
+- **Pop-up size and colours**: the Fushi app's own are used, and dragging the pop-up's corner changes
+  the size there too. Fushi Server has none, so set them in Fushi's settings page in Kimochi, or drag
+  the corner.
+- **Word audio** plays if Fushi has audio sources.
+- **Dictionary pictures** show with Fushi Server. The Fushi app doesn't offer them to its browser
+  extension yet, so they're missing with the app.
 - Dictionaries that run scripts of their own show their entries without them.
 
 ### Anki cards with Fushi

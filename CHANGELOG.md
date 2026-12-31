@@ -8,6 +8,17 @@ Headings inside a version are optional: `### Added`, `### Changed`, `### Fixed`,
 
 ## [Unreleased]
 
+### Changed
+
+- **The Fushi app connects a new way, so connect it once more after updating.** Kimochi now uses the same connection as Fushi's browser extension. In Fushi's settings, under **Local services**, turn on **Fushi API server**, then paste its API key in Kimochi's Settings → **Dictionary** if it asks for one. Pop-ups now use the colours, size and columns you chose in Fushi, the sound button is back, and you can change the port. The sync server Kimochi 1.6 used is no longer needed. Dictionary pictures don't show with the Fushi app for now, because Fushi doesn't offer them over this connection yet; they still work with a Fushi Server. Thanks to foob2483 for the report!
+
+### Fixed
+
+- **Fushi Server:** pop-ups have their sound button again.
+- **Fushi cards without a screenshot:** with **Enhance with screenshot** off in Settings → Anki, Kimochi no longer gives Fushi a screenshot for the card. Thanks to foob2483 for the report!
+- **Fushi cards' sentence** is only the text you were reading. It could also hold hidden text from Kimochi's own menus and hints. Thanks to foob2483 for the report!
+- **Fushi pop-ups on Linux** scroll all the way back up. The top could stay cut off. Thanks to foob2483 for the report!
+
 ## [1.6.1] - 2026-12-29
 
 ### Fixed

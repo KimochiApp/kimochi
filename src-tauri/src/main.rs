@@ -4002,6 +4002,7 @@ fn main() {
         reader::yomitan_host::yomitan_host_status,
         reader::yomitan_host::yomitan_api_check,
         reader::fushi::fushi_check,
+        reader::fushi::fushi_app_key,
         reader::fushi::fushi_pair_start,
         reader::fushi::fushi_pair_confirm,
         reader::fushi::fushi_forget,
