@@ -3190,7 +3190,7 @@ dependencies = [
 
 [[package]]
 name = "kimochi"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "arboard",
  "async-channel",
