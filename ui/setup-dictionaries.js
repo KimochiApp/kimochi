@@ -114,7 +114,7 @@ export function createDictionarySetup({
                   enabled: true,
                   allowSecondarySearches: false,
                   definitionsCollapsible: 'not-collapsible',
-                  styles: ''
+                  styles: verified.styles ?? ''
                 }
               ]
             }

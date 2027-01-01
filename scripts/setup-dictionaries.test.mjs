@@ -38,7 +38,8 @@ function harness({
       if (importError) return { errors: [Error(importError)] }
       existing.push({
         title: 'Jitendex.org [2026-10-03]',
-        importSuccess: true
+        importSuccess: true,
+        styles: '[data-sc-class="tag"] { color: white; }'
       })
       return { errors: [], result: existing.at(-1) }
     }
@@ -70,6 +71,12 @@ test('job returns immediately, duplicate starts reuse it, only selected profile 
     calls.some(([action]) => action === 'setAllSettings'),
     false
   )
+})
+test('the dictionary is added with the styles of its archive, as Yomitan’s settings page does', async () => {
+  const { jobs, calls } = harness()
+  assert.equal((await run(jobs)).stage, 'complete')
+  const [target] = calls.find(([action]) => action === 'modifySettings')[1].targets
+  assert.equal(target.items[0].styles, '[data-sc-class="tag"] { color: white; }')
 })
 test('complete existing import is reused', async () => {
   assert.equal(
