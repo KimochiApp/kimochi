@@ -106,7 +106,7 @@ export function LinuxTextHooker() {
         <li>
           <strong>Native Linux games without an Agent script.</strong> If a game also has a Windows version on Steam,
           you can run that instead: the game&rsquo;s{' '}
-          <strong>Properties → Compatibility → Force the use of a specific Steam Play compatibility tool</strong>.
+          <strong>Properties → Compatibility → Select compatibility tool</strong>.
         </li>
         <li>
           <strong>Games built for ARM64</strong> (a Windows game must be a 32- or 64-bit x86 program — x86/x64 Windows
