@@ -105,6 +105,40 @@ test('furigana, thin artifacts and crammed noise are dropped; long words survive
   )
 })
 
+test('furigana is dropped too where it is in more boxes than the text it is over', () => {
+  // A menu with a reading over each word: five boxes of furigana, three lines of text.
+  const text = [
+    at('01 配達の達人2', 0, 20, 360, 40),
+    at('02 無駄なく出航', 0, 90, 360, 40),
+    at('03 出席番号', 0, 160, 260, 40)
+  ]
+  const furigana = [
+    at('はいたつ', 160, 0, 80, 18),
+    at('たつじん', 280, 0, 80, 18),
+    at('しゅっこう', 240, 70, 90, 18),
+    at('しゅっせき', 80, 140, 90, 18),
+    at('ばんごう', 180, 140, 70, 18)
+  ]
+  assert.deepEqual(filterSmallTextAnnotations([...furigana, ...text], 0.75), text)
+  const vertical = (a) => ({
+    ...a,
+    isVertical: true,
+    // Turned a quarter: a column's readings are to its right.
+    boundingPoly: { vertices: a.boundingPoly.vertices.map(({ x, y }) => ({ x: -y, y: x })) }
+  })
+  assert.deepEqual(filterSmallTextAnnotations([...furigana, ...text].map(vertical), 0.75), text.map(vertical))
+})
+
+test('small text under a long title is no furigana and stays', () => {
+  const title = at('魔法学校と蒸気の都', 0, 0, 770, 70)
+  const menu = [
+    at('はじめから', 300, 80, 200, 40),
+    at('つづきから', 300, 130, 200, 40),
+    at('せってい', 300, 180, 160, 40)
+  ]
+  assert.deepEqual(filterSmallTextAnnotations([title, ...menu], 0.75), [title, ...menu])
+})
+
 test('a single annotation is never filtered away', () => {
   const only = [at('猫', 0, 0, 8, 8)]
   assert.deepEqual(filterSmallTextAnnotations(only, 0.75), only)
